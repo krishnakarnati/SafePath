@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SafePath — Active Pedestrian Navigation Prototype</title>
+  
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+  
+  <!-- Google Fonts: Inter / Google Sans style -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app-layout">
+    
+    <!-- Top Bar Header -->
+    <header class="app-header">
+      <div class="brand-group">
+        <div class="brand-logo">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <path d="m9 12 2 2 4-4"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-title">SafePath <span class="badge-lab">Futures Lab</span></div>
+          <div class="brand-subtitle">Google × University of Waterloo Prototype</div>
+        </div>
+      </div>
+
+      <!-- Quick Demo scenario chips for rapid 2-3 minute presentation -->
+      <div class="quick-scenarios">
+        <span class="scenario-label">Quick Demo:</span>
+        <button class="chip-btn active" data-demo="uw-uptown">UW Campus → Uptown Waterloo</button>
+        <button class="chip-btn" data-demo="uw-park">UW Campus → Waterloo Park</button>
+        <button class="chip-btn" data-demo="park-uptown">Waterloo Park → Uptown</button>
+      </div>
+
+      <div class="header-actions">
+        <button id="toggleSidebarBtn" class="icon-btn mobile-only" aria-label="Toggle Route Drawer">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <button id="feedbackBtnTop" class="btn btn-outline btn-sm">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          Improve Route
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Container -->
+    <main class="main-content">
+      
+      <!-- Interactive Map Viewport -->
+      <div id="map-container">
+        <div id="map"></div>
+
+        <!-- Floating Map Overlay Controls -->
+        <div class="map-floating-panel">
+          <div class="layer-toggles">
+            <label class="toggle-pill" title="Toggle mock business markers along walking routes">
+              <input type="checkbox" id="toggleBusinesses" checked>
+              <span class="pill-track"></span>
+              <span class="pill-text">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+                Open Businesses
+              </span>
+            </label>
+            <label class="toggle-pill" title="Show simulated street lighting illumination along corridors">
+              <input type="checkbox" id="toggleLighting" checked>
+              <span class="pill-track"></span>
+              <span class="pill-text">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+                Lighting Heat
+              </span>
+            </label>
+          </div>
+          <button id="recenterBtn" class="map-action-btn" title="Recenter to route">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polygon points="12 8 8 12 12 16 12 8"/></svg>
+            Fit Route
+          </button>
+        </div>
+
+        <!-- Prototype Disclaimer Banner on Map Bottom -->
+        <div class="map-disclaimer-badge">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          <span><strong>Research Prototype:</strong> Route activity, lighting, & business data are mock estimates. SafePath prioritizes active pedestrian corridors but does not guarantee route safety.</span>
+        </div>
+      </div>
+
+      <!-- Navigation & Route Selection Sidebar -->
+      <aside class="sidebar" id="sidebar">
+        
+        <!-- Collapsible handle for mobile -->
+        <div class="sheet-handle mobile-only"></div>
+
+        <!-- Origin & Destination Inputs -->
+        <section class="trip-planner-box">
+          <div class="planner-header">
+            <h3>Plan Your Walk</h3>
+            <button id="swapLocationsBtn" class="swap-btn" title="Reverse origin and destination">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>
+            </button>
+          </div>
+
+          <div class="input-locations-group">
+            <div class="location-row">
+              <div class="loc-indicator start"></div>
+              <div class="loc-input-wrap">
+                <label for="startLocation">Starting Point</label>
+                <select id="startLocation" class="loc-select">
+                  <option value="uw_slc" selected>University of Waterloo (Student Life Centre)</option>
+                  <option value="waterloo_park">Waterloo Park (Silver Lake Pavilion)</option>
+                  <option value="uptown_square">Uptown Waterloo (Public Square)</option>
+                  <option value="custom">Other location (Demo auto-match)...</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="loc-divider-line"></div>
+
+            <div class="location-row">
+              <div class="loc-indicator end"></div>
+              <div class="loc-input-wrap">
+                <label for="destLocation">Destination</label>
+                <select id="destLocation" class="loc-select">
+                  <option value="uptown_square" selected>Uptown Waterloo (Public Square)</option>
+                  <option value="waterloo_park">Waterloo Park (Silver Lake Pavilion)</option>
+                  <option value="uw_slc">University of Waterloo (Student Life Centre)</option>
+                  <option value="custom">Other location (Demo auto-match)...</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <!-- Unsupported Location Helper Note (hidden by default) -->
+          <div id="customLocAlert" class="custom-loc-notice" style="display: none;">
+            <span>ℹ️ Showing Waterloo core demonstration route for this sample pair.</span>
+          </div>
+        </section>
+
+        <!-- Preference Slider: Fastest vs Active Streets -->
+        <section class="preferences-box">
+          <div class="pref-title-row">
+            <span class="pref-label">Routing Priority</span>
+            <span class="pref-current-tag" id="sliderValueText">Active Streets</span>
+          </div>
+          
+          <div class="slider-wrapper">
+            <div class="slider-track-labels">
+              <span>⚡ Fastest</span>
+              <span>⚖️ Balanced</span>
+              <span>✨ Active Streets</span>
+            </div>
+            <input type="range" id="preferenceSlider" min="0" max="2" step="1" value="2" class="custom-slider" aria-label="Select routing preference">
+          </div>
+          <p class="slider-description" id="sliderDescription">
+            Prioritizes streets with higher evening foot traffic, illuminated sidewalks, and open businesses.
+          </p>
+        </section>
+
+        <!-- Route Options List -->
+        <section class="route-options-section">
+          <div class="section-title-row">
+            <h4>Route Options</h4>
+            <span class="routes-count-badge" id="routeCountLabel">3 options</span>
+          </div>
+
+          <div class="route-cards-list" id="routeCardsContainer">
+            <!-- Dynamically populated via app.js -->
+          </div>
+        </section>
+
+        <!-- Selected Route Detailed Comparison Card -->
+        <section class="route-detail-card" id="routeDetailCard">
+          <!-- Filled dynamically -->
+        </section>
+
+        <!-- Sidebar Footer Action -->
+        <div class="sidebar-footer">
+          <button id="openFeedbackModalBtn" class="btn btn-primary btn-block">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            How would you improve this route?
+          </button>
+          <div class="project-credit">
+            Google × University of Waterloo Futures Lab • Early Prototype
+          </div>
+        </div>
+
+      </aside>
+    </main>
+
+    <!-- Feedback Modal Dialog -->
+    <div class="modal-backdrop" id="feedbackModal" style="display: none;">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div class="modal-title-wrap">
+            <h3>Improve SafePath Navigation</h3>
+            <p>Your feedback shapes the Google × UW Futures Lab pedestrian research.</p>
+          </div>
+          <button id="closeModalBtn" class="close-icon-btn" aria-label="Close dialog">&times;</button>
+        </div>
+
+        <form id="feedbackForm" class="modal-body">
+          <div class="form-group">
+            <label for="feedbackRouteName">Route being reviewed:</label>
+            <input type="text" id="feedbackRouteName" class="form-control" readonly value="Active Streets Route">
+          </div>
+
+          <div class="form-group">
+            <label>What would make this route feel more comfortable or active?</label>
+            <div class="tag-selector-group">
+              <label class="check-chip"><input type="checkbox" name="aspect" value="Lighting"> Better street lighting</label>
+              <label class="check-chip"><input type="checkbox" name="aspect" value="Businesses" checked> Open storefronts & cafes</label>
+              <label class="check-chip"><input type="checkbox" name="aspect" value="FootTraffic"> More pedestrians around</label>
+              <label class="check-chip"><input type="checkbox" name="aspect" value="Sidewalks"> Wider sidewalks / crosswalks</label>
+              <label class="check-chip"><input type="checkbox" name="aspect" value="Transit"> Proximity to LRT/bus stops</label>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="feedbackNotes">Your suggestions & local knowledge:</label>
+            <textarea id="feedbackNotes" class="form-control" rows="3" placeholder="e.g., King Street is well-lit but gets quiet after 10 PM near Bridgeport; the trail through the park is dark in winter..."></textarea>
+          </div>
+
+          <div class="form-group">
+            <label for="feedbackRole">You are testing this as:</label>
+            <select id="feedbackRole" class="form-control">
+              <option value="uw_student">University of Waterloo Student</option>
+              <option value="laurier_student">Wilfrid Laurier Student</option>
+              <option value="instructor">Course Instructor / Researcher</option>
+              <option value="waterloo_resident">Waterloo Local Resident</option>
+            </select>
+          </div>
+
+          <div class="modal-actions">
+            <button type="button" id="cancelModalBtn" class="btn btn-outline">Cancel</button>
+            <button type="submit" class="btn btn-primary">Submit Feedback</button>
+          </div>
+        </form>
+
+        <!-- Feedback Success State -->
+        <div id="feedbackSuccessState" class="modal-success-state" style="display: none;">
+          <div class="success-icon-bubble">
+            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+          </div>
+          <h4>Thank you for your feedback!</h4>
+          <p>Your local insights have been logged for the Google × UW Futures Lab review. We will use this to refine pedestrian routing preferences.</p>
+          <button id="dismissSuccessBtn" class="btn btn-primary">Back to Map</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast Notification Container -->
+    <div id="toastContainer" class="toast-container"></div>
+
+  </div>
+
+  <!-- Leaflet JS -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script src="app.js"></script>
+</body>
+</html>
