@@ -1,0 +1,197 @@
+import { useMapsLibrary } from '@vis.gl/react-google-maps'
+import { useEffect, useId, useRef, useState } from 'react'
+import type { Bounds, LatLng } from '../../api/types'
+import { useDebouncedValue } from '../../hooks/useDebouncedValue'
+import { SEARCH_BIAS_RADIUS_M, type PlaceValue } from '../../lib/places'
+import { input } from '../ui/buttons'
+
+interface PlaceSearchProps {
+  label: string
+  placeholder: string
+  value: PlaceValue | null
+  onChange: (v: PlaceValue | null) => void
+  biasCenter: LatLng
+  bounds: Bounds | null
+}
+
+interface Suggestion {
+  id: string
+  main: string
+  secondary: string
+  prediction: google.maps.places.PlacePrediction
+}
+
+/**
+ * Address/place search using Places API (New): AutocompleteSuggestion + Place.fetchFields.
+ * Results are restricted to the Waterloo Region service area (from /config `bounds`; a circle bias
+ * around the centre until config loads) and held only in component state.
+ */
+export function PlaceSearch({ label, placeholder, value, onChange, biasCenter, bounds }: PlaceSearchProps) {
+  const places = useMapsLibrary('places')
+  const listId = useId()
+  const inputId = useId()
+  const [text, setText] = useState(value?.label ?? '')
+  const [dirty, setDirty] = useState(false)
+  const [open, setOpen] = useState(false)
+  const [active, setActive] = useState(-1)
+  const [suggestions, setSuggestions] = useState<Suggestion[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const tokenRef = useRef<google.maps.places.AutocompleteSessionToken | null>(null)
+  const query = useDebouncedValue(text, 250)
+
+  // Reflect external changes (preset, map click, swap) in the box (adjust state during render).
+  const [prevValue, setPrevValue] = useState(value)
+  if (value !== prevValue) {
+    setPrevValue(value)
+    setText(value?.label ?? '')
+    setDirty(false)
+    setSuggestions([])
+  }
+
+  const wantSuggestions = Boolean(places) && dirty && query.trim().length >= 2
+
+  useEffect(() => {
+    if (!places || !wantSuggestions) return
+    let cancelled = false
+    tokenRef.current ??= new places.AutocompleteSessionToken()
+    places.AutocompleteSuggestion.fetchAutocompleteSuggestions({
+      input: query,
+      sessionToken: tokenRef.current,
+      ...(bounds ? { locationRestriction: bounds } : { locationBias: { center: biasCenter, radius: SEARCH_BIAS_RADIUS_M } }),
+      origin: biasCenter,
+      includedRegionCodes: ['ca'],
+    })
+      .then(({ suggestions: res }) => {
+        if (cancelled) return
+        setError(null)
+        setSuggestions(
+          res.flatMap((s) =>
+            s.placePrediction
+              ? [
+                  {
+                    id: s.placePrediction.placeId,
+                    main: s.placePrediction.mainText?.text ?? s.placePrediction.text.text,
+                    secondary: s.placePrediction.secondaryText?.text ?? '',
+                    prediction: s.placePrediction,
+                  },
+                ]
+              : [],
+          ),
+        )
+        setActive(-1)
+      })
+      .catch(() => {
+        if (!cancelled) setError('Search is unavailable right now.')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [places, query, wantSuggestions, biasCenter, bounds])
+
+  async function choose(s: Suggestion) {
+    setOpen(false)
+    setText(s.main)
+    try {
+      const place = s.prediction.toPlace()
+      await place.fetchFields({ fields: ['location', 'displayName', 'formattedAddress'] })
+      tokenRef.current = null // session ends with fetchFields
+      if (!place.location) throw new Error('no location')
+      onChange({ position: place.location.toJSON(), label: place.displayName ?? s.main, source: 'search' })
+    } catch {
+      setError("Couldn't load that place. Try another result.")
+    }
+  }
+
+  const showList = open && wantSuggestions && suggestions.length > 0
+
+  return (
+    <div className="relative">
+      <label htmlFor={inputId} className="sr-only">
+        {label}
+      </label>
+      <input
+        id={inputId}
+        type="text"
+        role="combobox"
+        aria-expanded={showList}
+        aria-controls={listId}
+        aria-autocomplete="list"
+        aria-activedescendant={showList && active >= 0 ? `${listId}-${active}` : undefined}
+        autoComplete="off"
+        placeholder={places ? placeholder : 'Loading search…'}
+        className={input}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value)
+          setDirty(true)
+          setOpen(true)
+          setError(null)
+          if (e.target.value === '') onChange(null)
+        }}
+        onFocus={(e) => {
+          e.currentTarget.select()
+          setOpen(true)
+        }}
+        onBlur={() => window.setTimeout(() => setOpen(false), 150)}
+        onKeyDown={(e) => {
+          if (!showList) return
+          if (e.key === 'ArrowDown') {
+            e.preventDefault()
+            setActive((a) => Math.min(a + 1, suggestions.length - 1))
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault()
+            setActive((a) => Math.max(a - 1, 0))
+          } else if (e.key === 'Enter') {
+            e.preventDefault()
+            void choose(suggestions[Math.max(active, 0)])
+          } else if (e.key === 'Escape') {
+            setOpen(false)
+          }
+        }}
+      />
+      {showList && (
+        <div
+          id={listId}
+          role="listbox"
+          aria-label={`${label} suggestions`}
+          className="absolute inset-x-0 top-full z-30 mt-1 max-h-72 overflow-auto rounded-xl border border-line bg-surface py-1 shadow-panel"
+        >
+          {suggestions.map((s, i) => (
+            <div
+              key={s.id}
+              id={`${listId}-${i}`}
+              role="option"
+              tabIndex={-1}
+              aria-selected={i === active}
+              className={`cursor-pointer px-3 py-2 text-sm ${i === active ? 'bg-surface-2' : ''}`}
+              onMouseDown={(e) => {
+                e.preventDefault()
+                void choose(s)
+              }}
+              onMouseEnter={() => setActive(i)}
+            >
+              <span className="block font-medium text-fg">{s.main}</span>
+              {s.secondary && <span className="block text-xs text-muted">{s.secondary}</span>}
+            </div>
+          ))}
+          <div aria-hidden="true" className="px-3 pt-1 pb-1.5 text-right text-[10px] text-muted">
+            Search by Google
+          </div>
+        </div>
+      )}
+      {error && <p className="mt-1 text-xs text-danger">{error}</p>}
+    </div>
+  )
+}
+
+/** Fallback when no Maps key is configured: quick picks and map clicks only. */
+export function PlaceSearchUnavailable({ label, value }: { label: string; value: PlaceValue | null }) {
+  return (
+    <div>
+      <span className="sr-only">{label}</span>
+      <div className={`${input} cursor-not-allowed text-muted`} aria-disabled="true">
+        {value?.label ?? 'Search needs a Google Maps key — use a quick pick'}
+      </div>
+    </div>
+  )
+}

@@ -1,0 +1,158 @@
+import type { LayersList } from '@deck.gl/core'
+import { AdvancedMarker, ColorScheme, Map, useMap, type MapMouseEvent } from '@vis.gl/react-google-maps'
+import { useCallback, useEffect, useRef, type ReactNode } from 'react'
+import type { LatLng, LngLat } from '../../api/types'
+import { env } from '../../lib/env'
+import { boundsOf } from '../../lib/geo'
+import { ErrorBoundary } from '../ui/ErrorBoundary'
+import { DeckOverlay } from './DeckOverlay'
+
+interface MapViewProps {
+  center: LatLng
+  layers: LayersList
+  colorScheme: 'light' | 'dark'
+  origin?: LatLng | null
+  destination?: LatLng | null
+  /** Clicks on empty map (not on a deck.gl object). */
+  onMapClick?: (p: LatLng) => void
+  /** When this key changes the map fits `fitPoints`. */
+  fitKey?: string | null
+  fitPoints?: LngLat[]
+  /** When `key` changes the map pans to `position` (e.g. a newly chosen start point). */
+  panTo?: { key: string; position: LatLng } | null
+  /** Called when the zoom level changes. */
+  onZoomChange?: (zoom: number) => void
+  children?: ReactNode
+}
+
+function PanTo({ target }: { target: { key: string; position: LatLng } | null | undefined }) {
+  const map = useMap()
+  const positionRef = useRef(target?.position)
+  useEffect(() => {
+    positionRef.current = target?.position
+  }, [target])
+  const key = target?.key
+  useEffect(() => {
+    if (!map || !key || !positionRef.current) return
+    map.panTo(positionRef.current)
+    // Coming from the region overview, zoom in to street level.
+    if ((map.getZoom() ?? 0) < 14) map.setZoom(15)
+  }, [map, key])
+  return null
+}
+
+function FitBounds({ fitKey, points }: { fitKey: string | null | undefined; points: LngLat[] | undefined }) {
+  const map = useMap()
+  const pointsRef = useRef(points)
+  useEffect(() => {
+    pointsRef.current = points
+  }, [points])
+  useEffect(() => {
+    if (!map || !fitKey) return
+    const b = boundsOf(pointsRef.current ?? [])
+    if (!b) return
+    map.fitBounds(b, { top: 72, bottom: 56, left: 48, right: 48 })
+  }, [map, fitKey])
+  return null
+}
+
+function Endpoint({ position, kind }: { position: LatLng; kind: 'origin' | 'destination' }) {
+  return (
+    <AdvancedMarker
+      position={position}
+      title={kind === 'origin' ? 'Start' : 'Destination'}
+      anchorLeft="-50%"
+      anchorTop={kind === 'origin' ? '-50%' : '-100%'}
+      zIndex={1000}
+    >
+      {kind === 'origin' ? (
+        <span className="block h-5 w-5 rounded-full border-[3px] border-white bg-accent shadow-md ring-1 ring-black/30" />
+      ) : (
+        <svg width="30" height="38" viewBox="0 0 30 38" aria-hidden="true" className="drop-shadow-md">
+          <path d="M15 37s12-11.6 12-21A12 12 0 0 0 3 16c0 9.4 12 21 12 21Z" fill="#c2410c" stroke="#fff" strokeWidth="2.5" />
+          <circle cx="15" cy="16" r="4.5" fill="#fff" />
+        </svg>
+      )}
+    </AdvancedMarker>
+  )
+}
+
+/**
+ * Google vector map + deck.gl overlay. Children are rendered on top of the map (absolutely
+ * positioned controls, legend, attribution, panels).
+ */
+export function MapView({
+  center,
+  layers,
+  colorScheme,
+  origin,
+  destination,
+  onMapClick,
+  fitKey,
+  fitPoints,
+  panTo,
+  onZoomChange,
+  children,
+}: MapViewProps) {
+  const lastObjectClick = useRef(0)
+  const markObjectClick = useCallback(() => {
+    lastObjectClick.current = performance.now()
+  }, [])
+
+  const handleClick = useCallback(
+    (e: MapMouseEvent) => {
+      const ll = e.detail.latLng
+      if (!ll || !onMapClick) return
+      const at = performance.now()
+      // deck.gl handles the same Google click event; give it a moment to report a pick so a tap on
+      // a route segment or business does not also drop a pin.
+      window.setTimeout(() => {
+        if (lastObjectClick.current >= at - 5) return
+        onMapClick({ lat: ll.lat, lng: ll.lng })
+      }, 60)
+    },
+    [onMapClick],
+  )
+
+  return (
+    <div className="relative h-full w-full">
+      <ErrorBoundary
+        fallback={(_, reset) => (
+          <div className="flex h-full items-center justify-center bg-surface-2 p-6 text-center text-sm text-muted">
+            <div className="max-w-xs space-y-2">
+              <p className="font-medium text-fg">The map couldn't load.</p>
+              <p>Check VITE_GOOGLE_MAPS_API_KEY, VITE_GOOGLE_MAP_ID and that the Maps JavaScript API is enabled for the key.</p>
+              <button type="button" className="font-semibold text-accent-strong" onClick={reset}>
+                Try again
+              </button>
+            </div>
+          </div>
+        )}
+      >
+        <Map
+          // Google applies colorScheme only at construction, so remount on theme change.
+          key={colorScheme}
+          mapId={env.googleMapId}
+          colorScheme={colorScheme === 'dark' ? ColorScheme.DARK : ColorScheme.LIGHT}
+          defaultCenter={center}
+          defaultZoom={15}
+          gestureHandling="greedy"
+          clickableIcons={false}
+          disableDefaultUI
+          zoomControl
+          fullscreenControl={false}
+          onClick={handleClick}
+          onZoomChanged={onZoomChange ? (e) => onZoomChange(e.detail.zoom) : undefined}
+          className="h-full w-full"
+        >
+          <DeckOverlay layers={layers} onObjectClick={markObjectClick} />
+          <FitBounds fitKey={fitKey} points={fitPoints} />
+          <PanTo target={panTo} />
+          {origin && <Endpoint position={origin} kind="origin" />}
+          {destination && <Endpoint position={destination} kind="destination" />}
+        </Map>
+      </ErrorBoundary>
+      {children}
+    </div>
+  )
+}

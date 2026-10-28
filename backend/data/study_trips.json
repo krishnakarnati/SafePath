@@ -1,0 +1,17 @@
+{
+  "note": "Draft trip set for the MVP user study: real trips in the study area at night-time departure. Hold out a second set for the re-test after tuning.",
+  "trips": [
+    {"id": "t01", "label": "Davis Centre → Uptown Public Square", "origin": {"lat": 43.4728, "lng": -80.5421}, "destination": {"lat": 43.4643, "lng": -80.5204}, "departure_time": "2026-11-13T23:00:00-05:00"},
+    {"id": "t02", "label": "SLC → University Ave plaza", "origin": {"lat": 43.4718, "lng": -80.5452}, "destination": {"lat": 43.4725, "lng": -80.5370}, "departure_time": "2026-11-12T22:30:00-05:00"},
+    {"id": "t03", "label": "Laurier → Uptown Public Square", "origin": {"lat": 43.4738, "lng": -80.5275}, "destination": {"lat": 43.4643, "lng": -80.5204}, "departure_time": "2026-11-14T00:30:00-05:00"},
+    {"id": "t04", "label": "University Ave plaza → Laurier Library", "origin": {"lat": 43.4725, "lng": -80.5370}, "destination": {"lat": 43.4733, "lng": -80.5265}, "departure_time": "2026-11-10T21:30:00-05:00"},
+    {"id": "t05", "label": "Uptown → Grand River Hospital", "origin": {"lat": 43.4655, "lng": -80.5225}, "destination": {"lat": 43.4563, "lng": -80.5117}, "departure_time": "2026-11-11T22:00:00-05:00"},
+    {"id": "t06", "label": "Grand River Hospital → Kitchener City Hall", "origin": {"lat": 43.4563, "lng": -80.5117}, "destination": {"lat": 43.4510, "lng": -80.4925}, "departure_time": "2026-11-13T23:30:00-05:00"},
+    {"id": "t07", "label": "Kitchener Market → Victoria Park", "origin": {"lat": 43.4475, "lng": -80.4855}, "destination": {"lat": 43.4470, "lng": -80.4990}, "departure_time": "2026-11-12T21:00:00-05:00"},
+    {"id": "t08", "label": "Kitchener GO station → King & Ontario", "origin": {"lat": 43.4556, "lng": -80.4937}, "destination": {"lat": 43.4500, "lng": -80.4890}, "departure_time": "2026-11-15T00:00:00-05:00"},
+    {"id": "t09", "label": "Engineering 7 → Columbia & Lester", "origin": {"lat": 43.4730, "lng": -80.5395}, "destination": {"lat": 43.4775, "lng": -80.5330}, "departure_time": "2026-11-10T23:00:00-05:00"},
+    {"id": "t10", "label": "King & Erb → Laurier", "origin": {"lat": 43.4652, "lng": -80.5222}, "destination": {"lat": 43.4738, "lng": -80.5275}, "departure_time": "2026-11-14T01:00:00-05:00"},
+    {"id": "t11", "label": "Davis Centre → Silver Lake (Waterloo Park)", "origin": {"lat": 43.4728, "lng": -80.5421}, "destination": {"lat": 43.4669, "lng": -80.5280}, "departure_time": "2026-11-11T21:30:00-05:00"},
+    {"id": "t12", "label": "Laurier → University Ave plaza", "origin": {"lat": 43.4738, "lng": -80.5275}, "destination": {"lat": 43.4725, "lng": -80.5370}, "departure_time": "2026-11-13T22:00:00-05:00"}
+  ]
+}

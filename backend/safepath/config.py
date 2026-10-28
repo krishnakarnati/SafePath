@@ -1,0 +1,113 @@
+"""Settings, factor definitions and the thresholds the user study will tune."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+DATA_DIR = Path(os.environ.get("SAFEPATH_DATA_DIR", BACKEND_DIR / "data"))
+RAW_DIR = DATA_DIR / "raw"
+PROCESSED_DIR = DATA_DIR / "processed"
+FEATURE_STORE_PATH = PROCESSED_DIR / "feature_store.json.gz"     # metadata, names, POIs
+FEATURE_ARRAYS_PATH = PROCESSED_DIR / "feature_store.npz"        # numeric arrays
+STUDY_AREA_PATH = DATA_DIR / "study_area.geojson"   # service area: Kitchener, Waterloo, Cambridge
+SERVICE_AREA_NAME = "Waterloo Region (Kitchener, Waterloo, Cambridge)"
+STUDY_TRIPS_PATH = DATA_DIR / "study_trips.json"
+
+DATABASE_URL = os.environ.get("DATABASE_URL")  # Supabase Postgres connection string
+# "file" loads the feature store built by the pipeline; "postgres" loads it from Supabase.
+DATA_SOURCE = os.environ.get("SAFEPATH_DATA_SOURCE", "file")
+CORS_ORIGINS = [o.strip() for o in os.environ.get("CORS_ORIGINS", "*").split(",") if o.strip()]
+
+TZ = ZoneInfo("America/Toronto")
+CITY_LAT, CITY_LNG = 43.4643, -80.5204
+UTM_EPSG = 32617  # metres, for buffers and nearest-neighbour searches
+
+WALK_SPEED_MPS = 1.3
+MAX_SNAP_DISTANCE_M = 400
+
+DISCLAIMER = (
+    "SafePath estimates how comfortable a walk is likely to feel from lighting, open businesses "
+    "and street activity. It does not guarantee safety."
+)
+ATTRIBUTION = [
+    "© OpenStreetMap contributors",
+    "Streetlights: City of Kitchener Open Data (Open Government Licence – Kitchener)",
+]
+
+
+@dataclass(frozen=True)
+class Factor:
+    key: str
+    label: str
+    description: str
+    default_weight: float
+    min: float = 0.0
+    max: float = 3.0
+
+
+FACTORS = [
+    Factor("lighting", "Street lighting",
+           "Prefer streets near mapped light poles. Only counts after dark.", 2.0),
+    Factor("businesses", "Open businesses",
+           "Prefer streets with shops, cafés and restaurants open at your departure time.", 1.0),
+    Factor("police", "Near police or hospital",
+           "Prefer streets close to a police station or hospital. Optional — off by default.", 0.0),
+    Factor("bars", "Avoid late-night bar areas",
+           "Avoid streets next to bars and nightclubs during late-night hours.", 1.0),
+]
+FACTOR_KEYS = [f.key for f in FACTORS]
+DEFAULT_WEIGHTS = {f.key: f.default_weight for f in FACTORS}
+
+# Balanced route = user weights scaled by this factor; fastest = all weights 0.
+BALANCED_SCALE = 0.4
+
+# Shared user reports are a small bonus factor in Phase 1, not something users set.
+REPORT_WEIGHT = 0.5
+REPORT_MIN_SESSIONS = 3        # independent reports before a segment is affected
+REPORT_HALF_LIFE_DAYS = 30
+
+# Floor for the Phase 2 personal multiplier m_u(e) so A*'s heuristic stays admissible.
+PERSONAL_MULTIPLIER_FLOOR = 0.5
+
+REPORT_CATEGORIES = [
+    ("poor_lighting", "Poor lighting"),
+    ("few_people", "Few people around"),
+    ("harassment_experienced", "Harassment experienced"),
+    ("sidewalk_problem", "Sidewalk blocked or missing"),
+    ("winter_conditions", "Snow or ice"),
+    ("other", "Other"),
+]
+
+
+@dataclass(frozen=True)
+class Thresholds:
+    """Explainable starting rules; tune from the user study."""
+
+    lit_radius_m: float = 25.0             # a light pole lights the street this far around it
+    lamp_sample_step_m: float = 5.0        # sample spacing along segments for lit fraction
+    lit_class_min: float = 0.7             # lit fraction ≥ this → "lit"
+    partial_class_min: float = 0.2         # lit fraction ≥ this → "partial", else "none"
+    business_buffer_m: float = 30.0
+    business_saturation_per_100m: float = 2.0   # open businesses per 100 m for penalty 0
+    help_near_m: float = 250.0
+    help_far_m: float = 1000.0
+    bar_buffer_m: float = 50.0
+    bar_saturation: float = 2.0            # active bars (weighted) for penalty 1
+    bar_window_start_h: int = 21           # late-night window, local time
+    bar_window_end_h: int = 3
+    report_buffer_m: float = 15.0
+
+
+THRESHOLDS = Thresholds()
+
+BUSINESS_AMENITIES = {
+    "restaurant", "cafe", "fast_food", "pub", "ice_cream", "pharmacy", "fuel", "cinema",
+    "theatre", "library", "community_centre", "food_court", "bank", "post_office",
+    "arts_centre", "marketplace", "clinic", "bureau_de_change",
+}
+BAR_AMENITIES = {"bar", "nightclub"}
+HELP_AMENITIES = {"police", "hospital"}

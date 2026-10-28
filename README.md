@@ -1,73 +1,69 @@
-# SafePath — Active Pedestrian Navigation Prototype
-**Google × University of Waterloo Futures Lab Project**
+# SafePath
 
-SafePath is an early-stage interactive prototype exploring pedestrian navigation that prioritizes **active, well-lit, and populated streets** rather than strictly minimizing walking distance.
+SafePath recommends the most *comfortable* walking route, not just the fastest one: well-lit
+streets, open businesses and active sidewalks, weighted by what each person cares about.
+Walking routes cover all of Waterloo Region: Kitchener, Waterloo and Cambridge. It's a Google × University of Waterloo Futures Lab project.
 
----
+> SafePath estimates comfort. It does not guarantee safety.
 
-## 🚀 Quick Start (Running the Prototype)
+## Repository
 
-SafePath is built with standard **HTML, CSS, and vanilla JavaScript**, with zero external build tools, zero dependencies to install, and no backend or database required.
+| path | what | stack |
+|------|------|-------|
+| [`frontend/`](frontend/) | web app (mobile-responsive) | React + TypeScript, Tailwind, Google Maps JS (`@vis.gl/react-google-maps`), deck.gl |
+| [`backend/`](backend/) | comfort router, routing/feedback/data API, data pipeline | Python, FastAPI, SciPy (csgraph), OSMnx |
+| [`supabase/`](supabase/) | database schema | Supabase (PostgreSQL + PostGIS) |
+| [`docs/API.md`](docs/API.md) | API contract shared by web and (later) mobile | |
+| [`prototype/`](prototype/) | the earlier Leaflet demo with mock data (kept for reference) | vanilla JS |
 
-### Option 1: Direct File Launch
-Double-click [`index.html`](index.html) or open it directly in any modern browser (Chrome, Edge, Firefox, Safari).
+## Quick start
 
-### Option 2: Local HTTP Server (Optional)
-If you prefer running via a local development server:
 ```bash
-# Python 3
-python -m http.server 8000
+# 1. Backend: build the data and run the API on :8000
+cd backend
+uv sync --extra pipeline
+uv run python -m pipeline.fetch && uv run python -m pipeline.build
+uv run uvicorn safepath.api:app --reload
 
-# or Node npx
-npx serve .
+# 2. Frontend on :5173 (needs a Google Maps JS API key, see frontend/README.md)
+cd frontend
+cp .env.example .env.local   # set VITE_GOOGLE_MAPS_API_KEY
+npm install && npm run dev
 ```
-Then visit `http://localhost:8000`.
 
----
+`VITE_USE_MOCK=true npm run dev` runs the frontend against built-in fixtures without the backend.
 
-## ⏱️ 2–3 Minute Demo Script (For Instructors & Students)
+## Architecture
 
-Follow this 5-step sequence during user testing or instructor presentations:
+Data is scored offline into a per-segment feature store. At request time the router applies the
+user's weights and departure time and runs Dijkstra three times: fastest (the normal route), balanced and
+comfort. Lighting comes only from mapped light poles, each lighting a 25 m radius.
 
-1. **The Core Problem (30s):**
-   - *"Standard navigation apps (like Google Maps or Apple Maps) default to the shortest route. At night around university campuses, this often sends students through unlit park trails, dark residential alleys, or deserted corridors."*
-   - *"SafePath asks: What if pedestrian navigation optimized for perceived street activity, storefront presence, and pedestrian vitality?"*
+```
+OSM / Overpass ─┐
+Kitchener lamps ├─► pipeline (build) ─► feature store ─► FastAPI comfort router ─► React + Google Maps
+Field survey ───┤                       (Supabase/PostGIS)        ▲
+User feedback ──┘                                                  └── feedback, reports, study
+```
 
-2. **Select Origin & Destination (30s):**
-   - Click the top scenario button: **"UW Campus → Uptown Waterloo"**.
-   - Show the interactive map centered around the University of Waterloo, Waterloo Park, and King Street.
+Data rules that follow from the Google Maps Platform terms: comfort scoring uses only OSM,
+municipal and field-survey data. Google Places content is never stored; it's fetched live when someone
+taps a business. OSM is credited in the app.
 
-3. **Compare the Three Route Options (45s):**
-   - Click **⚡ Fastest Route (18 min / 1.4 km)**: Point out how it takes the Laurel Creek Trail cutting through Waterloo Park. Note the panel indicators: Low lighting, only 2 open businesses, and low nighttime activity.
-   - Click **⚖️ Balanced Route (23 min / 1.8 km)**: Follows Albert and Caroline St with standard residential lighting.
-   - Click **✨ Active Streets Route (27 min / 2.2 km)**: Point out the highlighted green path along University Ave Plaza and the King Street transit corridor. Note the 21 open businesses, high municipal lighting along the ION LRT line, and active pedestrian presence.
+## Deployment
 
-4. **Demonstrate the Routing Priority Slider (20s):**
-   - Slide smoothly from *Fastest* to *Active Streets*.
-   - Show how the map and route cards instantly respond to the user's personal trade-off between walking time and street activity.
+- **Backend → Render**: [`render.yaml`](render.yaml). The service loads the feature store from Supabase
+  (`SAFEPATH_DATA_SOURCE=postgres`). Run `pipeline.load_postgis` after each data build.
+- **Frontend → Vercel**: root directory `frontend/`, env vars from `frontend/.env.example`.
+- **CI**: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs backend lint and tests, then the frontend build.
 
-5. **Engage with Nearby Businesses & Feedback (30s):**
-   - Click on mock business pins along the routes (e.g., *Campus Pizza*, *Mel's Diner*, *Sweet Dreams Teashop*, *7-Eleven*). Point out the late-night hours and category tags.
-   - Click **"How would you improve this route?"**, check the prompt options (e.g. *Street lighting*, *Open storefronts*), and hit **Submit** to see the research feedback confirmation.
+## Status against the MVP plan
 
----
+Done in code: the data pipeline (network, POIs, opening hours, Kitchener streetlights, survey import,
+spatial matching, feature store), the comfort router and `POST /route` (worked example as a unit test,
+latency test across the region), feedback API and Supabase tables, the web
+frontend, and study-mode tooling with an analysis script.
 
-## 📋 Features Checklist
-
-| Feature | Implementation Details |
-| :--- | :--- |
-| **Interactive Map** | Leaflet.js with Esri World Street Map tiles centered on University of Waterloo (no API key required). |
-| **Predefined Locations** | University of Waterloo SLC, Waterloo Park (Silver Lake Pavilion), Uptown Waterloo Public Square. |
-| **3 Route Options** | Fastest Route (Amber), Balanced Route (Blue), Active Streets Route (Emerald Green) using real Waterloo street coordinates. |
-| **Route Comparison Card** | Displays time, distance, open business count, activity badge (Low/Med/High), lighting estimate, and route rationale. |
-| **Preference Slider** | Smooth 3-step slider dynamically syncing route selection and map view. |
-| **Nearby Businesses** | Real Waterloo hotspots (cafés, diners, 24/7 stores, LRT transit hubs) with custom interactive Leaflet popups. |
-| **Lighting Overlay** | Toggleable lighting visualization showing illuminated intersections and commercial corridors. |
-| **Feedback Feature** | Modal form with checkbox factors, feedback notes, persona selector, and confirmation screen. |
-| **Responsive Design** | Desktop sidebar + mobile drawer layout for presentation on laptops or phones. |
-| **Illustrative Demo Disclaimers** | Clearly labeled as mock research data; no false claims of guaranteed safety. |
-
----
-
-## 🛡️ Research Prototype Disclaimer
-*This prototype is created for educational and design research purposes under the Google × University of Waterloo Futures Lab. All street activity, lighting ratings, business hours, and routing metrics are simulated demonstration values. SafePath does not predict real-time safety or guarantee personal security.*
+Still needs people: finalising the study-area boundary, the Google Cloud project with restricted keys,
+the Supabase/Render/Vercel projects, the Waterloo streetlight data request, the ethics check, the field
+survey, and running the user study.

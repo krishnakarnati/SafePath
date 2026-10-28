@@ -1,0 +1,19 @@
+# Render blueprint for the SafePath API. The frontend deploys to Vercel (see frontend/).
+services:
+  - type: web
+    name: safepath-api
+    runtime: python
+    rootDir: backend
+    plan: starter
+    buildCommand: pip install uv && uv sync --frozen --no-dev
+    startCommand: .venv/bin/uvicorn safepath.api:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: SAFEPATH_DATA_SOURCE
+        value: postgres            # load the feature store from Supabase at startup
+      - key: DATABASE_URL          # Supabase *session pooler* connection string (IPv4)
+        sync: false
+      - key: CORS_ORIGINS          # e.g. https://safepath.vercel.app
+        sync: false

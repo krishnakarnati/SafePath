@@ -1,0 +1,23 @@
+{
+  "type": "Feature",
+  "properties": {
+    "name": "SafePath MVP study area (draft)",
+    "note": "Draft boundary: UW campus, University Ave plaza, Laurier, Uptown Waterloo, King St corridor to downtown Kitchener. Finalise in week 1."
+  },
+  "geometry": {
+    "type": "Polygon",
+    "coordinates": [[
+      [-80.5560, 43.4800],
+      [-80.5230, 43.4800],
+      [-80.5120, 43.4700],
+      [-80.4990, 43.4590],
+      [-80.4800, 43.4520],
+      [-80.4800, 43.4430],
+      [-80.4990, 43.4420],
+      [-80.5140, 43.4530],
+      [-80.5300, 43.4600],
+      [-80.5560, 43.4630],
+      [-80.5560, 43.4800]
+    ]]
+  }
+}

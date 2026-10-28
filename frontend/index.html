@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#0f172a" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)" />
+    <meta
+      name="description"
+      content="SafePath recommends walking routes in Waterloo Region (Kitchener, Waterloo, Cambridge) that are likely to feel more comfortable: lit streets, open businesses, away from late-night bar areas."
+    />
+    <title>SafePath — comfort routing</title>
+    <script>
+      // Apply the theme before first paint (same logic as src/hooks/useTheme.ts).
+      ;(function () {
+        var pref = 'system'
+        try {
+          pref = localStorage.getItem('safepath.theme') || 'system'
+        } catch (e) {}
+        var dark = pref === 'dark' || (pref !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+        if (dark) document.documentElement.classList.add('dark')
+      })()
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,45 @@
+[project]
+name = "safepath-backend"
+version = "0.1.0"
+description = "SafePath comfort router, data pipeline and API"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "pydantic>=2.7",
+    "networkx>=3.3",
+    "numpy>=1.26",
+    "scipy>=1.13",
+    "shapely>=2.0",
+    "pyproj>=3.6",
+    "astral>=3.2",
+    "psycopg[binary]>=3.2",
+    "psycopg-pool>=3.2",
+    "orjson>=3.10",
+]
+
+[project.optional-dependencies]
+pipeline = [
+    "osmnx>=2.0",
+    "geopandas>=1.0",
+    "requests>=2.32",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.6"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["latency: needs the built study-area graph in data/processed"]
+filterwarnings = ["ignore::DeprecationWarning:fastapi.testclient", "ignore:Using `httpx`"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501", "B905", "B008"]

@@ -1,0 +1,82 @@
+# SafePath backend
+
+FastAPI comfort router, data pipeline and feedback API. Python 3.11+, managed with
+[uv](https://docs.astral.sh/uv/).
+
+```bash
+cd backend
+uv sync --extra pipeline        # API + pipeline dependencies (OSMnx, GeoPandas)
+uv run python -m pipeline.fetch # download raw data for Waterloo Region (≈10–20 min; Overpass is sometimes busy)
+uv run python -m pipeline.build # build data/processed/feature_store.{npz,json.gz}
+uv run uvicorn safepath.api:app --reload   # http://localhost:8000/docs
+uv run pytest                   # unit + API tests, and the latency test once data is built
+```
+
+## Layout
+
+| path | what |
+|------|------|
+| `safepath/scoring.py` | per-factor penalties `p_i(e,t)` and `cost = length × (1 + Σ w·p) × m` |
+| `safepath/router.py` | per-request conditions (night, open businesses, bar hours), Dijkstra (SciPy `csgraph`) for fastest/balanced/comfort, route metrics, one-line reason |
+| `safepath/opening_hours.py` | OSM `opening_hours` → 672 × 15-min weekly slots |
+| `safepath/store.py` | loads the feature store (file or Supabase) into numpy arrays + a CSR walk graph |
+| `safepath/feedback.py` | route ratings, segment reports, study responses (Supabase or local JSONL); shared-report aggregation |
+| `safepath/api.py` | HTTP API — contract in [`../docs/API.md`](../docs/API.md) |
+| `safepath/config.py` | factors, default weights and every threshold the user study will tune |
+| `pipeline/fetch.py` | OSM walk network (OSMnx), POIs/lamps/named roads (Overpass), Kitchener streetlights (ArcGIS), city boundary |
+| `pipeline/build.py` | spatial matching → per-segment feature store |
+| `pipeline/load_postgis.py` | load the feature store into Supabase |
+| `pipeline/audit.py` | OSM `lit` / `opening_hours` coverage report; `checklist` writes the survey checklist |
+| `pipeline/study_report.py` | agreement and cost of comfort from study responses |
+| `data/study_area.geojson` | service area: Kitchener + Waterloo + Cambridge city limits (OSM) |
+| `data/study_area_mvp_draft.geojson` | the smaller draft MVP study area (UW → downtown Kitchener), kept for the user study |
+| `data/study_trips.json` | draft night-time trips for the user study |
+| `data/survey/` | field-survey CSV template and rubric |
+
+## How a segment is scored
+
+- **Lighting** (night only, i.e. after civil dusk): each light pole lights a 25 m radius; a
+  segment's penalty is the share of it outside every pole's radius. Poles come from City of
+  Kitchener open data, OSM `highway=street_lamp` and the field survey. Streets with no mapped
+  poles get no lighting bonus, so the fastest route stays the normal choice there; nothing is
+  labelled "dark".
+- **Open businesses**: OSM shops/food/etc. within 30 m whose hours say open at departure;
+  0 at ≥ 2 per 100 m. Businesses without parseable hours never count as open.
+- **Police / hospital**: 0 within 250 m, 1 beyond 1 km. Off by default.
+- **Late-night bar areas**: bars/nightclubs within 50 m during 21:00–03:00 (Thu–Sat nights
+  count fully, other nights half).
+- **Shared reports** (bonus factor, weight 0.5): only after ≥ 3 independent sessions, 30-day
+  half-life, never shown individually.
+
+Fastest = all weights 0; balanced = user weights × 0.4; comfort = user weights.
+
+## Data findings
+
+- **Kitchener**: the open `Hydro_Poles` layer (city-owned poles, all `POLE_USE = STREETLIGHTING`)
+  plus light poles from `Traffic_Poles`. Positions are accurate (median 6 m from the road
+  centreline), but lights mounted on utility poles aren't included, so many residential streets
+  have none. Licence: Open Government Licence – Kitchener (attribution shown in the app).
+- **Waterloo and Cambridge** publish no streetlight data; only OSM `street_lamp` nodes are used.
+  Request the City of Waterloo data (see the plan) and ask Kitchener for its full luminaire inventory.
+- OSMnx's walk network drops roads whose sidewalks are mapped separately, so King St etc. are
+  represented by their sidewalks; the build names those sidewalks from the adjacent road.
+- Routing uses SciPy's compiled Dijkstra instead of NetworkX: the region-wide graph is ~25× the
+  original study area, and the plan's risk table anticipated swapping the engine at scale.
+
+## Supabase
+
+1. Create a project; PostGIS is enabled by the migration.
+2. Apply [`../supabase/migrations/`](../supabase/migrations/) (`supabase db push`, or paste into the SQL editor).
+3. `DATABASE_URL=<session pooler URL> uv run python -m pipeline.load_postgis`
+4. Run the API with `SAFEPATH_DATA_SOURCE=postgres DATABASE_URL=...` (this is how Render runs it).
+
+Without `DATABASE_URL`, feedback is written to `data/feedback/*.jsonl` for local development.
+
+## Environment
+
+| var | default | |
+|-----|---------|-|
+| `DATABASE_URL` | – | Supabase Postgres (use the session pooler URL on Render) |
+| `SAFEPATH_DATA_SOURCE` | `file` | `postgres` to load the feature store from Supabase |
+| `CORS_ORIGINS` | `*` | comma-separated, e.g. your Vercel URL |
+| `SAFEPATH_DATA_DIR` | `backend/data` | |

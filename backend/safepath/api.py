@@ -1,0 +1,219 @@
+"""SafePath HTTP API (FastAPI). See docs/API.md for the contract.
+
+    uv run uvicorn safepath.api:app --reload
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from contextlib import asynccontextmanager
+from datetime import datetime
+from typing import Literal
+
+import numpy as np
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+
+from . import feedback, router
+from .config import (
+    ATTRIBUTION,
+    CITY_LAT,
+    CITY_LNG,
+    CORS_ORIGINS,
+    DISCLAIMER,
+    FACTOR_KEYS,
+    FACTORS,
+    REPORT_CATEGORIES,
+    STUDY_TRIPS_PATH,
+    THRESHOLDS,
+)
+from .store import FeatureStore, load
+
+log = logging.getLogger("safepath")
+REPORT_REFRESH_S = 300
+ReportCategory = Literal[tuple(k for k, _ in REPORT_CATEGORIES)]  # type: ignore[valid-type]
+RouteKind = Literal["fastest", "balanced", "comfort"]
+
+
+class LatLng(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+
+
+class Weights(BaseModel):
+    lighting: float | None = Field(None, ge=0, le=3)
+    businesses: float | None = Field(None, ge=0, le=3)
+    police: float | None = Field(None, ge=0, le=3)
+    bars: float | None = Field(None, ge=0, le=3)
+
+
+class RouteRequest(BaseModel):
+    origin: LatLng
+    destination: LatLng
+    departure_time: datetime | None = None
+    weights: Weights = Weights()
+
+
+class RouteFeedback(BaseModel):
+    request_id: str | None = Field(None, max_length=64)
+    route_kind: RouteKind
+    rating: int = Field(ge=1, le=5)
+    comment: str | None = Field(None, max_length=2000)
+    session_id: str = Field(max_length=64)
+
+
+class SegmentReport(BaseModel):
+    segment_id: str = Field(max_length=64)
+    category: ReportCategory
+    observed_at: datetime | None = None
+    comment: str | None = Field(None, max_length=2000)
+    session_id: str = Field(max_length=64)
+
+
+class StudyResponse(BaseModel):
+    participant_id: str = Field(max_length=64)
+    trip_id: str = Field(max_length=64)
+    option_a: RouteKind
+    option_b: RouteKind
+    choice: Literal["a", "b"]
+    reason: str | None = Field(None, max_length=2000)
+    request_id: str | None = Field(None, max_length=64)
+
+
+class State:
+    store: FeatureStore
+    feedback: feedback.LocalStore | feedback.PostgresStore
+    cache = router.RouteCache()
+    reports_loaded_at = 0.0
+    lighting_payload: dict | None = None
+
+
+state = State()
+
+
+def refresh_reports(force: bool = False):
+    if not force and time.monotonic() - state.reports_loaded_at < REPORT_REFRESH_S:
+        return
+    try:
+        night, day = feedback.report_penalties(
+            state.feedback.segment_reports(), state.store.seg_index, len(state.store.seg_id))
+        state.store.report_penalty_night, state.store.report_penalty_day = night, day
+    except Exception:  # noqa: BLE001 — reports are a bonus factor; routing must keep working
+        log.exception("could not refresh segment reports")
+    state.reports_loaded_at = time.monotonic()
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    state.store = load()
+    state.lighting_payload = None
+    state.feedback = feedback.open_store()
+    refresh_reports(force=True)
+    log.info("feature store loaded: %s", state.store.meta["counts"])
+    yield
+
+
+app = FastAPI(title="SafePath API", version="0.1.0", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_methods=["GET", "POST"],
+                   allow_headers=["*"])
+app.add_middleware(GZipMiddleware, minimum_size=2000)
+
+
+@app.get("/health")
+def health():
+    m = state.store.meta
+    return {"ok": True, **m["counts"], "data_built_at": m["built_at"],
+            "lit_length_share": m.get("lit_length_share"), "lamp_sources": m.get("lamp_sources")}
+
+
+@app.get("/config")
+def get_config():
+    return {
+        "factors": [f.__dict__ for f in FACTORS],
+        "report_categories": [{"key": k, "label": label} for k, label in REPORT_CATEGORIES],
+        "study_area": state.store.study_area,
+        "bounds": state.store.bounds,
+        "center": {"lat": CITY_LAT, "lng": CITY_LNG},
+        "disclaimer": DISCLAIMER,
+        "attribution": ATTRIBUTION,
+    }
+
+
+@app.post("/route")
+def post_route(req: RouteRequest):
+    refresh_reports()
+    weights = {k: v for k, v in req.weights.model_dump().items() if v is not None}
+    try:
+        result = router.plan(state.store, (req.origin.lat, req.origin.lng),
+                             (req.destination.lat, req.destination.lng), req.departure_time, weights)
+    except router.OutsideStudyArea as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    state.cache.put(result["request_id"], {
+        "departure_time": result["departure_time"], "is_night": result["is_night"],
+        "weights": {k: weights.get(k) for k in FACTOR_KEYS},
+        "routes": {r["kind"]: {k: r[k] for k in ("distance_m", "duration_s", "open_businesses",
+                                                 "lit_share", "bar_area_share", "comfort_score")}
+                   for r in result["routes"]},
+    })
+    return result
+
+
+@app.get("/layers/lighting")
+def lighting_layer():
+    s = state.store
+    if state.lighting_payload is None:
+        counts: dict[str, int] = {}
+        for src in s.lamp_source:
+            counts[src] = counts.get(src, 0) + 1
+        state.lighting_payload = {"points": np.round(s.lamp_lnglat, 6).tolist(),
+                                  "radius_m": THRESHOLDS.lit_radius_m, "counts": counts}
+    return state.lighting_payload
+
+
+@app.get("/layers/businesses")
+def businesses_layer(time_: datetime | None = Query(None, alias="time")):
+    when = router.local_time(time_)
+    return {"time": when.isoformat(timespec="seconds"),
+            "businesses": router.businesses_at(state.store, when)}
+
+
+@app.post("/feedback/route", status_code=201)
+def post_route_feedback(body: RouteFeedback):
+    summary = state.cache.get(body.request_id) or {}
+    row = {**body.model_dump(), "departure_time": summary.get("departure_time"),
+           "route_metrics": (summary.get("routes") or {}).get(body.route_kind)}
+    return {"ok": True, "id": state.feedback.insert("route_feedback", row)}
+
+
+@app.post("/feedback/segment", status_code=201)
+def post_segment_report(body: SegmentReport):
+    if body.segment_id not in state.store.seg_index:
+        raise HTTPException(status_code=404, detail="Unknown segment")
+    observed = router.local_time(body.observed_at)
+    is_night, _, _ = router.is_dark(observed)
+    row = {**body.model_dump(), "observed_at": observed.isoformat(), "is_night": is_night}
+    return {"ok": True, "id": state.feedback.insert("segment_reports", row)}
+
+
+@app.get("/study/trips")
+def study_trips():
+    return json.loads(STUDY_TRIPS_PATH.read_text())
+
+
+@app.post("/study/response", status_code=201)
+def post_study_response(body: StudyResponse):
+    summary = state.cache.get(body.request_id) or {}
+    routes = summary.get("routes") or {}
+    row = {**body.model_dump(), "departure_time": summary.get("departure_time"),
+           "option_a_metrics": routes.get(body.option_a), "option_b_metrics": routes.get(body.option_b)}
+    return {"ok": True, "id": state.feedback.insert("study_responses", row)}
+
+
+@app.exception_handler(ValueError)
+def value_error(_: Request, exc: ValueError):
+    return JSONResponse(status_code=422, content={"detail": str(exc)})

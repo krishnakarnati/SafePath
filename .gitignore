@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# SafePath data (rebuilt by the pipeline)
+backend/data/raw/
+backend/data/processed/
+backend/data/feedback/
+
+# Node
+node_modules/
+dist/
+
+# Env
+.env
+.env.local
+*.local
+
+.DS_Store
+backend/data/survey/checklist.csv
+backend/data/raw_mvp/
+
+# OSMnx HTTP cache
+backend/cache/

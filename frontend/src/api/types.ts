@@ -1,0 +1,257 @@
+/**
+ * Types mirroring docs/API.md (SafePath API v1).
+ *
+ * Coordinates in geometry arrays are [lng, lat] (GeoJSON order). Point objects are { lat, lng }.
+ * Times are ISO 8601 strings with an offset; the backend interprets them in America/Toronto.
+ */
+
+/** [lng, lat] */
+export type LngLat = [number, number]
+
+export interface LatLng {
+  lat: number
+  lng: number
+}
+
+/** ISO 8601 date-time with offset, e.g. "2026-10-28T23:00:00-04:00". */
+export type IsoDateTime = string
+
+// ---------------------------------------------------------------------------
+// Minimal GeoJSON (only what the API returns)
+// ---------------------------------------------------------------------------
+
+export interface PolygonGeometry {
+  type: 'Polygon'
+  coordinates: LngLat[][]
+}
+
+export interface MultiPolygonGeometry {
+  type: 'MultiPolygon'
+  coordinates: LngLat[][][]
+}
+
+export type AreaGeometry = PolygonGeometry | MultiPolygonGeometry
+
+export interface AreaFeature {
+  type: 'Feature'
+  geometry: AreaGeometry
+  properties: Record<string, unknown> | null
+  id?: string | number
+}
+
+// ---------------------------------------------------------------------------
+// Factors & config
+// ---------------------------------------------------------------------------
+
+export type FactorKey = 'lighting' | 'businesses' | 'police' | 'bars'
+
+export const FACTOR_KEYS: readonly FactorKey[] = ['lighting', 'businesses', 'police', 'bars']
+
+export interface Factor {
+  key: FactorKey
+  label: string
+  description: string
+  default_weight: number
+  min: number
+  max: number
+}
+
+export type ReportCategoryKey =
+  'poor_lighting' | 'few_people' | 'harassment_experienced' | 'sidewalk_problem' | 'winter_conditions' | 'other'
+
+export interface ReportCategory {
+  key: ReportCategoryKey
+  label: string
+}
+
+/** Service-area bounding box (Waterloo Region). */
+export interface Bounds {
+  south: number
+  west: number
+  north: number
+  east: number
+}
+
+export interface ConfigResponse {
+  factors: Factor[]
+  report_categories: ReportCategory[]
+  /** The whole Kitchener–Waterloo–Cambridge service area. */
+  study_area: AreaFeature
+  bounds: Bounds
+  center: LatLng
+  disclaimer: string
+  attribution: string[]
+}
+
+// ---------------------------------------------------------------------------
+// Routing
+// ---------------------------------------------------------------------------
+
+export type Weights = Record<FactorKey, number>
+
+export type RouteKind = 'fastest' | 'balanced' | 'comfort'
+
+export const ROUTE_KINDS: readonly RouteKind[] = ['fastest', 'balanced', 'comfort']
+
+export interface RouteRequest {
+  origin: LatLng
+  destination: LatLng
+  /** null = leave now */
+  departure_time: IsoDateTime | null
+  /** Missing weights use defaults. */
+  weights?: Partial<Weights>
+}
+
+/**
+ * Summary of `lit_fraction`: `lit` (≥ 0.7), `partial` (≥ 0.2) or `none`. `none` means no mapped
+ * poles nearby — NOT that the street is dark (most poles outside Kitchener aren't mapped).
+ */
+export type LightingState = 'lit' | 'partial' | 'none'
+
+export interface Segment {
+  id: string
+  coords: LngLat[]
+  length_m: number
+  name: string | null
+  /** Segment comfort score 0–1 (1 = most comfortable). */
+  score: number
+  lighting: LightingState
+  /** Share of the segment within `radius_m` of a mapped light pole, 0–1. */
+  lit_fraction: number
+  open_businesses: number
+  /** Penalty per factor, 0 = comfortable, 1 = not. */
+  penalties: Record<FactorKey, number>
+}
+
+export interface Business {
+  /** OSM id, e.g. "node/2390234" */
+  id: string
+  /** null for the few OSM POIs without a name — use businessName() to display. */
+  name: string | null
+  /** OSM amenity/leisure/tourism value, or "shop:<value>" for shops. */
+  category: string
+  lat: number
+  lng: number
+  opening_hours: string | null
+  /** true / false, or null when hours are unknown. */
+  open: boolean | null
+  /** "HH:MM" local time, when known. */
+  closes_at: string | null
+}
+
+export interface Route {
+  kind: RouteKind
+  /** Other kinds that produced an identical path. */
+  same_as: RouteKind[]
+  geometry: LngLat[]
+  distance_m: number
+  duration_s: number
+  open_businesses: number
+  /** Length-weighted share of the route within reach of a light pole, 0–1. */
+  lit_share: number
+  bar_area_share: number
+  comfort_score: number
+  reason: string
+  main_streets: string[]
+  segments: Segment[]
+  businesses: Business[]
+}
+
+export interface SunTimes {
+  sunrise: IsoDateTime
+  sunset: IsoDateTime
+}
+
+export interface RouteResponse {
+  request_id: string
+  departure_time: IsoDateTime
+  is_night: boolean
+  sun: SunTimes
+  snapped: { origin: LatLng; destination: LatLng }
+  /** Always ordered fastest, balanced, comfort. */
+  routes: Route[]
+  compute_ms: number
+  disclaimer: string
+  attribution: string[]
+}
+
+// ---------------------------------------------------------------------------
+// Layers
+// ---------------------------------------------------------------------------
+
+export interface LightingLayerResponse {
+  /** [lng, lat] light-pole positions. */
+  points: LngLat[]
+  /** Lit radius around each pole in metres (the same radius routing uses). */
+  radius_m: number
+  counts: Record<string, number>
+}
+
+export interface BusinessesLayerResponse {
+  businesses: Business[]
+  time: IsoDateTime
+}
+
+// ---------------------------------------------------------------------------
+// Feedback
+// ---------------------------------------------------------------------------
+
+export interface RouteFeedbackRequest {
+  request_id: string
+  route_kind: RouteKind
+  /** 1–5 */
+  rating: number
+  comment?: string
+  session_id: string
+}
+
+export interface SegmentFeedbackRequest {
+  segment_id: string
+  category: ReportCategoryKey
+  observed_at: IsoDateTime
+  comment?: string
+  session_id: string
+}
+
+export interface CreatedResponse {
+  ok: boolean
+  id: string
+}
+
+// ---------------------------------------------------------------------------
+// User study
+// ---------------------------------------------------------------------------
+
+export interface StudyTrip {
+  id: string
+  label: string
+  origin: LatLng
+  destination: LatLng
+  departure_time: IsoDateTime
+}
+
+export interface StudyTripsResponse {
+  trips: StudyTrip[]
+}
+
+export interface StudyResponseRequest {
+  participant_id: string
+  trip_id: string
+  option_a: RouteKind
+  option_b: RouteKind
+  choice: 'a' | 'b'
+  reason: string
+  request_id: string
+}
+
+// ---------------------------------------------------------------------------
+// Health
+// ---------------------------------------------------------------------------
+
+export interface HealthResponse {
+  ok: boolean
+  segments: number
+  pois: number
+  lamps: number
+  data_built_at: string
+}

@@ -1,0 +1,171 @@
+/**
+ * Typed client for the SafePath API (docs/API.md). With VITE_USE_MOCK=true every call is served
+ * from src/mocks/ after a short simulated delay, so the UI works without a backend.
+ */
+import { env } from '../lib/env'
+import type {
+  BusinessesLayerResponse,
+  ConfigResponse,
+  CreatedResponse,
+  HealthResponse,
+  LightingLayerResponse,
+  RouteFeedbackRequest,
+  RouteRequest,
+  RouteResponse,
+  SegmentFeedbackRequest,
+  StudyResponseRequest,
+  StudyTripsResponse,
+} from './types'
+
+import { ApiError } from './errors'
+
+export { ApiError }
+
+interface RequestOptions {
+  signal?: AbortSignal
+}
+
+/** Pull a readable message out of a FastAPI error body ({ detail: string | [{ msg }] }). */
+function errorMessage(status: number, body: unknown): string {
+  if (body && typeof body === 'object' && 'detail' in body) {
+    const detail = (body as { detail: unknown }).detail
+    if (typeof detail === 'string') return detail
+    if (Array.isArray(detail)) {
+      const msgs = detail
+        .map((d) => (d && typeof d === 'object' && 'msg' in d ? String((d as { msg: unknown }).msg) : ''))
+        .filter(Boolean)
+      if (msgs.length) return msgs.join('; ')
+    }
+  }
+  return `Request failed (${status})`
+}
+
+async function http<T>(method: 'GET' | 'POST', path: string, body?: unknown, opts: RequestOptions = {}): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch(`${env.apiUrl}${path}`, {
+      method,
+      headers:
+        body === undefined ? { Accept: 'application/json' } : { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: opts.signal,
+    })
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err
+    throw new ApiError(0, `Can't reach the SafePath server at ${env.apiUrl}.`)
+  }
+  const text = await res.text()
+  let parsed: unknown = null
+  if (text) {
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      parsed = null
+    }
+  }
+  if (!res.ok) throw new ApiError(res.status, errorMessage(res.status, parsed))
+  return parsed as T
+}
+
+function mock<T>(produce: () => T, opts: RequestOptions = {}, delayMs = 250 + Math.random() * 300): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (opts.signal?.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'))
+      return
+    }
+    const timer = window.setTimeout(() => {
+      try {
+        resolve(produce())
+      } catch (err) {
+        reject(err instanceof Error ? err : new Error(String(err)))
+      }
+    }, delayMs)
+    opts.signal?.addEventListener('abort', () => {
+      window.clearTimeout(timer)
+      reject(new DOMException('Aborted', 'AbortError'))
+    })
+  })
+}
+
+// Loaded lazily so mock fixtures are not bundled into the main chunk for real deployments.
+const loadMocks = () => import('../mocks/handlers').then((m) => m.mockApi)
+
+type MockApi = Awaited<ReturnType<typeof loadMocks>>
+
+function call<T>(viaMock: (m: MockApi) => T, viaHttp: () => Promise<T>, opts?: RequestOptions): Promise<T> {
+  if (!env.useMock) return viaHttp()
+  return loadMocks().then((m) => mock(() => viaMock(m), opts))
+}
+
+export function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException && err.name === 'AbortError'
+}
+
+export const api = {
+  getConfig: (opts?: RequestOptions) =>
+    call(
+      (m) => m.config(),
+      () => http<ConfigResponse>('GET', '/config', undefined, opts),
+      opts,
+    ),
+
+  postRoute: (req: RouteRequest, opts?: RequestOptions) =>
+    call(
+      (m) => m.route(req),
+      () => http<RouteResponse>('POST', '/route', req, opts),
+      opts,
+    ),
+
+  getLightingLayer: (opts?: RequestOptions) =>
+    call(
+      (m) => m.lighting(),
+      () => http<LightingLayerResponse>('GET', '/layers/lighting', undefined, opts),
+      opts,
+    ),
+
+  /** `time` null = now (backend default). */
+  getBusinessesLayer: (time: string | null, opts?: RequestOptions) =>
+    call(
+      (m) => m.businesses(time),
+      () =>
+        http<BusinessesLayerResponse>(
+          'GET',
+          time ? `/layers/businesses?time=${encodeURIComponent(time)}` : '/layers/businesses',
+          undefined,
+          opts,
+        ),
+      opts,
+    ),
+
+  postRouteFeedback: (body: RouteFeedbackRequest) =>
+    call(
+      (m) => m.routeFeedback(body),
+      () => http<CreatedResponse>('POST', '/feedback/route', body),
+    ),
+
+  postSegmentFeedback: (body: SegmentFeedbackRequest) =>
+    call(
+      (m) => m.segmentFeedback(body),
+      () => http<CreatedResponse>('POST', '/feedback/segment', body),
+    ),
+
+  getStudyTrips: (opts?: RequestOptions) =>
+    call(
+      (m) => m.studyTrips(),
+      () => http<StudyTripsResponse>('GET', '/study/trips', undefined, opts),
+      opts,
+    ),
+
+  postStudyResponse: (body: StudyResponseRequest) =>
+    call(
+      (m) => m.studyResponse(body),
+      () => http<CreatedResponse>('POST', '/study/response', body),
+    ),
+
+  getHealth: (opts?: RequestOptions) =>
+    call(
+      (m) => m.health(),
+      () => http<HealthResponse>('GET', '/health', undefined, opts),
+      opts,
+    ),
+}

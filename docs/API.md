@@ -1,0 +1,197 @@
+# SafePath API (v1)
+
+Base URL: `http://localhost:8000` in development (`VITE_API_URL` in the frontend).
+Service area: Waterloo Region — Kitchener, Waterloo and Cambridge. Points outside it get `422`.
+All coordinates in geometry arrays are **`[lng, lat]`** (GeoJSON order, which is also what deck.gl
+expects). Point objects use `{ "lat": ..., "lng": ... }`. Times are ISO 8601 with offset; the
+backend interprets everything in `America/Toronto`.
+
+The same API serves the web app now and the mobile app later.
+
+## Factors
+
+| key          | label                      | weight range | default | penalty `p_i(e,t)` (0 = comfortable, 1 = not)                    |
+|--------------|----------------------------|--------------|---------|------------------------------------------------------------------|
+| `lighting`   | Street lighting            | 0–3          | 2       | share of the segment *outside* the lit radius of every light pole; night only |
+| `businesses` | Open businesses            | 0–3          | 1       | 1 with no open businesses nearby, 0 at ≥ 2 open per 100 m        |
+| `police`     | Near police / hospital     | 0–3          | 0       | 0 within 250 m of a police station or hospital, 1 beyond 1 km   |
+| `bars`       | Avoid late-night bar areas | 0–3          | 1       | share of active bars nearby (late nights, weekends weigh more)   |
+
+Segment cost: `length × (1 + Σ w_i · p_i(e,t)) × m_u(e)`; `m_u` is 1 in Phase 1.
+
+## `GET /config`
+
+```json
+{
+  "factors": [
+    { "key": "lighting", "label": "Street lighting", "description": "...", "default_weight": 2, "min": 0, "max": 3 }
+  ],
+  "report_categories": [
+    { "key": "poor_lighting", "label": "Poor lighting" }
+  ],
+  "study_area": { "type": "Feature", "geometry": { "type": "Polygon", "coordinates": [[[lng, lat], ...]] }, "properties": {} },
+  "bounds": { "south": 43.33, "west": -80.63, "north": 43.53, "east": -80.25 },
+  "center": { "lat": 43.4643, "lng": -80.5204 },
+  "disclaimer": "SafePath estimates how comfortable a walk is likely to feel. It does not guarantee safety.",
+  "attribution": ["© OpenStreetMap contributors", "Streetlights: City of Kitchener Open Data"]
+}
+```
+
+Report categories (environment/experience, never *who* is there):
+`poor_lighting`, `few_people`, `harassment_experienced`, `sidewalk_problem`, `winter_conditions`, `other`.
+
+## `POST /route`
+
+Request:
+
+```json
+{
+  "origin": { "lat": 43.4723, "lng": -80.5449 },
+  "destination": { "lat": 43.4643, "lng": -80.5204 },
+  "departure_time": "2026-10-28T23:00:00-04:00",
+  "weights": { "lighting": 2, "businesses": 1, "police": 0, "bars": 1 }
+}
+```
+
+`departure_time` may be `null` (leave now). Missing weights use defaults.
+
+Response:
+
+```json
+{
+  "request_id": "b2f1…",
+  "departure_time": "2026-10-28T23:00:00-04:00",
+  "is_night": true,
+  "sun": { "sunrise": "2026-10-28T07:52:00-04:00", "sunset": "2026-10-28T18:15:00-04:00" },
+  "snapped": { "origin": { "lat": 0, "lng": 0 }, "destination": { "lat": 0, "lng": 0 } },
+  "routes": [ Route, Route, Route ],
+  "compute_ms": 142,
+  "disclaimer": "...",
+  "attribution": ["..."]
+}
+```
+
+`routes` is always ordered `fastest`, `balanced`, `comfort`. When two kinds produce the same path
+they are still both returned; `same_as` lists the other kinds with an identical path so the UI can
+say "same as fastest".
+
+`Route`:
+
+```json
+{
+  "kind": "comfort",
+  "same_as": [],
+  "geometry": [[-80.5449, 43.4723], ...],
+  "distance_m": 2210.4,
+  "duration_s": 1700,
+  "open_businesses": 21,
+  "lit_share": 0.86,
+  "bar_area_share": 0.05,
+  "comfort_score": 78,
+  "reason": "Adds 4 min to stay on lit King St N and pass 19 more open businesses.",
+  "main_streets": ["King Street North", "University Avenue West"],
+  "segments": [
+    {
+      "id": "123456-789012",
+      "coords": [[-80.54, 43.47], [-80.53, 43.47]],
+      "length_m": 84.2,
+      "name": "King Street North",
+      "score": 0.82,
+      "lighting": "lit",
+      "lit_fraction": 0.93,
+      "open_businesses": 3,
+      "penalties": { "lighting": 0.0, "businesses": 0.2, "police": 1.0, "bars": 0.0 }
+    }
+  ],
+  "businesses": [ Business ]
+}
+```
+
+- `score` is the segment comfort score 0–1 (1 = most comfortable) used to colour the map.
+- `lit_fraction` is the share of the segment within `radius_m` (see `/layers/lighting`) of a mapped light pole.
+  `lighting` summarises it: `lit` (≥ 0.7), `partial` (≥ 0.2) or `none` (no mapped poles nearby —
+  *not* a claim that it's dark; most poles in Waterloo and Cambridge aren't mapped). During daytime
+  the values still describe the infrastructure.
+- `lit_share` is the length-weighted share of the route within reach of a light pole.
+
+`Business`:
+
+```json
+{
+  "id": "node/2390234",
+  "name": "Campus Pizza",
+  "category": "restaurant",
+  "lat": 43.4729,
+  "lng": -80.5375,
+  "opening_hours": "Mo-Su 11:00-03:00",
+  "open": true,
+  "closes_at": "03:00"
+}
+```
+
+`open` is `true`/`false`, or `null` when hours are unknown. Only OSM and field-survey data —
+no Google Places content is ever returned by this API. The frontend fetches Places details live
+when a user taps a business (search by name near `lat/lng`).
+
+## `GET /layers/lighting`
+
+```json
+{
+  "points": [[-80.49, 43.45], ...],
+  "radius_m": 25,
+  "counts": { "kitchener": 14000, "osm": 3000, "survey": 0 }
+}
+```
+
+`points` are `[lng, lat]` light-pole positions. Draw each pole with a lit circle of `radius_m`
+metres around it (the same radius routing uses). Places without poles get no special styling.
+
+## `GET /layers/businesses?time=<iso>`
+
+`{ "businesses": [Business], "time": "<iso>" }` — every POI in the study area with `open` evaluated at `time` (default now).
+
+## `POST /feedback/route`
+
+```json
+{ "request_id": "b2f1…", "route_kind": "comfort", "rating": 4, "comment": "optional", "session_id": "anon-uuid" }
+```
+
+→ `201 { "ok": true, "id": "…" }`. `rating` is 1–5.
+
+## `POST /feedback/segment`
+
+```json
+{
+  "segment_id": "123456-789012",
+  "category": "poor_lighting",
+  "observed_at": "2026-10-28T23:10:00-04:00",
+  "comment": "optional",
+  "session_id": "anon-uuid"
+}
+```
+
+→ `201 { "ok": true, "id": "…" }`. Shared reports affect routing only after several independent
+reports, decay over time, and are never shown individually.
+
+## User study
+
+- `GET /study/trips` → `{ "trips": [{ "id": "t01", "label": "DC → Uptown", "origin": {...}, "destination": {...}, "departure_time": "..." }] }`
+- `POST /study/response`
+
+```json
+{
+  "participant_id": "P07",
+  "trip_id": "t01",
+  "option_a": "comfort",
+  "option_b": "fastest",
+  "choice": "a",
+  "reason": "Busier street",
+  "request_id": "b2f1…"
+}
+```
+
+→ `201 { "ok": true, "id": "…" }`.
+
+## `GET /health`
+
+`{ "ok": true, "segments": 41234, "pois": 1820, "lamps": 9120, "data_built_at": "..." }`

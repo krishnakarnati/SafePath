@@ -1,0 +1,47 @@
+/** Mock implementations of every endpoint in docs/API.md, used when VITE_USE_MOCK=true. */
+import type {
+  BusinessesLayerResponse,
+  ConfigResponse,
+  CreatedResponse,
+  HealthResponse,
+  LightingLayerResponse,
+  RouteFeedbackRequest,
+  RouteRequest,
+  RouteResponse,
+  SegmentFeedbackRequest,
+  StudyResponseRequest,
+  StudyTripsResponse,
+} from '../api/types'
+import { uuid } from '../lib/session'
+import { toTorontoIso } from '../lib/time'
+import { businessesAt, mockConfig, mockLighting, mockStudyTrips } from './data'
+import { BUSINESS_SEEDS } from './geodata'
+import { mockRoute } from './routes'
+
+const clone = <T>(v: T): T => structuredClone(v)
+
+function created(kind: string, body: unknown): CreatedResponse {
+  console.info(`[mock] ${kind}`, body)
+  return { ok: true, id: uuid() }
+}
+
+export const mockApi = {
+  config: (): ConfigResponse => clone(mockConfig),
+  route: (req: RouteRequest): RouteResponse => mockRoute(req),
+  lighting: (): LightingLayerResponse => clone(mockLighting()),
+  businesses: (time: string | null): BusinessesLayerResponse => {
+    const at = time ? new Date(time) : new Date()
+    return { businesses: businessesAt(at), time: toTorontoIso(at) }
+  },
+  routeFeedback: (body: RouteFeedbackRequest): CreatedResponse => created('POST /feedback/route', body),
+  segmentFeedback: (body: SegmentFeedbackRequest): CreatedResponse => created('POST /feedback/segment', body),
+  studyTrips: (): StudyTripsResponse => ({ trips: clone(mockStudyTrips) }),
+  studyResponse: (body: StudyResponseRequest): CreatedResponse => created('POST /study/response', body),
+  health: (): HealthResponse => ({
+    ok: true,
+    segments: 41234,
+    pois: BUSINESS_SEEDS.length,
+    lamps: mockLighting().points.length,
+    data_built_at: '2026-10-27T03:00:00-04:00',
+  }),
+}

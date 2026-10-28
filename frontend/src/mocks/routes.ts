@@ -1,0 +1,302 @@
+/**
+ * Mock POST /route. Builds candidate paths (hand-drawn for UW Davis Centre ↔ Uptown Waterloo,
+ * synthetic for any other pair), scores them with the cost model from docs/API.md
+ * (length × (1 + Σ wᵢ·pᵢ)), and picks fastest / balanced / comfort like the backend would.
+ */
+import type {
+  Business,
+  FactorKey,
+  LatLng,
+  LightingState,
+  LngLat,
+  Route,
+  RouteKind,
+  RouteRequest,
+  RouteResponse,
+  Segment,
+  Weights,
+} from '../api/types'
+import { FACTOR_KEYS } from '../api/types'
+import { haversineM, pathLengthM, toLatLng } from '../lib/geo'
+import { uuid } from '../lib/session'
+import { toTorontoIso, torontoWeekdayMinutes } from '../lib/time'
+import { ApiError } from '../api/errors'
+import { ATTRIBUTION, DISCLAIMER, SERVICE_BOUNDS, businessesAt, mockConfig } from './data'
+import { DC_TO_UPTOWN, type Leg } from './geodata'
+import { sunTimes } from './sun'
+
+const WALK_MPS = 1.3
+const NEAR_M = 70
+const BALANCED_FACTOR = 0.3
+const LIT_FRACTION: Record<LightingState, number> = { lit: 0.9, partial: 0.45, none: 0 }
+
+interface Candidate {
+  legs: Leg[]
+}
+
+function reverseLegs(legs: readonly Leg[]): Leg[] {
+  return [...legs].reverse().map((l) => ({ ...l, coords: [...l.coords].reverse() }))
+}
+
+/** Deterministic pseudo-random in [0, 1) from a coordinate. */
+function hash01(x: number, y: number, salt: number): number {
+  const s = Math.sin(x * 12.9898 + y * 78.233 + salt * 37.719) * 43758.5453
+  return s - Math.floor(s)
+}
+
+function syntheticCandidates(o: LatLng, d: LatLng): Candidate[] {
+  const dx = d.lng - o.lng
+  const dy = d.lat - o.lat
+  // Perpendicular unit-ish vector (in degrees, corrected for longitude scale)
+  const k = Math.cos((o.lat * Math.PI) / 180)
+  const len = Math.hypot(dx * k, dy) || 1e-9
+  const px = -dy / len / k
+  const py = (dx * k) / len
+  const lighting: LightingState[] = ['lit', 'partial', 'none']
+  const make = (bow: number, quality: number, salt: number): Candidate => {
+    const pts: LngLat[] = []
+    const steps = 14
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps
+      const off = Math.sin(Math.PI * t) * bow * len
+      // A little zig-zag so it reads as a street grid rather than a straight line.
+      const jig = i > 0 && i < steps ? (hash01(o.lat + t, o.lng, salt) - 0.5) * 0.0004 : 0
+      pts.push([o.lng + dx * t + px * off + jig, o.lat + dy * t + py * off])
+    }
+    const legs: Leg[] = []
+    for (let i = 1; i < pts.length; i += 2) {
+      const end = Math.min(i + 1, pts.length - 1)
+      const r = hash01(pts[i][0], pts[i][1], salt)
+      const li = r < quality ? 0 : r < quality + 0.25 ? 1 : 2
+      legs.push({
+        name: ['Local street', 'Collector road', 'Main street', 'Multi-use path'][Math.floor(hash01(r, salt, 2) * 4)],
+        coords: pts.slice(i - 1, end + 1),
+        lighting: lighting[li],
+        activity: Math.max(0, Math.min(1, 1 - quality + (hash01(r, 1, salt) - 0.5) * 0.4)),
+        police: 1,
+        bars: hash01(r, 3, salt) > 0.85 ? 0.5 : 0,
+      })
+    }
+    return { legs }
+  }
+  return [make(0, 0.35, 1), make(0.12, 0.6, 2), make(-0.2, 0.85, 3)]
+}
+
+function candidatesFor(o: LatLng, d: LatLng): { candidates: Candidate[]; snapped: { origin: LatLng; destination: LatLng } } {
+  const fx = DC_TO_UPTOWN
+  const near = (a: LatLng, b: LatLng) => haversineM(a, b) < 300
+  if (near(o, fx.origin) && near(d, fx.destination)) {
+    return {
+      candidates: [{ legs: [...fx.fastest] }, { legs: [...fx.balanced] }, { legs: [...fx.comfort] }],
+      snapped: { origin: fx.origin, destination: fx.destination },
+    }
+  }
+  if (near(o, fx.destination) && near(d, fx.origin)) {
+    return {
+      candidates: [{ legs: reverseLegs(fx.fastest) }, { legs: reverseLegs(fx.balanced) }, { legs: reverseLegs(fx.comfort) }],
+      snapped: { origin: fx.destination, destination: fx.origin },
+    }
+  }
+  return { candidates: syntheticCandidates(o, d), snapped: { origin: o, destination: d } }
+}
+
+function distToSegmentM(p: LatLng, a: LngLat, b: LngLat): number {
+  // Planar approximation is fine at this scale.
+  const k = Math.cos((p.lat * Math.PI) / 180) * 111320
+  const ax = a[0] * k
+  const ay = a[1] * 110540
+  const bx = b[0] * k
+  const by = b[1] * 110540
+  const px = p.lng * k
+  const py = p.lat * 110540
+  const vx = bx - ax
+  const vy = by - ay
+  const t = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / (vx * vx + vy * vy || 1)))
+  return Math.hypot(px - (ax + vx * t), py - (ay + vy * t))
+}
+
+interface Scored {
+  segments: Segment[]
+  businesses: Business[]
+  length: number
+  geometry: LngLat[]
+  key: string
+}
+
+function scoreCandidate(c: Candidate, weights: Weights, night: boolean, weekendNight: boolean, pois: Business[]): Scored {
+  const segments: Segment[] = []
+  const nearby = new Map<string, Business>()
+  const geometry: LngLat[] = []
+  const wSum = FACTOR_KEYS.reduce((s, k) => s + weights[k], 0)
+  c.legs.forEach((leg, li) => {
+    for (let i = 1; i < leg.coords.length; i++) {
+      const a = leg.coords[i - 1]
+      const b = leg.coords[i]
+      if (geometry.length === 0) geometry.push(a)
+      geometry.push(b)
+      const near = pois.filter((p) => distToSegmentM(p, a, b) <= NEAR_M)
+      near.forEach((p) => nearby.set(p.id, p))
+      const openNear = near.filter((p) => p.open === true).length
+      const length_m = haversineM(toLatLng(a), toLatLng(b))
+      const per100 = (openNear / Math.max(length_m, 1)) * 100
+      // Share of the segment within the lit radius of a mapped pole; penalty = share outside it.
+      const litFraction = LIT_FRACTION[leg.lighting]
+      const penalties: Record<FactorKey, number> = {
+        lighting: night ? 1 - litFraction : 0,
+        businesses:
+          per100 >= 2
+            ? 0
+            : openNear > 0
+              ? Math.min(leg.activity, 1 - per100 / 2)
+              : night
+                ? Math.max(leg.activity, 0.6)
+                : leg.activity * 0.6,
+        police: leg.police,
+        bars: night ? Math.min(1, leg.bars * (weekendNight ? 1.4 : 1)) : 0,
+      }
+      const weighted = FACTOR_KEYS.reduce((s, k) => s + weights[k] * penalties[k], 0)
+      const score = wSum === 0 ? 1 : 1 - weighted / wSum
+      const wayId = 1000000 + Math.floor(hash01(a[0], a[1], li) * 8999999)
+      const nodeId = 100000 + Math.floor(hash01(b[0], b[1], i) * 899999)
+      segments.push({
+        id: `${wayId}-${nodeId}`,
+        coords: [a, b],
+        length_m: Math.round(length_m * 10) / 10,
+        name: leg.name,
+        score: Math.round(score * 100) / 100,
+        lighting: leg.lighting,
+        lit_fraction: litFraction,
+        open_businesses: openNear,
+        penalties: Object.fromEntries(FACTOR_KEYS.map((k) => [k, Math.round(penalties[k] * 100) / 100])) as Record<
+          FactorKey,
+          number
+        >,
+      })
+    }
+  })
+  return {
+    segments,
+    businesses: [...nearby.values()],
+    length: pathLengthM(geometry),
+    geometry,
+    key: geometry.map(([x, y]) => `${x.toFixed(5)},${y.toFixed(5)}`).join(';'),
+  }
+}
+
+function cost(s: Scored, weights: Weights): number {
+  return s.segments.reduce(
+    (sum, seg) => sum + seg.length_m * (1 + FACTOR_KEYS.reduce((a, k) => a + weights[k] * seg.penalties[k], 0)),
+    0,
+  )
+}
+
+function share(s: Scored, pred: (seg: Segment) => boolean): number {
+  const total = s.segments.reduce((a, g) => a + g.length_m, 0) || 1
+  return s.segments.filter(pred).reduce((a, g) => a + g.length_m, 0) / total
+}
+
+/** Length-weighted share of the route within reach of a light pole. */
+function litShare(s: Scored): number {
+  const total = s.segments.reduce((a, g) => a + g.length_m, 0) || 1
+  return s.segments.reduce((a, g) => a + g.lit_fraction * g.length_m, 0) / total
+}
+
+function mainStreets(s: Scored): string[] {
+  const byName = new Map<string, number>()
+  for (const g of s.segments) if (g.name) byName.set(g.name, (byName.get(g.name) ?? 0) + g.length_m)
+  return [...byName.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 2)
+    .map(([n]) => n)
+}
+
+function reasonFor(kind: RouteKind, route: Route, fastest: Route, sameAs: RouteKind[], night: boolean): string {
+  if (kind === 'fastest') {
+    const away = 1 - route.lit_share
+    if (night && away > 0.2) return `Shortest walk; about ${Math.round(away * 100)}% of it has no mapped streetlights nearby.`
+    return `Shortest walk, mostly along ${route.main_streets[0] ?? 'local streets'}.`
+  }
+  if (sameAs.includes('fastest')) return 'Same path as the fastest route — it already suits your preferences.'
+  const extraMin = Math.max(0, Math.round((route.duration_s - fastest.duration_s) / 60))
+  const moreOpen = route.open_businesses - fastest.open_businesses
+  const litLen = (name: string) => {
+    const segs = route.segments.filter((g) => g.name === name)
+    const total = segs.reduce((a, g) => a + g.length_m, 0) || 1
+    return segs.reduce((a, g) => a + g.lit_fraction * g.length_m, 0) / total
+  }
+  const fresh = route.main_streets.filter((s) => !fastest.main_streets.includes(s))
+  const litStreet = fresh.find((s) => litLen(s) > 0.7)
+  const parts: string[] = []
+  if (night && litStreet && route.lit_share > fastest.lit_share + 0.1) parts.push(`stay near the streetlights on ${litStreet}`)
+  else parts.push(`use ${fresh[0] ?? route.main_streets[0] ?? 'busier streets'}`)
+  if (moreOpen > 0) parts.push(`pass ${moreOpen} more open business${moreOpen === 1 ? '' : 'es'}`)
+  if (route.bar_area_share + 0.05 < fastest.bar_area_share) parts.push('skip the busiest bar blocks')
+  return `Adds ${extraMin} min to ${parts.join(' and ')}.`
+}
+
+const inServiceArea = (p: LatLng) =>
+  p.lat >= SERVICE_BOUNDS.south && p.lat <= SERVICE_BOUNDS.north && p.lng >= SERVICE_BOUNDS.west && p.lng <= SERVICE_BOUNDS.east
+
+export function mockRoute(req: RouteRequest): RouteResponse {
+  if (!inServiceArea(req.origin) || !inServiceArea(req.destination)) {
+    throw new ApiError(422, 'Start or destination is outside Waterloo Region (Kitchener, Waterloo, Cambridge).')
+  }
+  const defaults = Object.fromEntries(mockConfig.factors.map((f) => [f.key, f.default_weight])) as Weights
+  const weights: Weights = { ...defaults, ...req.weights }
+  const at = req.departure_time ? new Date(req.departure_time) : new Date()
+  const sun = sunTimes(at, req.origin.lat, req.origin.lng)
+  const night = at < sun.sunrise || at > sun.sunset
+  const { weekday, minutes } = torontoWeekdayMinutes(at)
+  // Friday/Saturday evenings and the early hours of Saturday/Sunday
+  const lateFriSat = (weekday === 4 || weekday === 5) && minutes > 20 * 60
+  const earlySatSun = (weekday === 5 || weekday === 6) && minutes < 4 * 60
+  const weekendNight = night && (lateFriSat || earlySatSun)
+  const pois = businessesAt(at)
+
+  const { candidates, snapped } = candidatesFor(req.origin, req.destination)
+  const scored = candidates.map((c) => scoreCandidate(c, weights, night, weekendNight, pois))
+  // "Balanced" trades off comfort more lightly than "comfort" does.
+  const halfWeights = Object.fromEntries(FACTOR_KEYS.map((k) => [k, weights[k] * BALANCED_FACTOR])) as Weights
+  const argmin = (f: (s: Scored) => number) => scored.reduce((best, s) => (f(s) < f(best) ? s : best), scored[0])
+  const pick: Record<RouteKind, Scored> = {
+    fastest: argmin((s) => s.length),
+    balanced: argmin((s) => cost(s, halfWeights)),
+    comfort: argmin((s) => cost(s, weights)),
+  }
+  const kinds: RouteKind[] = ['fastest', 'balanced', 'comfort']
+
+  const routes: Route[] = kinds.map((kind) => {
+    const s = pick[kind]
+    const total = s.segments.reduce((a, g) => a + g.length_m, 0) || 1
+    const comfort = s.segments.reduce((a, g) => a + g.score * g.length_m, 0) / total
+    return {
+      kind,
+      same_as: kinds.filter((k) => k !== kind && pick[k].key === s.key),
+      geometry: s.geometry,
+      distance_m: Math.round(s.length * 10) / 10,
+      duration_s: Math.round(s.length / WALK_MPS),
+      open_businesses: s.businesses.filter((b) => b.open === true).length,
+      lit_share: Math.round(litShare(s) * 100) / 100,
+      bar_area_share: Math.round(share(s, (g) => g.penalties.bars >= 0.3) * 100) / 100,
+      comfort_score: Math.round(comfort * 100),
+      reason: '',
+      main_streets: mainStreets(s),
+      segments: s.segments,
+      businesses: s.businesses,
+    }
+  })
+  const fastest = routes[0]
+  for (const r of routes) r.reason = reasonFor(r.kind, r, fastest, r.same_as, night)
+
+  return {
+    request_id: uuid(),
+    departure_time: toTorontoIso(at),
+    is_night: night,
+    sun: { sunrise: toTorontoIso(sun.sunrise), sunset: toTorontoIso(sun.sunset) },
+    snapped,
+    routes,
+    compute_ms: 40 + Math.round(Math.random() * 120),
+    disclaimer: DISCLAIMER,
+    attribution: ATTRIBUTION,
+  }
+}

@@ -1,0 +1,182 @@
+"""In-memory feature store and walk graph used by the router.
+
+Loaded once at startup, either from the pipeline's output files (``SAFEPATH_DATA_SOURCE=file``,
+the default) or from Supabase/PostGIS (``SAFEPATH_DATA_SOURCE=postgres``).
+
+The graph is a symmetric CSR matrix; per request the router fills its weights from the cost array
+and runs SciPy's compiled Dijkstra, which keeps region-wide routes well under a second.
+"""
+
+from __future__ import annotations
+
+import gzip
+from dataclasses import dataclass, field
+
+import numpy as np
+import orjson
+from pyproj import Transformer
+from scipy import sparse
+from scipy.sparse import csgraph
+from scipy.spatial import cKDTree
+
+from . import opening_hours as oh
+from .config import DATA_SOURCE, DATABASE_URL, FEATURE_ARRAYS_PATH, FEATURE_STORE_PATH, UTM_EPSG
+
+_to_utm = Transformer.from_crs(4326, UTM_EPSG, always_xy=True).transform
+
+
+@dataclass
+class FeatureStore:
+    meta: dict
+    study_area: dict
+    bounds: dict
+    node_osm_id: np.ndarray
+    node_lng: np.ndarray
+    node_lat: np.ndarray
+    seg_u: np.ndarray
+    seg_v: np.ndarray
+    length: np.ndarray
+    name: list[str | None]
+    highway: list[str]
+    lit_fraction: np.ndarray
+    help_dist: np.ndarray
+    coord_offsets: np.ndarray   # (S + 1,) into coords
+    coords: np.ndarray          # (N, 2) lng, lat
+    pois: list[dict]
+    links: np.ndarray           # (n, 3): segment index, poi index, distance
+    lamp_lnglat: np.ndarray     # (L, 2)
+    lamp_source: list[str]      # (L,)
+    # Derived
+    seg_id: list[str] = field(init=False)
+    seg_index: dict[str, int] = field(init=False)
+    node_xy: np.ndarray = field(init=False)
+    node_tree: cKDTree = field(init=False)
+    graph: sparse.csr_matrix = field(init=False)
+    graph_edge: np.ndarray = field(init=False)      # CSR entry → segment index
+    routable_nodes: np.ndarray = field(init=False)
+    poi_kind: np.ndarray = field(init=False)
+    poi_slots: np.ndarray = field(init=False)       # (P, 672) bool
+    poi_hours_known: np.ndarray = field(init=False)
+    seg_poi: sparse.csr_matrix = field(init=False)  # (S, P) 1 where POI is near segment
+    # Shared user-report penalties, refreshed from feedback (0 = no effect).
+    report_penalty_night: np.ndarray = field(init=False)
+    report_penalty_day: np.ndarray = field(init=False)
+
+    def __post_init__(self):
+        n_nodes, n_seg = len(self.node_lng), len(self.seg_u)
+        osm = self.node_osm_id
+        self.seg_id = [f"{a}-{b}" for a, b in zip(osm[self.seg_u].tolist(), osm[self.seg_v].tolist())]
+        self.seg_index = {s: i for i, s in enumerate(self.seg_id)}
+        x, y = _to_utm(self.node_lng, self.node_lat)
+        self.node_xy = np.column_stack([x, y])
+
+        rows = np.concatenate([self.seg_u, self.seg_v])
+        cols = np.concatenate([self.seg_v, self.seg_u])
+        edge = np.concatenate([np.arange(n_seg), np.arange(n_seg)])
+        # Store edge index + 1 so no entry is an explicit zero, then read the permutation back.
+        g = sparse.csr_matrix((edge + 1.0, (rows, cols)), shape=(n_nodes, n_nodes))
+        g.sort_indices()
+        self.graph_edge = g.data.astype(np.int64) - 1
+        self.graph = g
+
+        # Snap only to the largest connected component so every snapped pair is routable.
+        _, labels = csgraph.connected_components(g, directed=False)
+        main = np.argmax(np.bincount(labels))
+        self.routable_nodes = np.flatnonzero(labels == main)
+        self.node_tree = cKDTree(self.node_xy[self.routable_nodes])
+
+        self.poi_kind = np.array([p["kind"] for p in self.pois])
+        slots = np.zeros((len(self.pois), oh.SLOTS_PER_WEEK), dtype=bool)
+        known = np.zeros(len(self.pois), dtype=bool)
+        for j, p in enumerate(self.pois):
+            if p.get("slots"):
+                slots[j] = oh.from_hex(p["slots"])
+                known[j] = True
+        self.poi_slots, self.poi_hours_known = slots, known
+        if len(self.links):
+            r, c = self.links[:, 0].astype(int), self.links[:, 1].astype(int)
+            self.seg_poi = sparse.csr_matrix((np.ones(len(r)), (r, c)), shape=(n_seg, len(self.pois)))
+        else:
+            self.seg_poi = sparse.csr_matrix((n_seg, len(self.pois)))
+        self.report_penalty_night = np.zeros(n_seg)
+        self.report_penalty_day = np.zeros(n_seg)
+
+    def snap(self, lat: float, lng: float) -> tuple[int, float]:
+        """Nearest routable node and its distance in metres."""
+        x, y = _to_utm(lng, lat)
+        d, k = self.node_tree.query([x, y])
+        return int(self.routable_nodes[k]), float(d)
+
+    def segment_coords(self, i: int) -> np.ndarray:
+        return self.coords[self.coord_offsets[i]:self.coord_offsets[i + 1]]
+
+    def edge_between(self, a: int, b: int) -> int:
+        lo, hi = self.graph.indptr[a], self.graph.indptr[a + 1]
+        k = lo + np.searchsorted(self.graph.indices[lo:hi], b)
+        return int(self.graph_edge[k])
+
+    def segment_pois(self, seg_indices: np.ndarray) -> np.ndarray:
+        return np.unique(self.seg_poi[seg_indices].indices)
+
+
+def load_from_file(arrays_path=FEATURE_ARRAYS_PATH, doc_path=FEATURE_STORE_PATH) -> FeatureStore:
+    a = np.load(arrays_path)
+    with gzip.open(doc_path, "rb") as f:
+        d = orjson.loads(f.read())
+    names = d["meta"]["lamp_source_names"]
+    return FeatureStore(
+        meta=d["meta"], study_area=d["study_area"], bounds=d["bounds"],
+        node_osm_id=a["node_osm_id"], node_lng=a["node_lng"], node_lat=a["node_lat"],
+        seg_u=a["seg_u"].astype(np.int64), seg_v=a["seg_v"].astype(np.int64), length=a["length"],
+        name=d["names"], highway=d["highway"], lit_fraction=a["lit_fraction"].astype(float),
+        help_dist=a["help_dist"].astype(float), coord_offsets=a["coord_offsets"], coords=a["coords"],
+        pois=d["pois"], links=a["links"].astype(float), lamp_lnglat=a["lamp_lnglat"],
+        lamp_source=[names[i] for i in a["lamp_source"]],
+    )
+
+
+def load_from_postgres(dsn: str) -> FeatureStore:
+    import psycopg
+    import shapely
+
+    with psycopg.connect(dsn) as conn, conn.cursor() as cur:
+        cur.execute("select value from build_meta where key = 'feature_store'")
+        row = cur.fetchone()
+        if row is None:
+            raise RuntimeError("Supabase has no feature store yet; run `python -m pipeline.load_postgis`")
+        doc = row[0]
+        cur.execute("select osm_id, st_x(geom), st_y(geom) from walk_nodes order by idx")
+        nodes = np.array(cur.fetchall(), dtype=float)
+        cur.execute("select u_idx, v_idx, length_m, lit_fraction, help_dist_m, name, highway, "
+                    "st_asbinary(geom) from segments order by idx")
+        segs = cur.fetchall()
+        cur.execute("select id, kind, category, name, st_y(geom), st_x(geom), opening_hours, hours_source, "
+                    "open_slots from pois order by idx")
+        keys = ["id", "kind", "category", "name", "lat", "lng", "opening_hours", "hours_source", "slots"]
+        pois = [dict(zip(keys, r)) for r in cur.fetchall()]
+        cur.execute("select s.idx, p.idx, sp.distance_m from segment_pois sp "
+                    "join segments s on s.id = sp.segment_id join pois p on p.id = sp.poi_id")
+        links = np.array(cur.fetchall(), dtype=float).reshape(-1, 3)
+        cur.execute("select st_x(geom), st_y(geom), source from streetlights")
+        lamps = cur.fetchall()
+
+    geoms = shapely.from_wkb([s[7] for s in segs])
+    counts = shapely.get_num_coordinates(geoms)
+    return FeatureStore(
+        meta=doc["meta"], study_area=doc["study_area"], bounds=doc["bounds"],
+        node_osm_id=nodes[:, 0].astype(np.int64), node_lng=nodes[:, 1], node_lat=nodes[:, 2],
+        seg_u=np.array([s[0] for s in segs], dtype=np.int64), seg_v=np.array([s[1] for s in segs], dtype=np.int64),
+        length=np.array([s[2] for s in segs], dtype=float), lit_fraction=np.array([s[3] for s in segs], dtype=float),
+        help_dist=np.array([s[4] for s in segs], dtype=float), name=[s[5] for s in segs],
+        highway=[s[6] for s in segs], coord_offsets=np.concatenate([[0], np.cumsum(counts)]),
+        coords=shapely.get_coordinates(geoms), pois=pois, links=links,
+        lamp_lnglat=np.array([[x, y] for x, y, _ in lamps]).reshape(-1, 2), lamp_source=[s for _, _, s in lamps],
+    )
+
+
+def load() -> FeatureStore:
+    if DATA_SOURCE == "postgres":
+        if not DATABASE_URL:
+            raise RuntimeError("SAFEPATH_DATA_SOURCE=postgres requires DATABASE_URL")
+        return load_from_postgres(DATABASE_URL)
+    return load_from_file()

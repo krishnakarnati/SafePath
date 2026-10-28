@@ -1,0 +1,71 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from safepath import api, feedback
+
+from .conftest import A, B, make_store
+
+
+@pytest.fixture
+def client(monkeypatch, tmp_path):
+    monkeypatch.setattr(api, "load", make_store)
+    monkeypatch.setattr(feedback, "open_store", lambda: feedback.LocalStore(tmp_path))
+    with TestClient(api.app) as c:
+        yield c
+
+
+def route_body(**kw):
+    return {"origin": {"lat": A[0], "lng": A[1]}, "destination": {"lat": B[0], "lng": B[1]},
+            "departure_time": "2026-11-13T23:00:00-05:00",
+            "weights": {"lighting": 2, "businesses": 1}, **kw}
+
+
+def test_config(client):
+    body = client.get("/config").json()
+    assert [f["key"] for f in body["factors"]] == ["lighting", "businesses", "police", "bars"]
+    assert "© OpenStreetMap contributors" in body["attribution"]
+    assert set(body["bounds"]) == {"west", "south", "east", "north"}
+    assert "guarantee" in body["disclaimer"]
+
+
+def test_route_and_feedback_flow(client, tmp_path):
+    res = client.post("/route", json=route_body())
+    assert res.status_code == 200
+    data = res.json()
+    comfort = data["routes"][2]
+    assert comfort["kind"] == "comfort" and comfort["distance_m"] == pytest.approx(700)
+
+    fb = client.post("/feedback/route", json={"request_id": data["request_id"], "route_kind": "comfort",
+                                              "rating": 5, "session_id": "s1"})
+    assert fb.status_code == 201
+    seg = comfort["segments"][0]["id"]
+    rep = client.post("/feedback/segment", json={"segment_id": seg, "category": "poor_lighting",
+                                                 "session_id": "s1"})
+    assert rep.status_code == 201
+    study = client.post("/study/response", json={
+        "participant_id": "P01", "trip_id": "t01", "option_a": "comfort", "option_b": "fastest",
+        "choice": "a", "reason": "lit", "request_id": data["request_id"]})
+    assert study.status_code == 201
+    saved = (tmp_path / "study_responses.jsonl").read_text()
+    assert '"option_a_metrics": {"distance_m": 700.0' in saved
+    # Feedback never stores where people walked.
+    assert "origin" not in saved and "43.46" not in (tmp_path / "route_feedback.jsonl").read_text()
+
+
+def test_validation(client):
+    assert client.post("/route", json=route_body(weights={"lighting": 9})).status_code == 422
+    far = route_body(origin={"lat": 43.7, "lng": -80.3})
+    res = client.post("/route", json=far)
+    assert res.status_code == 422 and "Waterloo Region" in res.json()["detail"]
+    assert client.post("/feedback/segment", json={"segment_id": "nope", "category": "poor_lighting",
+                                                  "session_id": "s"}).status_code == 404
+    assert client.post("/feedback/segment", json={"segment_id": "1-2", "category": "homeless",
+                                                  "session_id": "s"}).status_code == 422
+
+
+def test_layers(client):
+    lighting = client.get("/layers/lighting").json()
+    assert len(lighting["points"]) == 2 and lighting["radius_m"] == 25
+    assert lighting["counts"] == {"kitchener": 1, "osm": 1}
+    biz = client.get("/layers/businesses", params={"time": "2026-11-13T23:00:00-05:00"}).json()
+    assert len(biz["businesses"]) == 16 and all(b["open"] for b in biz["businesses"])
