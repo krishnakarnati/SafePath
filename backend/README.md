@@ -6,7 +6,7 @@ FastAPI comfort router, data pipeline and feedback API. Python 3.11+, managed wi
 ```bash
 cd backend
 uv sync --extra pipeline        # API + pipeline dependencies (OSMnx, GeoPandas)
-uv run python -m pipeline.fetch # download raw data for Waterloo Region (≈10–20 min; Overpass is sometimes busy)
+uv run python -m pipeline.fetch # download raw data for Waterloo Region (Overpass can be busy; fetch retries alternate providers)
 uv run python -m pipeline.build # build data/processed/feature_store.{npz,json.gz}
 uv run uvicorn safepath.api:app --reload   # http://localhost:8000/docs
 uv run pytest                   # unit + API tests, and the latency test once data is built
