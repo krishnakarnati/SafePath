@@ -1,67 +1,89 @@
 import type { Layer } from '@deck.gl/core'
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
 import type { Business, ConfigResponse, LatLng, LngLat, RouteKind, RouteRequest, Segment, Weights } from '../api/types'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
 import { useFetch } from '../hooks/useFetch'
-import type { ThemePreference } from '../hooks/useTheme'
-import { ROUTE_KIND_LABEL } from '../lib/colors'
+import { useIsDesktop } from '../hooks/useMediaQuery'
+import type { ThemeState } from '../hooks/useTheme'
 import { departureIso, type Departure } from '../lib/departure'
 import { formatLatLng } from '../lib/geo'
 import { useMapsAvailable } from '../lib/mapsAvailable'
-import { PRESETS, type PlaceValue } from '../lib/places'
-import { formatClock, formatDistance, formatDuration } from '../lib/time'
+import type { PlaceValue, Preset } from '../lib/places'
+import { groupOf, groupRoutes, type RouteGroup } from '../lib/routeGroups'
+import { formatClock } from '../lib/time'
 import { BusinessPanel } from './business/BusinessPanel'
+import { DirectionsFields, type Field } from './directions/DirectionsFields'
+import { DisclaimerLine } from './directions/DisclaimerLine'
+import { PreferencesDialog } from './directions/PreferencesDialog'
+import { RouteDetailsView } from './directions/RouteDetailsView'
+import { RouteList, RouteSummary } from './directions/RouteList'
+import { TripOptions } from './directions/TripOptions'
 import { RateRouteDialog } from './feedback/RateRouteDialog'
 import { ReportSegmentDialog } from './feedback/ReportSegmentDialog'
-import { Disclaimer } from './layout/Disclaimer'
-import { Header } from './layout/Header'
-import { ResponsiveShell } from './layout/ResponsiveShell'
+import { BottomSheet } from './layout/BottomSheet'
+import { snapHeight, useViewportHeight, type Snap } from '../lib/sheet'
+import { PanelCard } from './layout/PanelCard'
 import { Attribution } from './map/Attribution'
-import { LayerToggles, type LayerVisibility } from './map/LayerToggles'
+import { LayerChips } from './map/LayerChips'
 import { businessesLayer, lightingLayers, plannerRouteLayers, POLE_DOT_MIN_ZOOM, studyAreaLayer } from './map/layers'
-import { Legend } from './map/Legend'
+import { LayersMenu, type LayerVisibility } from './map/LayersMenu'
+import { MapControls } from './map/MapControls'
 import { MapNotice } from './map/MapNotice'
 import { MapView } from './map/MapView'
-import { DepartureTime } from './planner/DepartureTime'
-import { TripPlanner, type Field } from './planner/TripPlanner'
-import { WeightSliders } from './planner/WeightSliders'
-import { RouteCards } from './routes/RouteCards'
-import { RouteDetails } from './routes/RouteDetails'
-import { btnGhost, btnSecondary } from './ui/buttons'
+import { AboutDialog } from './menu/AboutDialog'
+import { AppMenu } from './menu/AppMenu'
+import { QuickPicks } from './search/QuickPicks'
+import { SearchPill } from './search/SearchPill'
+import { btnSecondary } from './ui/buttons'
 import { Icon } from './ui/Icon'
 
 const FALLBACK_CENTER: LatLng = { lat: 43.4643, lng: -80.5204 }
 const NO_BUSINESSES: Business[] = []
+const PANEL_W = 400
+const PANEL_GAP = 16
 
 function defaultWeights(cfg: ConfigResponse | null): Weights | null {
   if (!cfg) return null
   return Object.fromEntries(cfg.factors.map((f) => [f.key, f.default_weight])) as Weights
 }
 
-interface PlannerPageProps {
-  theme: { preference: ThemePreference; resolved: 'light' | 'dark'; cycle: () => void }
-}
+const presetPlace = (p: Preset): PlaceValue => ({ position: p.position, label: p.label, source: 'preset' })
 
-export function PlannerPage({ theme }: PlannerPageProps) {
+export function PlannerPage({ theme }: { theme: ThemeState }) {
   const mapsAvailable = useMapsAvailable()
+  const desktop = useIsDesktop()
+  const vh = useViewportHeight()
   const config = useFetch('config', (signal) => api.getConfig({ signal }))
   const cfg = config.data
 
+  // --- Trip state ---
   const [origin, setOrigin] = useState<PlaceValue | null>(null)
   const [destination, setDestination] = useState<PlaceValue | null>(null)
+  const [directionsOpen, setDirectionsOpen] = useState(false)
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const [focusStart, setFocusStart] = useState(false)
   const [weightsOverride, setWeights] = useState<Weights | null>(null)
   const [departure, setDeparture] = useState<Departure>({ mode: 'now' })
   // Normal navigation by default: the fastest route is selected; comfort/balanced are options.
   const [selectedKind, setSelectedKind] = useState<RouteKind>('fastest')
-  const [streetLevel, setStreetLevel] = useState(false)
+  const [pickMode, setPickMode] = useState<Field | null>(null)
+  const [locating, setLocating] = useState(false)
+  const [locateError, setLocateError] = useState<string | null>(null)
+  const [userPosition, setUserPosition] = useState<LatLng | null>(null)
+
+  // --- UI state ---
   const [layersVis, setLayersVis] = useState<LayerVisibility>({ lighting: false, businesses: false })
   const [lightingRequested, setLightingRequested] = useState(false)
-  const [pickMode, setPickMode] = useState<Field | null>(null)
+  const [polesVisible, setPolesVisible] = useState(false)
   const [business, setBusiness] = useState<Business | null>(null)
   const [segment, setSegment] = useState<Segment | null>(null)
   const [rateOpen, setRateOpen] = useState(false)
+  const [prefsOpen, setPrefsOpen] = useState(false)
+  const [aboutOpen, setAboutOpen] = useState(false)
   const [rated, setRated] = useState<ReadonlySet<string>>(new Set())
+  const [sheetSnap, setSheetSnap] = useState<Snap>('peek')
+  const [sheetPx, setSheetPx] = useState(0)
 
   // A new trip starts on the fastest route again (adjust state during render, no effect needed).
   const tripKey = origin && destination ? `${formatLatLng(origin.position)}|${formatLatLng(destination.position)}` : null
@@ -69,12 +91,17 @@ export function PlannerPage({ theme }: PlannerPageProps) {
   if (tripKey !== prevTripKey) {
     setPrevTripKey(tripKey)
     setSelectedKind('fastest')
+    setDetailsOpen(false)
   }
 
-  const weights = weightsOverride ?? defaultWeights(cfg)
+  const defaults = defaultWeights(cfg)
+  const weights = weightsOverride ?? defaults
+  const preferencesChanged = Boolean(
+    weightsOverride && defaults && cfg?.factors.some((f) => weightsOverride[f.key] !== defaults[f.key]),
+  )
   const depIso = departureIso(departure)
 
-  // --- Routes (debounced so slider drags and typing do not flood the API) ---
+  // --- Routes (debounced so preference taps and typing do not flood the API) ---
   const routeRequest: RouteRequest | null =
     origin && destination && weights
       ? { origin: origin.position, destination: destination.position, departure_time: depIso, weights }
@@ -88,8 +115,9 @@ export function PlannerPage({ theme }: PlannerPageProps) {
   )
   const routeData = routeKey ? routes.data : null
   const routesPending = routeKey !== null && (routes.loading || routeKey !== debouncedRouteKey)
-  const selectedRoute =
-    routeData?.routes.find((r) => r.kind === selectedKind) ?? routeData?.routes[routeData.routes.length - 1] ?? null
+  const groups = useMemo(() => (routeData ? groupRoutes(routeData.routes) : []), [routeData])
+  const selectedGroup: RouteGroup | null = groupOf(groups, selectedKind) ?? groups[0] ?? null
+  const selectedRoute = selectedGroup?.route ?? null
 
   // --- Layers ---
   const lighting = useFetch(lightingRequested ? 'lighting' : null, (signal) => api.getLightingLayer({ signal }))
@@ -101,47 +129,109 @@ export function PlannerPage({ theme }: PlannerPageProps) {
     setLayersVis(next)
   }, [])
 
+  // --- Places & location ---
+  const locateAsOrigin = useCallback(() => {
+    if (!('geolocation' in navigator)) {
+      setLocateError('Location is not available in this browser.')
+      return
+    }
+    setLocating(true)
+    setLocateError(null)
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocating(false)
+        const p = { lat: pos.coords.latitude, lng: pos.coords.longitude }
+        setUserPosition(p)
+        setOrigin({ position: p, label: 'Your location', source: 'gps' })
+        setFocusStart(false)
+      },
+      (err) => {
+        setLocating(false)
+        setFocusStart(true)
+        setLocateError(err.code === err.PERMISSION_DENIED ? 'Location permission was denied.' : "Couldn't get your location.")
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 },
+    )
+  }, [])
+
+  /** Start defaults to "Your location" when permission is already granted; otherwise ask for a start. */
+  const ensureOrigin = useCallback(() => {
+    const perms = navigator.permissions
+    if (!perms?.query) {
+      setFocusStart(true)
+      return
+    }
+    perms
+      .query({ name: 'geolocation' })
+      .then((s) => (s.state === 'granted' ? locateAsOrigin() : setFocusStart(true)))
+      .catch(() => setFocusStart(true))
+  }, [locateAsOrigin])
+
+  const openDirectionsTo = useCallback(
+    (dest: PlaceValue) => {
+      setDestination(dest)
+      setDirectionsOpen(true)
+      setSheetSnap('peek')
+      if (!origin) ensureOrigin()
+    },
+    [origin, ensureOrigin],
+  )
+
   const setField = useCallback((field: Field, value: PlaceValue | null) => {
     if (field === 'origin') setOrigin(value)
     else setDestination(value)
     setPickMode(null)
   }, [])
 
+  /** Quick picks in directions fill whichever field is still empty. */
+  const pickPreset = (p: Preset) => {
+    if (!directionsOpen) openDirectionsTo(presetPlace(p))
+    else setField(!origin ? 'origin' : 'destination', presetPlace(p))
+  }
+
+  const back = () => {
+    setDirectionsOpen(false)
+    setDetailsOpen(false)
+    setOrigin(null)
+    setDestination(null)
+    setPickMode(null)
+    setBusiness(null)
+    setFocusStart(false)
+    setLocateError(null)
+  }
+
   const handleMapClick = useCallback(
     (p: LatLng) => {
-      const pin: PlaceValue = { position: p, label: `Pin ${formatLatLng(p)}`, source: 'map' }
-      if (pickMode) {
-        setField(pickMode, pin)
-      } else if (!origin) {
-        setOrigin(pin)
-      } else if (!destination) {
-        setDestination(pin)
-      } else {
-        setBusiness(null)
-      }
+      const pin: PlaceValue = { position: p, label: `Dropped pin ${formatLatLng(p)}`, source: 'map' }
+      if (pickMode) setField(pickMode, pin)
+      else if (!directionsOpen) openDirectionsTo(pin)
+      else if (!origin) setOrigin(pin)
+      else if (!destination) setDestination(pin)
+      else setBusiness(null)
     },
-    [pickMode, origin, destination, setField],
+    [pickMode, directionsOpen, origin, destination, setField, openDirectionsTo],
   )
 
   const onSelectRoute = useCallback((kind: RouteKind) => setSelectedKind(kind), [])
   const onSegmentClick = useCallback((s: Segment) => setSegment(s), [])
   const onBusinessClick = useCallback((b: Business) => setBusiness(b), [])
 
+  // --- Map layers ---
   const shownBusinesses: Business[] =
     (layersVis.businesses ? (businessesLayerData.data?.businesses ?? selectedRoute?.businesses) : selectedRoute?.businesses) ??
     NO_BUSINESSES
-
   const resolvedTheme = theme.resolved
+  const selectedPrimary = selectedGroup?.primary ?? selectedKind
   const layers = useMemo(() => {
     const out: (Layer | null)[] = [studyAreaLayer(cfg?.study_area, resolvedTheme)]
     if (layersVis.lighting && lighting.data) {
-      out.push(...lightingLayers(lighting.data.points, lighting.data.radius_m, resolvedTheme, streetLevel))
+      out.push(...lightingLayers(lighting.data.points, lighting.data.radius_m, resolvedTheme, polesVisible))
     }
     if (routeData) {
       out.push(
         ...plannerRouteLayers({
           routes: routeData.routes,
-          selected: selectedRoute?.kind ?? selectedKind,
+          selected: selectedPrimary,
           theme: resolvedTheme,
           onSelectRoute,
           onSegmentClick,
@@ -154,10 +244,9 @@ export function PlannerPage({ theme }: PlannerPageProps) {
     cfg,
     layersVis.lighting,
     lighting.data,
-    streetLevel,
+    polesVisible,
     routeData,
-    selectedRoute,
-    selectedKind,
+    selectedPrimary,
     resolvedTheme,
     onSelectRoute,
     onSegmentClick,
@@ -166,6 +255,7 @@ export function PlannerPage({ theme }: PlannerPageProps) {
     business,
   ])
 
+  // --- Camera ---
   const bounds = cfg?.bounds
   const fitPoints = useMemo<LngLat[]>(() => {
     if (routeData) return routeData.routes.flatMap((r) => r.geometry)
@@ -187,179 +277,189 @@ export function PlannerPage({ theme }: PlannerPageProps) {
     lastChosen && !routeData
       ? { key: `${lastChosen.source}:${formatLatLng(lastChosen.position)}`, position: lastChosen.position }
       : null
+  const fitPadding: google.maps.Padding = desktop
+    ? { top: 48, bottom: 48, left: directionsOpen ? PANEL_W + PANEL_GAP * 3 : 48, right: 80 }
+    : { top: directionsOpen ? 170 : 130, bottom: 24, left: 24, right: 64 }
 
   const attribution = useMemo(() => [...(cfg?.attribution ?? []), ...(routeData?.attribution ?? [])], [cfg, routeData])
   const night = routeData ? { isNight: routeData.is_night, sunrise: routeData.sun.sunrise, sunset: routeData.sun.sunset } : null
   const timeLabel = departure.mode === 'now' || !depIso ? 'now' : `at ${formatClock(depIso)}`
-  const ratedKey = routeData && selectedRoute ? `${routeData.request_id}:${selectedRoute.kind}` : ''
+  const ratedKey = routeData && selectedGroup ? `${routeData.request_id}:${selectedGroup.primary}` : ''
 
-  const header = <Header theme={theme.preference} onCycleTheme={theme.cycle} />
+  // --- Panel pieces ---
+  const menu = <AppMenu theme={theme.preference} onTheme={theme.set} onAbout={() => setAboutOpen(true)} />
 
-  const tryDemo = () => {
-    setOrigin({ position: PRESETS[0].position, label: PRESETS[0].label, source: 'preset' })
-    setDestination({ position: PRESETS[2].position, label: PRESETS[2].label, source: 'preset' })
+  const fields = (
+    <DirectionsFields
+      origin={origin}
+      destination={destination}
+      onChange={setField}
+      onSwap={() => {
+        setOrigin(destination)
+        setDestination(origin)
+      }}
+      onBack={back}
+      pickMode={pickMode}
+      onPickMode={setPickMode}
+      onLocate={locateAsOrigin}
+      locating={locating}
+      locateError={locateError}
+      focusStart={focusStart}
+      biasCenter={cfg?.center ?? FALLBACK_CENTER}
+      bounds={bounds ?? null}
+      menu={menu}
+    />
+  )
+  const missingPicks =
+    !origin || !destination ? (
+      <div className="pt-2 pl-12">
+        <QuickPicks onPick={pickPreset} label={!origin ? 'Popular starting points' : 'Popular destinations'} />
+      </div>
+    ) : null
+
+  const tripOptions = (
+    <TripOptions
+      departure={departure}
+      onDeparture={setDeparture}
+      night={night}
+      onPreferences={() => setPrefsOpen(true)}
+      preferencesChanged={preferencesChanged}
+    />
+  )
+
+  let routeBody: ReactNode
+  if (config.error) {
+    routeBody = <ErrorBox title="Couldn't load SafePath settings." message={config.error.message} onRetry={config.reload} />
+  } else if (!routeRequest) {
+    routeBody = (
+      <p className="py-4 text-[15px] text-muted">
+        {!origin ? 'Choose a start to see walking routes.' : 'Choose a destination to see walking routes.'}
+        {mapsAvailable && ' You can also tap the map.'}
+      </p>
+    )
+  } else if (routes.error && !routesPending) {
+    routeBody = <ErrorBox title="Couldn't get routes." message={routes.error.message} onRetry={routes.reload} />
+  } else if (!routeData || !selectedGroup) {
+    routeBody = (
+      <div className="space-y-3 py-3" aria-busy="true" aria-label="Loading routes">
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="h-14 animate-pulse rounded-xl bg-surface-2" />
+        ))}
+      </div>
+    )
+  } else if (detailsOpen) {
+    routeBody = (
+      <RouteDetailsView
+        group={selectedGroup}
+        onBack={() => setDetailsOpen(false)}
+        rated={rated.has(ratedKey)}
+        onRate={() => setRateOpen(true)}
+        onBusinessClick={onBusinessClick}
+        selectedBusinessId={business?.id ?? null}
+        mapsAvailable={mapsAvailable}
+      />
+    )
+  } else {
+    routeBody = (
+      <>
+        <RouteList
+          groups={groups}
+          selected={selectedGroup}
+          onSelect={(g) => setSelectedKind(g.primary)}
+          onDetails={() => {
+            setDetailsOpen(true)
+            if (!desktop) setSheetSnap('full')
+          }}
+          updating={routesPending}
+        />
+        <DisclaimerLine />
+      </>
+    )
   }
 
-  const routesSection = !routeRequest ? (
-    <div className="rounded-2xl border border-dashed border-line p-4 text-sm text-muted">
-      <p>
-        Choose a start and destination. SafePath shows the normal fastest walk, plus a balanced and a more comfortable option.
-      </p>
-      <button type="button" className={`${btnSecondary} mt-3`} onClick={tryDemo}>
-        <Icon name="walk" size={16} /> Try UW Davis Centre → Uptown
+  const peek =
+    routeData && selectedGroup && !routes.error ? (
+      <RouteSummary group={selectedGroup} onExpand={() => setSheetSnap('half')} />
+    ) : (
+      routeBody
+    )
+
+  // --- Map & overlays ---
+  const sheetVisible = !desktop && directionsOpen
+  const peekPx = snapHeight('peek', vh)
+  const mapBottomInset = sheetVisible ? peekPx : 0
+  // Phone: things anchored to the map's bottom edge float above the sheet when it's taller than peek.
+  const aboveSheet = sheetVisible ? Math.max(0, sheetPx - peekPx) : 0
+  const leftInset = desktop && directionsOpen ? PANEL_W + PANEL_GAP * 2 : PANEL_GAP
+
+  const pickNotice = pickMode && (
+    <MapNotice>
+      <Icon name="pin" size={16} />
+      Tap the map to set the {pickMode === 'origin' ? 'start' : 'destination'}
+      <button type="button" className="ml-1 min-h-9 px-1 font-semibold text-accent-strong" onClick={() => setPickMode(null)}>
+        Cancel
       </button>
-    </div>
-  ) : routes.error && !routesPending ? (
-    <div className="rounded-2xl border border-danger/40 p-4 text-sm" role="alert">
-      <p className="font-medium text-danger">Couldn't get routes.</p>
-      <p className="mt-1 text-muted">{routes.error.message}</p>
-      <button type="button" className={`${btnSecondary} mt-3`} onClick={routes.reload}>
-        Try again
-      </button>
-    </div>
-  ) : !routeData ? (
-    <div className="grid grid-cols-3 gap-2" aria-busy="true" aria-label="Loading routes">
-      {[0, 1, 2].map((i) => (
-        <div key={i} className="h-40 animate-pulse rounded-2xl bg-surface-2" />
-      ))}
-    </div>
-  ) : (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h2 className="text-sm font-semibold text-fg">Compare routes</h2>
-        {routesPending && (
-          <span className="text-xs text-muted" aria-live="polite">
-            Updating…
-          </span>
-        )}
-      </div>
-      <RouteCards
-        routes={routeData.routes}
-        selected={selectedRoute?.kind ?? selectedKind}
-        onSelect={setSelectedKind}
-        loading={routesPending}
-      />
-      <Disclaimer detail={routeData.disclaimer} />
-      {selectedRoute && (
-        <RouteDetails
-          route={selectedRoute}
-          rated={rated.has(ratedKey)}
-          onRate={() => setRateOpen(true)}
-          onBusinessClick={onBusinessClick}
-          selectedBusinessId={business?.id ?? null}
-          mapsAvailable={mapsAvailable}
-        />
-      )}
-    </div>
+    </MapNotice>
+  )
+  const lightingNotice = lighting.error && layersVis.lighting && (
+    <MapNotice tone="warn">
+      <Icon name="alert" size={16} /> Streetlights unavailable
+    </MapNotice>
   )
 
-  const panel = (
-    <div className="space-y-6">
-      {config.error && (
-        <div className="rounded-2xl border border-danger/40 p-4 text-sm" role="alert">
-          <p className="font-medium text-danger">Couldn't load SafePath settings.</p>
-          <p className="mt-1 text-muted">{config.error.message}</p>
-          <button type="button" className={`${btnSecondary} mt-3`} onClick={config.reload}>
-            Retry
-          </button>
-        </div>
-      )}
-      <TripPlanner
-        origin={origin}
-        destination={destination}
-        onChange={setField}
-        onSwap={() => {
-          setOrigin(destination)
-          setDestination(origin)
-        }}
-        pickMode={pickMode}
-        onPickModeChange={setPickMode}
-        biasCenter={cfg?.center ?? FALLBACK_CENTER}
-        bounds={cfg?.bounds ?? null}
-      />
-      <DepartureTime value={departure} onChange={setDeparture} night={night} />
-      {routesSection}
-      {cfg && weights && (
-        <WeightSliders factors={cfg.factors} weights={weights} onChange={setWeights} isNight={routeData?.is_night} />
-      )}
-      <footer className="border-t border-line pt-4 text-xs text-muted">
-        <p>Routing uses OpenStreetMap streets, municipal streetlight data and opening hours. Your choices stay on this device.</p>
-        <a href="#/study" className={`${btnGhost} -ml-2 mt-1`}>
-          User study mode
-        </a>
-      </footer>
-    </div>
+  const layersMenu = (
+    <LayersMenu
+      value={layersVis}
+      onChange={changeLayers}
+      placement={desktop ? 'top-start' : 'bottom-end'}
+      loading={{ lighting: lighting.loading, businesses: businessesLayerData.loading }}
+    />
   )
 
-  const peek = selectedRoute ? (
-    <div className="space-y-2">
-      <p className="text-sm text-fg">
-        <span className="font-semibold">{ROUTE_KIND_LABEL[selectedRoute.kind]}</span> · {formatDuration(selectedRoute.duration_s)}{' '}
-        · {formatDistance(selectedRoute.distance_m)} · comfort {Math.round(selectedRoute.comfort_score)}
-      </p>
-      <p className="text-xs text-muted">{selectedRoute.reason}</p>
-      <Disclaimer compact />
-    </div>
-  ) : (
-    <p className="text-sm text-muted">Choose a start and destination to compare routes.</p>
-  )
-
-  const overlays = (
+  const mapOverlays = (
     <>
-      <div className="pointer-events-none absolute inset-x-3 top-3 flex flex-col items-end gap-2 md:flex-row md:items-start md:justify-between">
-        <div className="flex flex-col items-start gap-2 self-stretch md:self-auto">
-          {pickMode && (
-            <MapNotice>
-              <Icon name="pin" size={16} />
-              Tap the map to set the {pickMode === 'origin' ? 'start' : 'destination'}
-              <button type="button" className="ml-1 font-semibold text-accent-strong" onClick={() => setPickMode(null)}>
-                Cancel
-              </button>
-            </MapNotice>
-          )}
-          {routes.error && routeKey && !routesPending && (
-            <MapNotice tone="warn">
-              <Icon name="alert" size={16} /> Routes unavailable
-            </MapNotice>
-          )}
-          {lighting.error && layersVis.lighting && (
-            <MapNotice tone="warn">
-              <Icon name="alert" size={16} /> Lighting layer unavailable
-            </MapNotice>
-          )}
-          {business && (
-            <div className="hidden md:block">
-              <BusinessPanel business={business} onClose={() => setBusiness(null)} timeLabel={timeLabel} />
-            </div>
-          )}
+      {/* Bottom-left: layers (desktop), key chips and attribution. Hidden behind a full phone sheet. */}
+      <div
+        className={`pointer-events-none absolute flex max-w-[calc(100%-5rem)] flex-col items-start gap-2 transition-[left,bottom] duration-200 ${
+          sheetVisible && sheetSnap === 'full' ? 'hidden' : ''
+        }`}
+        style={{ left: desktop ? leftInset : 8, bottom: 6 + aboveSheet }}
+      >
+        <div className="flex items-end gap-2">
+          {desktop && layersMenu}
+          <LayerChips lighting={layersVis.lighting} businesses={layersVis.businesses} theme={resolvedTheme} />
         </div>
-        <LayerToggles
-          value={layersVis}
-          onChange={changeLayers}
-          loading={{ lighting: lighting.loading, businesses: businessesLayerData.loading }}
-        />
+        <div style={{ paddingLeft: desktop && leftInset < 80 ? 70 : 0, marginBottom: desktop ? 0 : 22 }}>
+          <Attribution items={attribution} />
+        </div>
       </div>
-      {business && (
-        <div className="pointer-events-none absolute inset-x-2 bottom-2 z-10 flex justify-center md:hidden">
+      {/* Bottom-right: my location + zoom */}
+      {!(sheetVisible && sheetSnap === 'full') && (
+        <div
+          className="pointer-events-none absolute right-3 transition-[bottom] duration-200 md:right-4"
+          style={{ bottom: (desktop ? 28 : 24) + aboveSheet }}
+        >
+          <MapControls onLocated={setUserPosition} />
+        </div>
+      )}
+      {desktop && (pickNotice || lightingNotice) && (
+        <div
+          className="pointer-events-none absolute top-4 flex flex-col items-center gap-2"
+          style={{ left: leftInset, right: 16 }}
+        >
+          {pickNotice}
+          {lightingNotice}
+        </div>
+      )}
+      {desktop && business && (
+        <div
+          className="pointer-events-none absolute w-[360px]"
+          // In idle the quick-pick chips occupy the top row next to the search pill.
+          style={{ left: directionsOpen ? leftInset : PANEL_GAP, top: directionsOpen ? PANEL_GAP : PANEL_GAP + 60 }}
+        >
           <BusinessPanel business={business} onClose={() => setBusiness(null)} timeLabel={timeLabel} />
         </div>
       )}
-      <div className="pointer-events-none absolute bottom-7 left-3 flex flex-col items-start gap-2 md:bottom-8">
-        <div className={business ? 'hidden md:block' : ''}>
-          <Legend
-            theme={resolvedTheme}
-            showRoute={Boolean(selectedRoute)}
-            showLighting={layersVis.lighting}
-            showBusinesses={shownBusinesses.length > 0}
-          />
-        </div>
-        {selectedRoute && (
-          <div className="pointer-events-auto hidden md:block">
-            <Disclaimer compact />
-          </div>
-        )}
-        <Attribution items={attribution} />
-      </div>
     </>
   )
 
@@ -373,35 +473,31 @@ export function PlannerPage({ theme }: PlannerPageProps) {
       onMapClick={handleMapClick}
       fitKey={fitKey}
       fitPoints={fitPoints}
+      fitPadding={fitPadding}
       panTo={panTo}
-      onZoomChange={(z) => setStreetLevel(z >= POLE_DOT_MIN_ZOOM)}
+      onZoomChange={(z) => setPolesVisible(z >= POLE_DOT_MIN_ZOOM)}
+      userPosition={userPosition}
     >
-      {overlays}
+      {mapOverlays}
     </MapView>
   ) : (
-    <div className="flex h-full items-center justify-center bg-surface-2 p-6 text-center text-sm text-muted">
-      <div className="max-w-xs space-y-2">
+    <div className="flex h-full items-center justify-center bg-surface-2 p-6 text-center text-[15px] text-muted">
+      <div className="max-w-xs space-y-2" style={desktop ? { marginLeft: PANEL_W } : undefined}>
         <Icon name="layers" size={28} className="mx-auto" />
-        <p className="font-medium text-fg">Map disabled</p>
-        <p>Set VITE_GOOGLE_MAPS_API_KEY to see routes, lighting and businesses on the map.</p>
-        {business && (
-          <div className="pt-2 text-left">
-            <BusinessPanel business={business} onClose={() => setBusiness(null)} timeLabel={timeLabel} />
-          </div>
-        )}
+        <p className="font-medium text-fg">Map preview is off</p>
+        <p>Add VITE_GOOGLE_MAPS_API_KEY to see the map.</p>
         <Attribution items={attribution} />
       </div>
     </div>
   )
 
-  return (
+  const dialogs = (
     <>
-      <ResponsiveShell header={header} panel={panel} map={map} peek={peek} />
-      {routeData && selectedRoute && (
+      {routeData && selectedGroup && (
         <RateRouteDialog
           open={rateOpen}
           requestId={routeData.request_id}
-          routeKind={selectedRoute.kind}
+          routeKind={selectedGroup.primary}
           onClose={() => setRateOpen(false)}
           onSubmitted={() => {
             setRated((prev) => new Set(prev).add(ratedKey))
@@ -410,6 +506,129 @@ export function PlannerPage({ theme }: PlannerPageProps) {
         />
       )}
       <ReportSegmentDialog segment={segment} categories={cfg?.report_categories ?? []} onClose={() => setSegment(null)} />
+      {cfg && weights && (
+        <PreferencesDialog
+          open={prefsOpen}
+          onClose={() => setPrefsOpen(false)}
+          factors={cfg.factors}
+          weights={weights}
+          onChange={setWeights}
+          isNight={routeData?.is_night}
+        />
+      )}
+      <AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} disclaimer={cfg?.disclaimer} attribution={attribution} />
     </>
+  )
+
+  // --- Layout ---
+  if (desktop) {
+    return (
+      <div className="relative h-dvh w-full overflow-hidden bg-bg">
+        <div className="absolute inset-0">{map}</div>
+        <div
+          className="pointer-events-none absolute flex flex-col gap-3"
+          style={{ left: PANEL_GAP, top: PANEL_GAP, bottom: PANEL_GAP, width: PANEL_W }}
+        >
+          {!directionsOpen ? (
+            <>
+              <SearchPill
+                value={destination}
+                onChange={(v) => v && openDirectionsTo(v)}
+                biasCenter={cfg?.center ?? FALLBACK_CENTER}
+                bounds={bounds ?? null}
+                menu={menu}
+              />
+              {config.error && (
+                <PanelCard className="p-4">
+                  <ErrorBox title="Couldn't load SafePath settings." message={config.error.message} onRetry={config.reload} />
+                </PanelCard>
+              )}
+            </>
+          ) : (
+            <PanelCard className="flex max-h-full min-h-0 flex-col">
+              <div className="border-b border-line px-3 pt-3 pb-2">
+                {fields}
+                {missingPicks}
+                <div className="mt-1">{tripOptions}</div>
+              </div>
+              <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-4">{routeBody}</div>
+            </PanelCard>
+          )}
+        </div>
+        {!directionsOpen && (
+          <div
+            className="pointer-events-none absolute flex h-12 items-center"
+            style={{ left: PANEL_W + PANEL_GAP * 2, right: PANEL_GAP, top: PANEL_GAP }}
+          >
+            <QuickPicks onPick={pickPreset} />
+          </div>
+        )}
+        {dialogs}
+      </div>
+    )
+  }
+
+  return (
+    <div className="relative h-dvh w-full overflow-hidden bg-bg">
+      <div className="absolute inset-x-0 top-0" style={{ bottom: mapBottomInset }}>
+        {map}
+      </div>
+      {/* Top: search pill (idle) or the From/To card (directions) */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 space-y-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
+        {!directionsOpen ? (
+          <>
+            <SearchPill
+              value={destination}
+              onChange={(v) => v && openDirectionsTo(v)}
+              biasCenter={cfg?.center ?? FALLBACK_CENTER}
+              bounds={bounds ?? null}
+              menu={menu}
+            />
+            <QuickPicks onPick={pickPreset} />
+          </>
+        ) : (
+          <PanelCard className="px-1.5 py-2">
+            {fields}
+            {missingPicks}
+          </PanelCard>
+        )}
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex min-w-0 flex-col items-start gap-2">
+            {pickNotice}
+            {lightingNotice}
+          </div>
+          {mapsAvailable && layersMenu}
+        </div>
+        {!directionsOpen && config.error && (
+          <PanelCard className="pointer-events-auto p-4">
+            <ErrorBox title="Couldn't load SafePath settings." message={config.error.message} onRetry={config.reload} />
+          </PanelCard>
+        )}
+      </div>
+      {sheetVisible && (
+        <BottomSheet snap={sheetSnap} onSnapChange={setSheetSnap} peek={peek} onHeightChange={setSheetPx} label="Route options">
+          <div className="pb-1">{tripOptions}</div>
+          <div className="border-t border-line">{routeBody}</div>
+        </BottomSheet>
+      )}
+      {business && (
+        <div className="pointer-events-none fixed inset-x-2 bottom-2 z-30 flex justify-center">
+          <BusinessPanel business={business} onClose={() => setBusiness(null)} timeLabel={timeLabel} />
+        </div>
+      )}
+      {dialogs}
+    </div>
+  )
+}
+
+function ErrorBox({ title, message, onRetry }: { title: string; message: string; onRetry: () => void }) {
+  return (
+    <div className="py-4" role="alert">
+      <p className="text-[15px] font-medium text-fg">{title}</p>
+      <p className="mt-1 text-[14px] text-muted">{message}</p>
+      <button type="button" className={`${btnSecondary} mt-3`} onClick={onRetry}>
+        Try again
+      </button>
+    </div>
   )
 }

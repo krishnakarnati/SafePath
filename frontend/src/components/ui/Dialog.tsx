@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { iconButton } from './buttons'
 import { Icon } from './Icon'
 
@@ -13,6 +13,7 @@ interface DialogProps {
 /** Modal built on the native <dialog> element (focus trapping, Esc to close, backdrop). */
 export function Dialog({ open, title, description, onClose, children }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
 
   useEffect(() => {
     const el = ref.current
@@ -27,22 +28,22 @@ export function Dialog({ open, title, description, onClose, children }: DialogPr
     <dialog
       ref={ref}
       className="sp-dialog"
-      aria-labelledby="sp-dialog-title"
+      aria-labelledby={titleId}
       onClose={onClose}
       onClick={(e) => {
         if (e.target === ref.current) onClose()
       }}
     >
       {open && (
-        <div className="p-5">
+        <div className="p-5 md:p-6">
           <div className="mb-4 flex items-start justify-between gap-3">
             <div>
-              <h2 id="sp-dialog-title" className="text-lg font-semibold">
+              <h2 id={titleId} className="text-[19px] font-semibold">
                 {title}
               </h2>
-              {description && <p className="mt-1 text-sm text-muted">{description}</p>}
+              {description && <p className="mt-1 text-[14px] text-muted">{description}</p>}
             </div>
-            <button type="button" onClick={onClose} className={iconButton} aria-label="Close">
+            <button type="button" onClick={onClose} className={`${iconButton} -mt-2 -mr-2`} aria-label="Close">
               <Icon name="close" />
             </button>
           </div>

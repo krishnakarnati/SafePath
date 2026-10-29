@@ -12,6 +12,10 @@ interface PlaceSearchProps {
   onChange: (v: PlaceValue | null) => void
   biasCenter: LatLng
   bounds: Bounds | null
+  /** Overrides the default input styling (e.g. the borderless search pill). */
+  inputClassName?: string
+  focusRequested?: boolean
+  onFocus?: () => void
 }
 
 interface Suggestion {
@@ -26,7 +30,17 @@ interface Suggestion {
  * Results are restricted to the Waterloo Region service area (from /config `bounds`; a circle bias
  * around the centre until config loads) and held only in component state.
  */
-export function PlaceSearch({ label, placeholder, value, onChange, biasCenter, bounds }: PlaceSearchProps) {
+export function PlaceSearch({
+  label,
+  placeholder,
+  value,
+  onChange,
+  biasCenter,
+  bounds,
+  inputClassName = input,
+  focusRequested,
+  onFocus,
+}: PlaceSearchProps) {
   const places = useMapsLibrary('places')
   const listId = useId()
   const inputId = useId()
@@ -37,6 +51,7 @@ export function PlaceSearch({ label, placeholder, value, onChange, biasCenter, b
   const [suggestions, setSuggestions] = useState<Suggestion[]>([])
   const [error, setError] = useState<string | null>(null)
   const tokenRef = useRef<google.maps.places.AutocompleteSessionToken | null>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
   const query = useDebouncedValue(text, 250)
 
   // Reflect external changes (preset, map click, swap) in the box (adjust state during render).
@@ -47,6 +62,11 @@ export function PlaceSearch({ label, placeholder, value, onChange, biasCenter, b
     setDirty(false)
     setSuggestions([])
   }
+
+  // Focus on request (e.g. "Choose start") without the focusRequested attribute.
+  useEffect(() => {
+    if (focusRequested) inputRef.current?.focus()
+  }, [focusRequested])
 
   const wantSuggestions = Boolean(places) && dirty && query.trim().length >= 2
 
@@ -119,7 +139,8 @@ export function PlaceSearch({ label, placeholder, value, onChange, biasCenter, b
         aria-activedescendant={showList && active >= 0 ? `${listId}-${active}` : undefined}
         autoComplete="off"
         placeholder={places ? placeholder : 'Loading search…'}
-        className={input}
+        className={inputClassName}
+        ref={inputRef}
         value={text}
         onChange={(e) => {
           setText(e.target.value)
@@ -131,6 +152,7 @@ export function PlaceSearch({ label, placeholder, value, onChange, biasCenter, b
         onFocus={(e) => {
           e.currentTarget.select()
           setOpen(true)
+          onFocus?.()
         }}
         onBlur={() => window.setTimeout(() => setOpen(false), 150)}
         onKeyDown={(e) => {
@@ -154,7 +176,7 @@ export function PlaceSearch({ label, placeholder, value, onChange, biasCenter, b
           id={listId}
           role="listbox"
           aria-label={`${label} suggestions`}
-          className="absolute inset-x-0 top-full z-30 mt-1 max-h-72 overflow-auto rounded-xl border border-line bg-surface py-1 shadow-panel"
+          className="absolute inset-x-0 top-full z-40 mt-2 max-h-80 overflow-auto rounded-2xl bg-surface py-2 shadow-float"
         >
           {suggestions.map((s, i) => (
             <div
@@ -163,34 +185,47 @@ export function PlaceSearch({ label, placeholder, value, onChange, biasCenter, b
               role="option"
               tabIndex={-1}
               aria-selected={i === active}
-              className={`cursor-pointer px-3 py-2 text-sm ${i === active ? 'bg-surface-2' : ''}`}
+              className={`flex min-h-12 cursor-pointer flex-col justify-center px-4 py-2 ${i === active ? 'bg-surface-2' : ''}`}
               onMouseDown={(e) => {
                 e.preventDefault()
                 void choose(s)
               }}
               onMouseEnter={() => setActive(i)}
             >
-              <span className="block font-medium text-fg">{s.main}</span>
-              {s.secondary && <span className="block text-xs text-muted">{s.secondary}</span>}
+              <span className="block text-[15px] text-fg">{s.main}</span>
+              {s.secondary && <span className="block truncate text-[13px] text-muted">{s.secondary}</span>}
             </div>
           ))}
-          <div aria-hidden="true" className="px-3 pt-1 pb-1.5 text-right text-[10px] text-muted">
+          <div aria-hidden="true" className="px-4 pt-1 text-right text-[11px] text-muted">
             Search by Google
           </div>
         </div>
       )}
-      {error && <p className="mt-1 text-xs text-danger">{error}</p>}
+      {error && <p className="mt-1 px-1 text-[13px] text-danger">{error}</p>}
     </div>
   )
 }
 
 /** Fallback when no Maps key is configured: quick picks and map clicks only. */
-export function PlaceSearchUnavailable({ label, value }: { label: string; value: PlaceValue | null }) {
+export function PlaceSearchUnavailable({
+  label,
+  value,
+  className = input,
+  placeholder = 'Search needs a Google Maps key',
+}: {
+  label: string
+  value: PlaceValue | null
+  className?: string
+  placeholder?: string
+}) {
   return (
     <div>
       <span className="sr-only">{label}</span>
-      <div className={`${input} cursor-not-allowed text-muted`} aria-disabled="true">
-        {value?.label ?? 'Search needs a Google Maps key — use a quick pick'}
+      <div
+        className={`${className} flex cursor-not-allowed items-center ${value ? 'text-fg' : 'text-muted'}`}
+        aria-disabled="true"
+      >
+        <span className="truncate">{value?.label ?? placeholder}</span>
       </div>
     </div>
   )

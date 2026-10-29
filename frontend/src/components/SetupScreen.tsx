@@ -1,5 +1,5 @@
 import { env } from '../lib/env'
-import { Logo } from './layout/Header'
+import { Logo } from './layout/Logo'
 import { btnSecondary } from './ui/buttons'
 
 const VARS: { name: string; required: boolean; note: string; value: string }[] = [
@@ -23,16 +23,16 @@ const VARS: { name: string; required: boolean; note: string; value: string }[] =
 export function SetupScreen({ onPreview }: { onPreview: () => void }) {
   return (
     <div className="min-h-dvh bg-bg px-4 py-10 text-fg">
-      <div className="mx-auto max-w-xl rounded-2xl border border-line bg-surface p-6 shadow-panel">
+      <div className="mx-auto max-w-xl rounded-2xl bg-surface p-6 shadow-float">
         <div className="flex items-center gap-3">
           <Logo />
           <div>
-            <h1 className="text-lg font-bold">SafePath needs a Google Maps key</h1>
-            <p className="text-sm text-muted">The map, place search and business details use the Google Maps Platform.</p>
+            <h1 className="text-[19px] font-semibold">SafePath needs a Google Maps key</h1>
+            <p className="text-[14px] text-muted">The map, place search and business details use the Google Maps Platform.</p>
           </div>
         </div>
 
-        <ol className="mt-5 list-decimal space-y-2 pl-5 text-sm">
+        <ol className="mt-5 list-decimal space-y-2 pl-5 text-[15px]">
           <li>
             Copy <code className="rounded bg-surface-2 px-1.5 py-0.5">.env.example</code> to{' '}
             <code className="rounded bg-surface-2 px-1.5 py-0.5">.env.local</code> in{' '}

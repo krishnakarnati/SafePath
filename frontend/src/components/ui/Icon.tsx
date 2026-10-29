@@ -23,6 +23,15 @@ const PATHS = {
   check: 'm5 12 5 5 9-10',
   walk: 'M13 4.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM9 21l2-6 2 2v5m-3-12-3 3 2 2m1-5 3-1 2 4 3 1',
   shield: 'M12 3 5 6v5c0 4.5 3 8.3 7 9.5 4-1.2 7-5 7-9.5V6l-7-3Z',
+  back: 'M19 12H5m6-6-6 6 6 6',
+  more: 'M12 6h.01M12 12h.01M12 18h.01',
+  tune: 'M4 7h10m4 0h2M4 17h4m4 0h8M14 5v4m-6 6v4',
+  plus: 'M12 5v14M5 12h14',
+  minus: 'M5 12h14',
+  myLocation: 'M12 2v3m0 14v3M2 12h3m14 0h3M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm0 3.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Z',
+  chevronRight: 'm9 6 6 6-6 6',
+  route: 'M6 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm12-10a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM6 15V9a4 4 0 0 1 4-4h2m6 4v6a4 4 0 0 1-4 4h-2',
+  flagSmall: 'M6 21V4h10l-2 4 2 4H6',
 } as const
 
 export type IconName = keyof typeof PATHS

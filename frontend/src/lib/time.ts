@@ -88,6 +88,21 @@ export function formatClock(iso: string | Date): string {
   return Number.isNaN(d.getTime()) ? '' : clockFormatter.format(d)
 }
 
+const shortWeekdayFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: TIME_ZONE, weekday: 'short' })
+const monthDayFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: TIME_ZONE, month: 'short', day: 'numeric' })
+
+/** "Sat" in Toronto time. */
+export function formatWeekday(iso: string | Date): string {
+  const d = typeof iso === 'string' ? new Date(iso) : iso
+  return Number.isNaN(d.getTime()) ? '' : shortWeekdayFormatter.format(d)
+}
+
+/** "Oct 31" in Toronto time. */
+export function formatMonthDay(iso: string | Date): string {
+  const d = typeof iso === 'string' ? new Date(iso) : iso
+  return Number.isNaN(d.getTime()) ? '' : monthDayFormatter.format(d)
+}
+
 /** "Wed, Oct 28" in Toronto time. */
 export function formatDay(iso: string | Date): string {
   const d = typeof iso === 'string' ? new Date(iso) : iso

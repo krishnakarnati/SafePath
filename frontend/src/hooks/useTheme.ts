@@ -11,7 +11,14 @@ function initial(): ThemePreference {
 }
 
 /** Light/dark theme following the system by default; the choice is a per-device convenience. */
-export function useTheme(): { preference: ThemePreference; resolved: 'light' | 'dark'; cycle: () => void } {
+export interface ThemeState {
+  preference: ThemePreference
+  resolved: 'light' | 'dark'
+  cycle: () => void
+  set: (p: ThemePreference) => void
+}
+
+export function useTheme(): ThemeState {
   const [preference, setPreference] = useState<ThemePreference>(initial)
   const systemDark = useMediaQuery('(prefers-color-scheme: dark)')
   const resolved = preference === 'system' ? (systemDark ? 'dark' : 'light') : preference
@@ -29,5 +36,10 @@ export function useTheme(): { preference: ThemePreference; resolved: 'light' | '
     })
   }, [])
 
-  return { preference, resolved, cycle }
+  const set = useCallback((p: ThemePreference) => {
+    writeStorage(KEY, p)
+    setPreference(p)
+  }, [])
+
+  return { preference, resolved, cycle, set }
 }

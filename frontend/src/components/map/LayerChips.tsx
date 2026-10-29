@@ -1,0 +1,32 @@
+import { LIT_AREA_COLOR, POLE_COLOR, rgbaCss } from './layers'
+
+const chipCls =
+  'pointer-events-auto inline-flex h-7 items-center gap-1.5 rounded-full bg-surface/95 px-2.5 text-[12px] text-fg shadow-panel backdrop-blur'
+
+/** Tiny key chips, only while a layer is on. */
+export function LayerChips({ lighting, businesses, theme }: { lighting: boolean; businesses: boolean; theme: 'light' | 'dark' }) {
+  if (!lighting && !businesses) return null
+  const lit = LIT_AREA_COLOR[theme]
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {lighting && (
+        <span className={chipCls}>
+          <span
+            aria-hidden="true"
+            className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full"
+            style={{ background: rgbaCss([lit[0], lit[1], lit[2], 150]) }}
+          >
+            <span className="h-1 w-1 rounded-full" style={{ background: rgbaCss(POLE_COLOR[theme]) }} />
+          </span>
+          Streetlight · lit area
+        </span>
+      )}
+      {businesses && (
+        <span className={chipCls}>
+          <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full bg-[#7c5cff] ring-1 ring-white" /> Open
+          <span aria-hidden="true" className="ml-1 h-2 w-2 rounded-full bg-slate-400/60" /> Closed
+        </span>
+      )}
+    </div>
+  )
+}

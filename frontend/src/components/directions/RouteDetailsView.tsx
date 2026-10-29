@@ -1,0 +1,113 @@
+import type { ReactNode } from 'react'
+import type { Business } from '../../api/types'
+import { comfortWords, type RouteGroup } from '../../lib/routeGroups'
+import { formatDistance, formatDuration, formatPercent } from '../../lib/time'
+import { BusinessRow } from '../business/BusinessRow'
+import { btnSecondary, iconButton } from '../ui/buttons'
+import { Icon, type IconName } from '../ui/Icon'
+import { DisclaimerLine } from './DisclaimerLine'
+
+interface RouteDetailsViewProps {
+  group: RouteGroup
+  onBack: () => void
+  rated: boolean
+  onRate: () => void
+  onBusinessClick: (b: Business) => void
+  selectedBusinessId: string | null
+  mapsAvailable: boolean
+}
+
+const MAX_PLACES = 12
+
+/** Everything about one route: why, streets, lighting, places along the way, rating. */
+export function RouteDetailsView({
+  group,
+  onBack,
+  rated,
+  onRate,
+  onBusinessClick,
+  selectedBusinessId,
+  mapsAvailable,
+}: RouteDetailsViewProps) {
+  const r = group.route
+  const places = [...r.businesses].sort((a, b) => Number(b.open === true) - Number(a.open === true))
+  return (
+    <section aria-labelledby="details-heading">
+      <div className="flex items-center gap-1">
+        <button type="button" className={`${iconButton} -ml-2`} onClick={onBack} aria-label="Back to route options">
+          <Icon name="back" size={20} />
+        </button>
+        <div className="min-w-0">
+          <h2 id="details-heading" className="truncate text-[17px] font-semibold text-fg">
+            {group.name}
+          </h2>
+          <p className="text-[14px] text-muted tabular-nums">
+            {formatDuration(r.duration_s)} · {formatDistance(r.distance_m)}
+          </p>
+        </div>
+      </div>
+
+      <ul className="mt-3 space-y-0.5">
+        <Row icon="info" title="Why this route">
+          {r.reason}
+        </Row>
+        {r.main_streets.length > 0 && (
+          <Row icon="route" title="Main streets">
+            {r.main_streets.join(', ')}
+          </Row>
+        )}
+        <Row icon="bulb" title="Near streetlights">
+          {formatPercent(r.lit_share)} of the way
+        </Row>
+        <Row icon="store" title="Open businesses">
+          {r.open_businesses === 0 ? 'None along the way' : `${r.open_businesses} along the way`}
+        </Row>
+        <Row icon="shield" title="Comfort">
+          {comfortWords(r.comfort_score)} ({Math.round(r.comfort_score)}/100)
+        </Row>
+      </ul>
+
+      {places.length > 0 && (
+        <div className="mt-4">
+          <h3 className="mb-1 text-[13px] font-semibold tracking-wide text-muted uppercase">Along the way</h3>
+          <ul className="-mx-2">
+            {places.slice(0, MAX_PLACES).map((b) => (
+              <li key={b.id}>
+                <BusinessRow business={b} selected={b.id === selectedBusinessId} onClick={() => onBusinessClick(b)} />
+              </li>
+            ))}
+          </ul>
+          {places.length > MAX_PLACES && (
+            <p className="mt-1 text-[13px] text-muted">+{places.length - MAX_PLACES} more on the map</p>
+          )}
+        </div>
+      )}
+
+      <div className="mt-4 space-y-3">
+        {rated ? (
+          <p className="flex min-h-11 items-center justify-center gap-2 rounded-full bg-accent-soft text-[15px] font-medium text-accent-strong">
+            <Icon name="check" size={18} /> Thanks for rating this route
+          </p>
+        ) : (
+          <button type="button" className={`${btnSecondary} w-full`} onClick={onRate}>
+            <Icon name="star" size={18} /> Rate this route
+          </button>
+        )}
+        {mapsAvailable && <p className="text-[13px] text-muted">Tap a coloured part of the route to report a problem there.</p>}
+      </div>
+      <DisclaimerLine />
+    </section>
+  )
+}
+
+function Row({ icon, title, children }: { icon: IconName; title: string; children: ReactNode }) {
+  return (
+    <li className="flex gap-3 py-2">
+      <Icon name={icon} size={20} className="mt-0.5 shrink-0 text-muted" />
+      <div className="min-w-0">
+        <p className="text-[13px] text-muted">{title}</p>
+        <p className="text-[15px] text-fg">{children}</p>
+      </div>
+    </li>
+  )
+}

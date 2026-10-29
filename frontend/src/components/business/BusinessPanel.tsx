@@ -18,12 +18,12 @@ export function BusinessPanel({ business, onClose, timeLabel }: BusinessPanelPro
   return (
     <section
       aria-label={`${businessName(business)} details`}
-      className="pointer-events-auto w-full max-w-sm rounded-2xl border border-line bg-surface p-4 text-sm text-fg shadow-panel"
+      className="pointer-events-auto max-h-[60dvh] w-full max-w-sm overflow-y-auto rounded-2xl bg-surface p-4 text-[15px] text-fg shadow-float"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <h2 className="truncate text-base font-semibold">{businessName(business)}</h2>
-          <p className="text-xs text-muted">{categoryLabel(business.category)}</p>
+          <h2 className="truncate text-[17px] font-semibold">{businessName(business)}</h2>
+          <p className="text-[14px] text-muted">{categoryLabel(business.category)}</p>
         </div>
         <button type="button" className={iconButton} onClick={onClose} aria-label="Close business details">
           <Icon name="close" />
@@ -31,7 +31,7 @@ export function BusinessPanel({ business, onClose, timeLabel }: BusinessPanelPro
       </div>
 
       <div className="mt-3 rounded-xl bg-surface-2 p-3">
-        <p className="text-xs font-semibold tracking-wide text-muted uppercase">OpenStreetMap</p>
+        <p className="text-[12px] font-medium text-muted">From OpenStreetMap</p>
         <p className={`mt-1 font-medium ${status.tone === 'open' ? 'text-accent-strong' : 'text-muted'}`}>{status.text}</p>
         <p className="mt-0.5 text-xs text-muted">Hours: {business.opening_hours ?? 'not listed'}</p>
       </div>
@@ -56,7 +56,7 @@ function GoogleDetails({ business }: { business: Business }) {
   const state = usePlaceDetails(business)
   return (
     <div className="mt-3 rounded-xl border border-line p-3" aria-live="polite">
-      <p className="text-xs font-semibold tracking-wide text-muted uppercase">Live from Google</p>
+      <p className="text-[12px] font-medium text-muted">Live from Google</p>
       {state.status === 'loading' && <p className="mt-1 animate-pulse text-muted">Looking up details…</p>}
       {state.status === 'notfound' && <p className="mt-1 text-muted">No matching Google listing nearby.</p>}
       {state.status === 'error' && <p className="mt-1 text-muted">Google details are unavailable right now.</p>}

@@ -4,43 +4,45 @@
 
 /* Semantic colour tokens. Light is the default; `.dark` on <html> swaps them. */
 :root {
-  --bg: #f4f6f8;
+  --bg: #f1f3f4;
   --surface: #ffffff;
-  --surface-2: #eef2f5;
-  --line: #d9dfe6;
-  --fg: #142030;
-  --muted: #566476;
+  --surface-2: #f1f3f4;
+  --line: #e1e4e8;
+  --fg: #1f2328;
+  --muted: #5f6368;
   --accent: #0f766e;
   --accent-strong: #0b5e58;
   --accent-fg: #ffffff;
-  --accent-soft: #dff3ef;
-  --night: #3f3d9a;
-  --night-soft: #e7e6fb;
+  --accent-soft: #e3f2ef;
+  --night: #4b48a8;
+  --night-soft: #ecebfb;
   --warn: #9a5b00;
   --warn-soft: #fff3d6;
   --danger: #b42318;
-  --focus: #2563eb;
-  --shadow: 0 1px 2px rgb(15 23 42 / 0.06), 0 6px 20px rgb(15 23 42 / 0.08);
+  --focus: #1a73e8;
+  --shadow: 0 1px 2px rgb(60 64 67 / 0.18), 0 2px 8px rgb(60 64 67 / 0.12);
+  --shadow-lg: 0 2px 6px rgb(60 64 67 / 0.16), 0 8px 28px rgb(60 64 67 / 0.18);
 }
 
 .dark {
-  --bg: #0a111d;
-  --surface: #101a2a;
-  --surface-2: #172338;
-  --line: #26344c;
-  --fg: #e5ebf3;
-  --muted: #9aa8bb;
-  --accent: #2cc5b0;
-  --accent-strong: #5fd8c6;
-  --accent-fg: #04201d;
-  --accent-soft: #0f3433;
-  --night: #b3b0ff;
-  --night-soft: #23234a;
+  --bg: #17181b;
+  --surface: #202124;
+  --surface-2: #2b2d31;
+  --line: #3c4043;
+  --fg: #e8eaed;
+  --muted: #9aa0a6;
+  --accent: #4fd1bf;
+  --accent-strong: #7fe0d2;
+  --accent-fg: #062a26;
+  --accent-soft: #163833;
+  --night: #b7b4ff;
+  --night-soft: #2a2a4a;
   --warn: #f5c04e;
   --warn-soft: #3a2c0b;
   --danger: #ff8b80;
-  --focus: #7aa7ff;
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.35);
+  --focus: #8ab4f8;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 2px 8px rgb(0 0 0 / 0.4);
+  --shadow-lg: 0 2px 6px rgb(0 0 0 / 0.5), 0 8px 28px rgb(0 0 0 / 0.5);
 }
 
 @theme inline {
@@ -61,6 +63,7 @@
   --color-danger: var(--danger);
   --color-focus: var(--focus);
   --shadow-panel: var(--shadow);
+  --shadow-float: var(--shadow-lg);
   --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
 }
 
@@ -75,6 +78,7 @@ body {
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-sans);
+  font-size: 15px;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
 }
@@ -84,60 +88,37 @@ body {
   outline-offset: 2px;
 }
 
-/* Range input styled with tokens */
-input[type='range'].sp-range {
-  appearance: none;
-  height: 1.75rem;
-  background: transparent;
-  width: 100%;
-  cursor: pointer;
-}
-input[type='range'].sp-range::-webkit-slider-runnable-track {
-  height: 6px;
-  border-radius: 999px;
-  background: linear-gradient(to right, var(--accent) var(--fill, 0%), var(--line) var(--fill, 0%));
-}
-input[type='range'].sp-range::-moz-range-track {
-  height: 6px;
-  border-radius: 999px;
-  background: var(--line);
-}
-input[type='range'].sp-range::-moz-range-progress {
-  height: 6px;
-  border-radius: 999px;
-  background: var(--accent);
-}
-input[type='range'].sp-range::-webkit-slider-thumb {
-  appearance: none;
-  width: 20px;
-  height: 20px;
-  margin-top: -7px;
-  border-radius: 999px;
-  background: var(--surface);
-  border: 2px solid var(--accent);
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
-}
-input[type='range'].sp-range::-moz-range-thumb {
-  width: 18px;
-  height: 18px;
-  border-radius: 999px;
-  background: var(--surface);
-  border: 2px solid var(--accent);
-}
-
 dialog.sp-dialog {
   margin: auto;
   padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 1rem;
+  border: 0;
+  border-radius: 1.25rem;
   background: var(--surface);
   color: var(--fg);
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-lg);
   width: min(28rem, calc(100vw - 2rem));
   max-height: calc(100dvh - 2rem);
 }
 dialog.sp-dialog::backdrop {
-  background: rgb(5 10 20 / 0.55);
+  background: rgb(10 12 16 / 0.45);
+}
+/* On phones dialogs become bottom sheets. */
+@media (max-width: 767px) {
+  dialog.sp-dialog {
+    margin: auto 0 0 0;
+    width: 100vw;
+    max-width: 100vw;
+    max-height: 92dvh;
+    border-radius: 1.25rem 1.25rem 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

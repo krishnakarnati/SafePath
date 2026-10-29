@@ -22,6 +22,10 @@ interface MapViewProps {
   panTo?: { key: string; position: LatLng } | null
   /** Called when the zoom level changes. */
   onZoomChange?: (zoom: number) => void
+  /** Padding used when fitting bounds, so floating panels don't cover the route. */
+  fitPadding?: google.maps.Padding
+  /** "My location" dot. */
+  userPosition?: LatLng | null
   children?: ReactNode
 }
 
@@ -41,17 +45,27 @@ function PanTo({ target }: { target: { key: string; position: LatLng } | null | 
   return null
 }
 
-function FitBounds({ fitKey, points }: { fitKey: string | null | undefined; points: LngLat[] | undefined }) {
+function FitBounds({
+  fitKey,
+  points,
+  padding,
+}: {
+  fitKey: string | null | undefined
+  points: LngLat[] | undefined
+  padding: google.maps.Padding | undefined
+}) {
   const map = useMap()
   const pointsRef = useRef(points)
+  const paddingRef = useRef(padding)
   useEffect(() => {
     pointsRef.current = points
-  }, [points])
+    paddingRef.current = padding
+  }, [points, padding])
   useEffect(() => {
     if (!map || !fitKey) return
     const b = boundsOf(pointsRef.current ?? [])
     if (!b) return
-    map.fitBounds(b, { top: 72, bottom: 56, left: 48, right: 48 })
+    map.fitBounds(b, paddingRef.current ?? { top: 72, bottom: 56, left: 48, right: 48 })
   }, [map, fitKey])
   return null
 }
@@ -92,6 +106,8 @@ export function MapView({
   fitPoints,
   panTo,
   onZoomChange,
+  fitPadding,
+  userPosition,
   children,
 }: MapViewProps) {
   const lastObjectClick = useRef(0)
@@ -139,17 +155,21 @@ export function MapView({
           gestureHandling="greedy"
           clickableIcons={false}
           disableDefaultUI
-          zoomControl
           fullscreenControl={false}
           onClick={handleClick}
           onZoomChanged={onZoomChange ? (e) => onZoomChange(e.detail.zoom) : undefined}
           className="h-full w-full"
         >
           <DeckOverlay layers={layers} onObjectClick={markObjectClick} />
-          <FitBounds fitKey={fitKey} points={fitPoints} />
+          <FitBounds fitKey={fitKey} points={fitPoints} padding={fitPadding} />
           <PanTo target={panTo} />
           {origin && <Endpoint position={origin} kind="origin" />}
           {destination && <Endpoint position={destination} kind="destination" />}
+          {userPosition && (
+            <AdvancedMarker position={userPosition} title="Your location" anchorLeft="-50%" anchorTop="-50%" zIndex={900}>
+              <span className="block h-4 w-4 rounded-full border-[3px] border-white bg-[#1a73e8] shadow-[0_0_0_6px_rgb(26_115_232/0.2)]" />
+            </AdvancedMarker>
+          )}
         </Map>
       </ErrorBoundary>
       {children}

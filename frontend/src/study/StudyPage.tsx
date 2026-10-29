@@ -2,16 +2,19 @@ import type { Layer } from '@deck.gl/core'
 import { useMemo, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
 import type { Route, RouteKind, RouteRequest, StudyTrip, Weights } from '../api/types'
-import { Disclaimer } from '../components/layout/Disclaimer'
-import { Header } from '../components/layout/Header'
-import { ResponsiveShell } from '../components/layout/ResponsiveShell'
+import { DisclaimerLine } from '../components/directions/DisclaimerLine'
+import { Logo } from '../components/layout/Logo'
 import { Attribution } from '../components/map/Attribution'
+import { MapControls } from '../components/map/MapControls'
+import { AboutDialog } from '../components/menu/AboutDialog'
+import { AppMenu } from '../components/menu/AppMenu'
 import { studyAreaLayer, studyRouteLayers } from '../components/map/layers'
 import { MapView } from '../components/map/MapView'
 import { btnPrimary, btnSecondary, input, label as labelCls } from '../components/ui/buttons'
 import { Icon } from '../components/ui/Icon'
 import { useFetch } from '../hooks/useFetch'
-import type { ThemePreference } from '../hooks/useTheme'
+import { useIsDesktop } from '../hooks/useMediaQuery'
+import type { ThemeState } from '../hooks/useTheme'
 import { useMapsAvailable } from '../lib/mapsAvailable'
 import { formatClock, formatDay, formatDistance, formatDuration } from '../lib/time'
 
@@ -27,7 +30,7 @@ interface PreparedTrip {
 }
 
 interface StudyPageProps {
-  theme: { preference: ThemePreference; resolved: 'light' | 'dark'; cycle: () => void }
+  theme: ThemeState
 }
 
 export function StudyPage({ theme }: StudyPageProps) {
@@ -45,7 +48,29 @@ export function StudyPage({ theme }: StudyPageProps) {
     ),
   )
 
-  const header = <Header theme={theme.preference} onCycleTheme={theme.cycle} subtitle="User study" />
+  const [aboutOpen, setAboutOpen] = useState(false)
+  const header = (
+    <div className="flex items-center gap-3">
+      <Logo size={30} />
+      <div className="min-w-0 flex-1">
+        <p className="text-[15px] font-semibold text-fg">SafePath</p>
+        <p className="text-[13px] text-muted">User study</p>
+      </div>
+      <AppMenu
+        theme={theme.preference}
+        onTheme={theme.set}
+        onAbout={() => setAboutOpen(true)}
+        showStudyLink={false}
+        showPlannerLink
+      />
+      <AboutDialog
+        open={aboutOpen}
+        onClose={() => setAboutOpen(false)}
+        disclaimer={config.data?.disclaimer}
+        attribution={config.data?.attribution ?? []}
+      />
+    </div>
+  )
 
   if (!started) {
     return (
@@ -58,8 +83,8 @@ export function StudyPage({ theme }: StudyPageProps) {
           }}
         >
           <div>
-            <h2 className="text-lg font-semibold">Welcome</h2>
-            <p className="mt-1 text-sm text-muted">
+            <h2 className="text-[22px] font-semibold">Welcome</h2>
+            <p className="mt-2 text-[15px] leading-relaxed text-muted">
               You will see a few walking trips in Waterloo Region. For each, two routes are shown. Pick the one you would rather
               walk at the given time and tell us why. There are no right answers.
             </p>
@@ -86,8 +111,8 @@ export function StudyPage({ theme }: StudyPageProps) {
   if (trips.error) {
     return (
       <Centered header={header}>
-        <p className="font-medium text-danger">Couldn't load the study trips.</p>
-        <p className="mt-1 text-sm text-muted">{trips.error.message}</p>
+        <p className="text-[15px] font-medium text-fg">Couldn't load the study trips.</p>
+        <p className="mt-1 text-[14px] text-muted">{trips.error.message}</p>
         <button type="button" className={`${btnSecondary} mt-4`} onClick={trips.reload}>
           Try again
         </button>
@@ -98,7 +123,7 @@ export function StudyPage({ theme }: StudyPageProps) {
   if (!trips.data) {
     return (
       <Centered header={header}>
-        <p className="animate-pulse text-sm text-muted">Loading trips…</p>
+        <p className="animate-pulse text-[15px] text-muted">Loading trips…</p>
       </Centered>
     )
   }
@@ -108,8 +133,8 @@ export function StudyPage({ theme }: StudyPageProps) {
       <Centered header={header}>
         <div className="text-center">
           <Icon name="check" size={36} className="mx-auto text-accent" />
-          <h2 className="mt-2 text-lg font-semibold">Thank you!</h2>
-          <p className="mt-1 text-sm text-muted">
+          <h2 className="mt-3 text-[22px] font-semibold">Thank you!</h2>
+          <p className="mt-2 text-[15px] text-muted">
             Your answers have been recorded. You can hand the device back to the researcher.
           </p>
         </div>
@@ -140,8 +165,8 @@ export function StudyPage({ theme }: StudyPageProps) {
 
 function Centered({ header, children }: { header: ReactNode; children: ReactNode }) {
   return (
-    <div className="min-h-dvh bg-bg px-4 py-8 text-fg">
-      <div className="mx-auto max-w-md space-y-6 rounded-2xl border border-line bg-surface p-6 shadow-panel">
+    <div className="min-h-dvh bg-bg px-4 py-10 text-fg">
+      <div className="mx-auto max-w-md space-y-6 rounded-2xl bg-surface p-6 shadow-float">
         {header}
         <div>{children}</div>
       </div>
@@ -177,6 +202,7 @@ function StudyTripView({
   onDone,
 }: StudyTripViewProps) {
   const mapsAvailable = useMapsAvailable()
+  const desktop = useIsDesktop()
   const { trip, order } = prepared
   const [chosen, setChosen] = useState<Label | null>(null)
   const [reason, setReason] = useState('')
@@ -245,36 +271,40 @@ function StudyTripView({
   const panel = (
     <div className="space-y-5">
       <div>
-        <div className="flex items-center justify-between text-xs font-medium text-muted">
+        <div className="flex items-center justify-between text-[13px] text-muted">
           <span>
             Trip {position + 1} of {total}
           </span>
           <span>Participant {participant}</span>
         </div>
         <div
-          className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-surface-2"
+          className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-2"
           role="progressbar"
           aria-valuemin={0}
           aria-valuemax={total}
           aria-valuenow={position}
           aria-label="Study progress"
         >
-          <div className="h-full rounded-full bg-accent transition-[width]" style={{ width: `${(position / total) * 100}%` }} />
+          <div
+            className="h-full rounded-full bg-accent transition-[width] duration-200"
+            style={{ width: `${(position / total) * 100}%` }}
+          />
         </div>
       </div>
 
       <div>
-        <h2 className="text-lg font-semibold">{trip.label}</h2>
-        <p className="mt-1 flex items-center gap-1.5 text-sm text-muted">
+        <h2 className="text-[19px] font-semibold">{trip.label}</h2>
+        <p className="mt-1 flex items-center gap-1.5 text-[15px] text-muted">
           <Icon name="clock" size={15} />
-          Imagine you are leaving {formatDay(trip.departure_time)} at {formatClock(trip.departure_time)}.
+          Imagine you are leaving {formatDay(trip.departure_time)} at {formatClock(trip.departure_time)}
+          {formatClock(trip.departure_time).endsWith('.') ? '' : '.'}
         </p>
       </div>
 
       {routes.error ? (
-        <div role="alert" className="text-sm">
-          <p className="font-medium text-danger">Couldn't load routes for this trip.</p>
-          <p className="text-muted">{routes.error.message}</p>
+        <div role="alert">
+          <p className="text-[15px] font-medium text-fg">Couldn't load routes for this trip.</p>
+          <p className="mt-1 text-[14px] text-muted">{routes.error.message}</p>
           <button type="button" className={`${btnSecondary} mt-3`} onClick={routes.reload}>
             Try again
           </button>
@@ -293,13 +323,13 @@ function StudyTripView({
           }}
         >
           <fieldset>
-            <legend className="mb-2 text-sm font-semibold">Which route would you rather walk?</legend>
-            <div className="grid grid-cols-2 gap-2">
+            <legend className="mb-3 text-[15px] font-semibold">Which route would you rather walk?</legend>
+            <div className="grid grid-cols-2 gap-3">
               {options.map((o) => (
                 <label
                   key={o.label}
-                  className={`flex cursor-pointer flex-col rounded-2xl border p-3 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-focus ${
-                    chosen === o.label ? 'border-accent bg-accent-soft ring-1 ring-accent' : 'border-line hover:border-muted'
+                  className={`flex min-h-24 cursor-pointer flex-col items-center justify-center rounded-2xl border-2 p-3 text-center transition-colors duration-150 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-focus ${
+                    chosen === o.label ? 'border-accent bg-accent-soft' : 'border-line hover:bg-surface-2'
                   }`}
                 >
                   <input
@@ -310,22 +340,22 @@ function StudyTripView({
                     checked={chosen === o.label}
                     onChange={() => setChosen(o.label)}
                   />
-                  <span className="text-base font-semibold">Route {o.label}</span>
+                  <span className="text-[20px] font-bold">Route {o.label}</span>
                   {SHOW_METRICS && (
-                    <span className="text-sm text-muted tabular-nums">
+                    <span className="mt-0.5 text-[14px] text-muted tabular-nums">
                       {formatDuration(o.route.duration_s)} · {formatDistance(o.route.distance_m)}
                     </span>
                   )}
                 </label>
               ))}
             </div>
-            {identical && <p className="mt-2 text-xs text-muted">On this trip both routes follow the same path.</p>}
-            {mapsAvailable && <p className="mt-2 text-xs text-muted">You can also tap a route on the map.</p>}
+            {identical && <p className="mt-2 text-[13px] text-muted">On this trip both routes follow the same path.</p>}
+            {mapsAvailable && <p className="mt-2 text-[13px] text-muted">You can also tap a route on the map.</p>}
           </fieldset>
           <label className="block">
-            <span className="mb-1 block text-sm font-semibold">Why?</span>
+            <span className="mb-1.5 block text-[15px] font-semibold">Why?</span>
             <textarea
-              className={`${input} min-h-24`}
+              className={`${input} min-h-24 py-2.5`}
               value={reason}
               maxLength={2000}
               onChange={(e) => setReason(e.target.value)}
@@ -333,13 +363,13 @@ function StudyTripView({
               required
             />
           </label>
-          {error && <p className="text-sm text-danger">{error}</p>}
+          {error && <p className="text-[14px] text-danger">{error}</p>}
           <button type="submit" className={`${btnPrimary} w-full`} disabled={!chosen || !reason.trim() || busy}>
             {busy ? 'Saving…' : position + 1 === total ? 'Finish' : 'Next trip'}
           </button>
         </form>
       )}
-      <Disclaimer />
+      <DisclaimerLine />
     </div>
   )
 
@@ -353,16 +383,48 @@ function StudyTripView({
       destination={trip.destination}
       fitKey={options ? trip.id : null}
       fitPoints={allPoints}
+      // Keep both routes clear of the floating card on desktop.
+      fitPadding={desktop ? { top: 48, bottom: 48, left: 448, right: 80 } : { top: 24, bottom: 24, left: 24, right: 64 }}
     >
-      <div className="pointer-events-none absolute bottom-7 left-3 md:bottom-8">
+      <div className="pointer-events-none absolute bottom-1.5 left-[86px] max-w-[calc(100%-9rem)]">
         <Attribution items={attribution} />
+      </div>
+      <div className="pointer-events-none absolute right-3 bottom-7 md:right-4">
+        <MapControls onLocated={() => {}} />
       </div>
     </MapView>
   ) : (
-    <div className="flex h-full items-center justify-center bg-surface-2 p-6 text-center text-sm text-muted">
-      Map disabled (no Google Maps key).
+    <div className="flex h-full items-center justify-center bg-surface-2 p-6 text-center text-[15px] text-muted">
+      Map preview is off (no Google Maps key).
     </div>
   )
 
-  return <ResponsiveShell header={header} panel={panel} map={map} />
+  return <StudyShell header={header} panel={panel} map={map} />
+}
+
+/** Desktop: full-bleed map with a floating card. Phone: map on top, card below. */
+function StudyShell({ header, panel, map }: { header: ReactNode; panel: ReactNode; map: ReactNode }) {
+  const desktop = useIsDesktop()
+  if (desktop) {
+    return (
+      <div className="relative h-dvh w-full overflow-hidden bg-bg">
+        <div className="absolute inset-0">{map}</div>
+        <div className="absolute top-4 bottom-4 left-4 flex w-[400px] flex-col">
+          <div className="flex max-h-full min-h-0 flex-col rounded-2xl bg-surface text-fg shadow-float">
+            <div className="border-b border-line px-5 py-3">{header}</div>
+            <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-5 py-5">{panel}</div>
+          </div>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className="flex h-dvh flex-col bg-bg">
+      <div className="relative h-[40dvh] shrink-0">{map}</div>
+      <div className="relative z-10 flex min-h-0 flex-1 flex-col rounded-t-[1.25rem] bg-surface text-fg shadow-float">
+        <div className="border-b border-line px-4 py-2.5">{header}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))]">{panel}</div>
+      </div>
+    </div>
+  )
 }

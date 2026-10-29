@@ -55,17 +55,23 @@ logged to the browser console.
 
 ## Using it
 
-- **Plan**: search places (biased to Waterloo Region), use a quick pick, "use my location", or tap
-  the pin button and then the map. With nothing chosen yet, tapping the map sets the start and then
-  the destination.
-- **Compare**: the fastest (normal) route is selected by default; balanced and comfort are options
-  customised by the sliders. Cards for fastest / balanced / comfort; tap one (or a grey route on the map) to select.
-  The selected route is coloured per segment by comfort score (red → amber → teal-green).
-- **Report**: tap a coloured segment to report a problem there. **Rate**: "Rate the … route".
-- **Layers**: streetlights (each mapped pole with its lit radius; pole dots from zoom 15) and open
-  businesses. Tap a
-  business for OSM info plus live Google Places details (fetched on demand, never stored).
-- **User study**: open `/#/study` (or `/study` on a server with SPA fallback; the Vite dev server has it).
+The UI follows Google Maps patterns: a full-bleed map with a floating panel (desktop) or a bottom
+sheet with three snap points (phone).
+
+- **Search**: "Where to?" (Places API (New), restricted to Waterloo Region), a quick-pick chip, or tap
+  the map. Picking a destination opens directions; the start defaults to "Your location" when
+  location permission is already granted, otherwise the Start field is focused.
+- **Directions**: From/To with "use my location", "choose on map" and swap; "Leave now ▾" (or a date
+  and time, Waterloo time) with an "After dark" note; **Preferences** (four factors, Off → A lot).
+- **Routes**: one row per distinct path (identical paths are merged, e.g. "Balanced · Most
+  comfortable"). The fastest (normal) route is selected by default. The selected row shows the
+  reason and a Details button; the map colours its segments by comfort (red → green); other routes
+  are grey and can be tapped.
+- **Details**: why, main streets, near-streetlights share, open businesses, comfort score, places
+  along the way (tap for live Google details), "Rate this route". Tap a coloured part of the route to
+  report a problem there.
+- **Map**: Layers button (Streetlights, Open businesses), my location and zoom (bottom right).
+- **⋯ menu**: theme, user study mode (`/#/study`, or `/study` with SPA fallback), About & data sources.
 
 ## Code map
 
@@ -75,15 +81,17 @@ src/
   api/client.ts       fetch wrapper, error handling, mock switch
   mocks/              fixtures + mock implementations of every endpoint
   components/
-    PlannerPage.tsx   main screen (state, data fetching, layers)
-    map/              MapView, DeckOverlay (GoogleMapsOverlay), deck.gl layer builders, legend
-    planner/          place search, trip planner, departure time, weight sliders
-    routes/           route cards and details
+    PlannerPage.tsx   main screen: state, data fetching, layout (floating panel / bottom sheet)
+    search/           search pill, Places autocomplete, quick picks
+    directions/       From/To fields, time + preferences row, route list, details, preferences
+    map/              MapView, DeckOverlay (GoogleMapsOverlay), layer builders, controls, layers menu
     business/         business row and details panel (Places API (New))
     feedback/         rate-route and report-segment dialogs
-    layout/           responsive shell (sidebar / bottom sheet), header, disclaimer
+    menu/             ⋯ menu and About dialog
+    layout/           bottom sheet, panel card, logo
+    ui/               dialog (bottom sheet on phones), popover, icons, button styles
   study/StudyPage.tsx user-study mode
-  hooks/, lib/        fetching, debouncing, theme, time zone helpers, colours, geo
+  hooks/, lib/        fetching, debouncing, theme, time zone, route grouping, opening hours, colours
 ```
 
 Privacy: the only thing stored on the device is an anonymous session id (`safepath.session_id`) and

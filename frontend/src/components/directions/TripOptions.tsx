@@ -1,0 +1,145 @@
+import { defaultDepartureAt, departureIso, type Departure } from '../../lib/departure'
+import { formatClock, formatMonthDay, formatWeekday, torontoInputValues } from '../../lib/time'
+import { input, label as labelCls, menuItem } from '../ui/buttons'
+import { Icon } from '../ui/Icon'
+import { Popover } from '../ui/Popover'
+
+interface TripOptionsProps {
+  departure: Departure
+  onDeparture: (d: Departure) => void
+  night: { isNight: boolean; sunrise: string; sunset: string } | null
+  onPreferences: () => void
+  preferencesChanged: boolean
+}
+
+/** "Leave now", "Leave 8:30 p.m." (today), "Sat 11:00 p.m." (this week) or "Nov 14, 11:00 p.m.". */
+function departureLabel(d: Departure): string {
+  if (d.mode === 'now') return 'Leave now'
+  const iso = departureIso(d)
+  if (!iso) return 'Leave at…'
+  const today = torontoInputValues(new Date()).date
+  const days = Math.round((Date.parse(`${d.date}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000)
+  if (days === 0) return `Leave ${formatClock(iso)}`
+  if (days > 0 && days < 7) return `${formatWeekday(iso)} ${formatClock(iso)}`
+  return `${formatMonthDay(iso)}, ${formatClock(iso)}`
+}
+
+const pillButton =
+  'inline-flex min-h-11 items-center gap-1.5 rounded-full px-2.5 text-[14px] whitespace-nowrap font-medium text-fg transition-colors duration-150 hover:bg-surface-2'
+
+/** One compact row: "Leave now ▾" (+ "After dark"), and Preferences. */
+export function TripOptions({ departure, onDeparture, night, onPreferences, preferencesChanged }: TripOptionsProps) {
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <div className="flex min-w-0 items-center gap-1">
+        <Popover
+          label="Departure time"
+          placement="bottom-start"
+          className="w-80"
+          wrapperClassName="-ml-2.5 min-w-0"
+          trigger={({ open, toggle, controls }) => (
+            <button
+              type="button"
+              className={`${pillButton} max-w-full`}
+              onClick={toggle}
+              aria-haspopup="dialog"
+              aria-expanded={open}
+              aria-controls={controls}
+            >
+              <span className="truncate">{departureLabel(departure)}</span>
+              <Icon name="chevronDown" size={16} className="shrink-0 text-muted" />
+            </button>
+          )}
+        >
+          {(close) => (
+            <div className="space-y-1" role="radiogroup" aria-label="Departure">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={departure.mode === 'now'}
+                className={menuItem}
+                onClick={() => {
+                  onDeparture({ mode: 'now' })
+                  close()
+                }}
+              >
+                <Radio on={departure.mode === 'now'} /> Leave now
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={departure.mode === 'at'}
+                className={menuItem}
+                onClick={() => departure.mode !== 'at' && onDeparture(defaultDepartureAt())}
+              >
+                <Radio on={departure.mode === 'at'} /> Leave at…
+              </button>
+              {departure.mode === 'at' && (
+                <div className="grid grid-cols-[3fr_2fr] gap-2 px-2 pt-1 pb-2">
+                  <label className="block">
+                    <span className={labelCls}>Date</span>
+                    <input
+                      type="date"
+                      className={input}
+                      value={departure.date}
+                      onChange={(e) => e.target.value && onDeparture({ ...departure, date: e.target.value })}
+                    />
+                  </label>
+                  <label className="block">
+                    <span className={labelCls}>Time</span>
+                    <input
+                      type="time"
+                      className={input}
+                      value={departure.time}
+                      onChange={(e) => e.target.value && onDeparture({ ...departure, time: e.target.value })}
+                    />
+                  </label>
+                  <p className="col-span-2 text-[13px] text-muted">Waterloo Region time (Eastern)</p>
+                </div>
+              )}
+              {night && (
+                <p className="border-t border-line px-3 pt-2 pb-1 text-[13px] text-muted">
+                  Sunrise {formatClock(night.sunrise)} · Sunset {formatClock(night.sunset)}
+                </p>
+              )}
+            </div>
+          )}
+        </Popover>
+        {night?.isNight && (
+          <span
+            className="inline-flex shrink-0 items-center gap-1 text-[13px] whitespace-nowrap text-muted"
+            title={`After dark · sunrise ${formatClock(night.sunrise)}`}
+          >
+            <Icon name="moon" size={14} className="text-night" />
+            After dark
+          </span>
+        )}
+      </div>
+      <button
+        type="button"
+        className={`${pillButton} -mr-2.5 shrink-0`}
+        onClick={onPreferences}
+        aria-label={preferencesChanged ? 'Preferences (customised)' : 'Preferences'}
+      >
+        <span className="relative">
+          <Icon name="tune" size={18} />
+          {preferencesChanged && (
+            <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-accent ring-2 ring-surface" />
+          )}
+        </span>
+        Preferences
+      </button>
+    </div>
+  )
+}
+
+function Radio({ on }: { on: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`inline-flex h-5 w-5 items-center justify-center rounded-full border-2 ${on ? 'border-accent' : 'border-line'}`}
+    >
+      {on && <span className="h-2.5 w-2.5 rounded-full bg-accent" />}
+    </span>
+  )
+}

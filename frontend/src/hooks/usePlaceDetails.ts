@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import type { Business } from '../api/types'
 import { businessName } from '../lib/business'
 import { haversineM } from '../lib/geo'
+import { isOpenAt } from '../lib/openingHours'
 
 export interface PlaceDetails {
   name: string
@@ -55,7 +56,7 @@ export function usePlaceDetails(business: Business): PlaceDetailsState {
       locationBias: { center: here, radius: 200 },
       maxResultCount: 3,
     })
-      .then(async ({ places: results }) => {
+      .then(({ places: results }) => {
         const nearest = results
           .flatMap((p) => (p.location ? [{ p, d: haversineM(here, p.location.toJSON()) }] : []))
           .sort((a, b) => a.d - b.d)[0]
@@ -64,12 +65,7 @@ export function usePlaceDetails(business: Business): PlaceDetailsState {
           return
         }
         const p = nearest.p
-        let openNow: boolean | null = null
-        try {
-          openNow = (await p.isOpen()) ?? null
-        } catch {
-          openNow = null
-        }
+        const openNow = isOpenAt(p.regularOpeningHours?.periods, p.utcOffsetMinutes)
         if (cancelled) return
         setState({
           status: 'ready',
