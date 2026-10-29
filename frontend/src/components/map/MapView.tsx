@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, type ReactNode } from 'react'
 import type { LatLng, LngLat } from '../../api/types'
 import { env } from '../../lib/env'
 import { boundsOf } from '../../lib/geo'
+import type { MapType } from '../../lib/mapType'
 import { ErrorBoundary } from '../ui/ErrorBoundary'
 import { DeckOverlay } from './DeckOverlay'
 
@@ -11,6 +12,8 @@ interface MapViewProps {
   center: LatLng
   layers: LayersList
   colorScheme: 'light' | 'dark'
+  /** Normal map or satellite imagery (shown with street names, like Google's "Satellite"). */
+  mapType?: MapType
   origin?: LatLng | null
   destination?: LatLng | null
   /** Clicks on empty map (not on a deck.gl object). */
@@ -99,6 +102,7 @@ export function MapView({
   center,
   layers,
   colorScheme,
+  mapType = 'roadmap',
   origin,
   destination,
   onMapClick,
@@ -150,6 +154,7 @@ export function MapView({
           key={colorScheme}
           mapId={env.googleMapId}
           colorScheme={colorScheme === 'dark' ? ColorScheme.DARK : ColorScheme.LIGHT}
+          mapTypeId={mapType === 'satellite' ? 'hybrid' : 'roadmap'}
           defaultCenter={center}
           defaultZoom={15}
           gestureHandling="greedy"

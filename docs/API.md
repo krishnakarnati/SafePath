@@ -55,13 +55,18 @@ Request:
 
 `departure_time` may be `null` (leave now). Missing weights use defaults.
 
+Time-dependent factors are judged **when the walker reaches each street**, not at departure:
+open businesses, late-night bar activity and darkness are evaluated at departure time plus the
+walking time to that point (1.3 m/s). Routing estimates that time from the walking distance to
+each street; the returned routes use the exact time along each route.
+
 Response:
 
 ```json
 {
   "request_id": "b2f1…",
   "departure_time": "2026-10-28T23:00:00-04:00",
-  "is_night": true,
+  "is_night": true,   // true if any part of the walk is after dark
   "sun": { "sunrise": "2026-10-28T07:52:00-04:00", "sunset": "2026-10-28T18:15:00-04:00" },
   "snapped": { "origin": { "lat": 0, "lng": 0 }, "destination": { "lat": 0, "lng": 0 } },
   "routes": [ Route, Route, Route ],
@@ -125,11 +130,14 @@ say "same as fastest".
   "lng": -80.5375,
   "opening_hours": "Mo-Su 11:00-03:00",
   "open": true,
-  "closes_at": "03:00"
+  "closes_at": "03:00",
+  "passes_at": "2026-10-28T23:12-04:00"
 }
 ```
 
-`open` is `true`/`false`, or `null` when hours are unknown. Only OSM and field-survey data —
+`open` is `true`/`false`, or `null` when hours are unknown. In route responses each business
+also has `passes_at` (when the walker passes it), and `open`/`closes_at` are judged at that time;
+a route's `businesses` lists only places open when you pass them. Only OSM and field-survey data —
 no Google Places content is ever returned by this API. The frontend fetches Places details live
 when a user taps a business (search by name near `lat/lng`).
 

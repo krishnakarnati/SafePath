@@ -34,6 +34,7 @@ def test_route_and_feedback_flow(client, tmp_path):
     data = res.json()
     comfort = data["routes"][2]
     assert comfort["kind"] == "comfort" and comfort["distance_m"] == pytest.approx(700)
+    assert comfort["businesses"] and all(b["passes_at"] for b in comfort["businesses"])
 
     fb = client.post("/feedback/route", json={"request_id": data["request_id"], "route_kind": "comfort",
                                               "rating": 5, "session_id": "s1"})

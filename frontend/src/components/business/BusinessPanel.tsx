@@ -2,6 +2,7 @@ import type { Business } from '../../api/types'
 import { usePlaceDetails } from '../../hooks/usePlaceDetails'
 import { businessName, categoryLabel, googleMapsSearchUrl, openStatus } from '../../lib/business'
 import { useMapsAvailable } from '../../lib/mapsAvailable'
+import { formatClock } from '../../lib/time'
 import { iconButton } from '../ui/buttons'
 import { Icon } from '../ui/Icon'
 
@@ -14,7 +15,8 @@ interface BusinessPanelProps {
 
 export function BusinessPanel({ business, onClose, timeLabel }: BusinessPanelProps) {
   const mapsAvailable = useMapsAvailable()
-  const status = openStatus(business, timeLabel)
+  // Places on a route are judged at the moment you'd walk past them.
+  const status = openStatus(business, business.passes_at ? `when you pass (${formatClock(business.passes_at)})` : timeLabel)
   return (
     <section
       aria-label={`${businessName(business)} details`}

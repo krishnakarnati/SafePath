@@ -16,13 +16,14 @@ from .config import PERSONAL_MULTIPLIER_FLOOR
 from .config import THRESHOLDS as T
 
 
-def lighting(lit_fraction, is_night: bool):
+def lighting(lit_fraction, is_night):
     """Share of the segment outside the lit radius of every light pole; only counts after dark.
 
+    ``is_night`` may be one flag or one per segment (whether it's dark when the walker gets there).
     Segments with no mapped poles get 1 — not a claim that they're dark, just no lighting bonus.
     """
     p = 1.0 - np.clip(np.asarray(lit_fraction, dtype=float), 0.0, 1.0)
-    return p if is_night else np.zeros_like(p)
+    return np.where(np.asarray(is_night, dtype=bool), p, 0.0)
 
 
 def lighting_class(lit_fraction):
@@ -48,20 +49,18 @@ def bars(active_weighted_count):
     return np.clip(np.asarray(active_weighted_count, dtype=float) / T.bar_saturation, 0.0, 1.0)
 
 
-def bar_intensity(local_hour: int, weekday: int) -> float:
+def bar_intensity(local_hour, weekday):
     """How much late-night bar activity to expect at this local time (0, 0.5 or 1).
 
     The late-night window runs 21:00–03:00. Thursday, Friday and Saturday nights count fully,
     other nights half. ``weekday`` is Monday=0; early-morning hours belong to the previous night.
+    Accepts scalars or arrays.
     """
+    hour, day = np.asarray(local_hour), np.asarray(weekday)
     start, end = T.bar_window_start_h, T.bar_window_end_h
-    if local_hour >= start:
-        night_of = weekday
-    elif local_hour < end:
-        night_of = (weekday - 1) % 7
-    else:
-        return 0.0
-    return 1.0 if night_of in (3, 4, 5) else 0.5
+    night_of = np.where(hour >= start, day, (day - 1) % 7)
+    in_window = (hour >= start) | (hour < end)
+    return np.where(in_window, np.where(np.isin(night_of, (3, 4, 5)), 1.0, 0.5), 0.0)
 
 
 def edge_costs(length_m, penalties: Mapping[str, np.ndarray], weights: Mapping[str, float],

@@ -50,6 +50,10 @@ uv run pytest                   # unit + API tests, and the latency test once da
 
 Fastest = all weights 0; balanced = user weights × 0.4; comfort = user weights.
 
+Time-dependent factors (open businesses, bar activity, darkness) are judged at the moment the
+walker reaches each street: departure time + walking time. The fastest search's distance field
+gives that time for routing; returned routes are re-scored with the exact time along the route.
+
 ## Data findings
 
 - **Kitchener**: the open `Hydro_Poles` layer (city-owned poles, all `POLE_USE = STREETLIGHTING`)

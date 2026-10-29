@@ -21,12 +21,15 @@ C = (LAT0 + DLAT_300M, LNG0 + DLNG_200M / 2)
 ALWAYS_OPEN = oh.to_hex(oh.parse("24/7"))
 
 
-def make_store() -> FeatureStore:
+def make_store(hours: dict[int, str] | None = None) -> FeatureStore:
+    """``hours`` overrides opening hours for shops by index (0–7 first King St block, 8–15 second)."""
     lng = np.array([A[1], B[1], C[1]])
     lat = np.array([A[0], B[0], C[0]])
     pois = [{"id": f"node/{k}", "kind": "business", "category": "shop:convenience",
              "name": f"Shop {k}", "lat": C[0], "lng": C[1], "opening_hours": "24/7",
              "slots": ALWAYS_OPEN} for k in range(16)]
+    for k, value in (hours or {}).items():
+        pois[k].update(opening_hours=value, slots=oh.to_hex(oh.parse(value)))
     links = [(1, k, 5.0) for k in range(8)] + [(2, k, 5.0) for k in range(8, 16)]
     poly = {"type": "Feature", "properties": {}, "geometry": {"type": "Polygon", "coordinates": [
         [[LNG0 - 0.01, LAT0 - 0.01], [LNG0 + 0.01, LAT0 - 0.01], [LNG0 + 0.01, LAT0 + 0.01],

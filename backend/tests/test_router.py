@@ -1,11 +1,11 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
 from safepath import router
 from safepath.config import TZ
 
-from .conftest import A, B
+from .conftest import A, B, make_store
 
 FRIDAY_23 = datetime(2026, 11, 13, 23, 0, tzinfo=TZ)
 FRIDAY_13 = datetime(2026, 11, 13, 13, 0, tzinfo=TZ)
@@ -72,3 +72,31 @@ def test_reports_need_several_sessions():
     assert night[0] > 0 and day[0] == 0
     old = [{**r, "created_at": now - timedelta(days=365)} for r in rows]
     assert report_penalties(old, {"s": 0}, 1, now)[0][0] == 0  # decayed away
+
+
+def test_business_closed_by_the_time_you_pass_does_not_count():
+    # The second King St block's shops close at 23:00. Leaving at 22:55, you pass them ~23:02.
+    store = make_store(hours={k: "Mo-Su 08:00-23:00" for k in range(8, 16)})
+    comfort = kinds(router.plan(store, A, B, datetime(2026, 11, 13, 22, 55, tzinfo=TZ), WEIGHTS))["comfort"]
+    assert comfort["distance_m"] == pytest.approx(700)
+    assert comfort["open_businesses"] == 8
+    assert {b["name"] for b in comfort["businesses"]} == {f"Shop {k}" for k in range(8)}
+    assert all(b["passes_at"] == "2026-11-13T22:57-05:00" for b in comfort["businesses"])
+
+
+def test_business_that_opens_before_you_pass_counts():
+    # The first block's shops open at 23:00. Leaving at 22:58, you reach them just after.
+    store = make_store(hours={k: "Mo-Su 23:00-02:00" for k in range(8)})
+    comfort = kinds(router.plan(store, A, B, datetime(2026, 11, 13, 22, 58, tzinfo=TZ), WEIGHTS))["comfort"]
+    assert comfort["open_businesses"] == 16
+
+
+def test_darkness_is_judged_when_you_reach_each_part(store):
+    dusk = router.sun_times(date(2026, 11, 13))["dusk"]
+    light_only = {"lighting": 2, "businesses": 0, "police": 0, "bars": 0}
+    # The dark trail's midpoint is reached ~77 s after leaving.
+    before = router.plan(store, A, B, dusk - timedelta(minutes=3), light_only)
+    after = router.plan(store, A, B, dusk - timedelta(seconds=30), light_only)
+    assert before["routes"][0]["segments"][0]["penalties"]["lighting"] == 0
+    assert after["routes"][0]["segments"][0]["penalties"]["lighting"] == pytest.approx(0.9)
+    assert after["is_night"] is True  # left in daylight, but part of the walk is after dark

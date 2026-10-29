@@ -24,7 +24,9 @@ export function DeckOverlay({ layers, onObjectClick }: DeckOverlayProps) {
   // One overlay per component instance (the pattern recommended by vis.gl). Attaching/detaching is
   // deferred a tick so React StrictMode's mount → unmount → mount does not tear down a half-added
   // overlay (Google may still call draw() on it, which crashes deck.gl).
-  const [overlay] = useState(() => new GoogleMapsOverlay({ interleaved: true }))
+  // pickingRadius: thin route lines and small dots are hard to hit exactly with a finger, so a tap
+  // within 10 px counts.
+  const [overlay] = useState(() => new GoogleMapsOverlay({ interleaved: true, pickingRadius: 10 }))
 
   // Click/hover handlers read the latest callback and map through refs.
   useEffect(() => {
@@ -52,8 +54,22 @@ export function DeckOverlay({ layers, onObjectClick }: DeckOverlayProps) {
       pendingDetach.current = null
     }
     mapRef.current = map
-    if (map) overlay.setMap(map)
+    if (!map) return
+    // deck.gl picks a vector (interleaved) or raster overlay only when attached, and satellite
+    // imagery can switch how Google renders the map, so wait until the rendering type is known and
+    // re-attach whenever it changes.
+    let attachedAs: string | null = null
+    const attach = () => {
+      const type = map.getRenderingType()
+      if (type === google.maps.RenderingType.UNINITIALIZED || type === attachedAs) return
+      if (attachedAs !== null) overlay.setMap(null)
+      overlay.setMap(map)
+      attachedAs = type
+    }
+    attach()
+    const listener = map.addListener('renderingtype_changed', attach)
     return () => {
+      listener.remove()
       pendingDetach.current = window.setTimeout(() => {
         pendingDetach.current = null
         overlay.setMap(null)

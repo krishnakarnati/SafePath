@@ -6,7 +6,7 @@ import time
 import uuid
 from collections import OrderedDict
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import numpy as np
 from astral import LocationInfo
@@ -40,17 +40,28 @@ class OutsideStudyArea(ValueError):
 
 
 @dataclass
-class Conditions:
-    """Everything time-dependent for one departure time, computed once per request."""
+class Departure:
+    """The departure moment, plus what's needed to ask "what's it like here at time t?"."""
 
     when: datetime
-    is_night: bool
     sunrise: datetime
     sunset: datetime
-    slot: int
-    poi_open: np.ndarray             # (P,) bool — known open at departure
-    penalties: dict[str, np.ndarray]  # factor → (S,) penalty
-    open_business_count: np.ndarray   # (S,) open businesses near each segment
+    slot0: int                            # week slot at departure
+    seconds_into_slot: float
+    daylight: list[tuple[float, float]]   # civil dawn → dusk, in seconds after departure
+
+
+@dataclass
+class SegmentState:
+    """Time-dependent features of some segments at the moments the walker reaches them."""
+
+    penalties: dict[str, np.ndarray]   # factor → penalty per segment
+    open_count: np.ndarray             # open businesses near each segment, when reached
+    night: np.ndarray                  # is it dark when the segment is reached
+    slots: np.ndarray                  # week slot when the segment is reached
+    link_row: np.ndarray               # (segment row, poi, open-when-reached) for nearby POIs
+    link_poi: np.ndarray
+    link_open: np.ndarray
 
 
 def local_time(value: datetime | None) -> datetime:
@@ -71,28 +82,64 @@ def is_dark(when: datetime) -> tuple[bool, datetime, datetime]:
     return (when < s["dawn"] or when > s["dusk"]), s["sunrise"], s["sunset"]
 
 
-def conditions(store: FeatureStore, when: datetime) -> Conditions:
-    night, sunrise, sunset = is_dark(when)
-    slot = oh.slot_of(when)
-    poi_open = store.poi_hours_known & store.poi_slots[:, slot]
+def departure_info(when: datetime) -> Departure:
+    today = sun_times(when.date())
+    # A walk can run past midnight, so keep tomorrow's daylight too.
+    days = [today, sun_times(when.date() + timedelta(days=1))]
+    daylight = [((d["dawn"] - when).total_seconds(), (d["dusk"] - when).total_seconds()) for d in days]
+    slot0 = oh.slot_of(when)
+    into = (when.minute % oh.SLOT_MINUTES) * 60 + when.second
+    return Departure(when, today["sunrise"], today["sunset"], slot0, into, daylight)
 
-    business = (store.poi_kind == "business") & poi_open
-    open_count = store.seg_poi @ business.astype(float)
+
+def moments(dep: Departure, eta_s: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Week slot and darkness ``eta_s`` seconds after departure (local wall-clock time)."""
+    eta_s = np.asarray(eta_s, dtype=float)
+    steps = np.floor((dep.seconds_into_slot + eta_s) / (oh.SLOT_MINUTES * 60)).astype(int)
+    slots = (dep.slot0 + steps) % oh.SLOTS_PER_WEEK
+    night = np.ones(eta_s.shape, dtype=bool)
+    for start, end in dep.daylight:
+        night &= ~((eta_s >= start) & (eta_s <= end))
+    return slots, night
+
+
+def segment_state(store: FeatureStore, seg_idx: np.ndarray | None, eta_s: np.ndarray,
+                  dep: Departure) -> SegmentState:
+    """Penalties for segments (all of them when ``seg_idx`` is None) reached ``eta_s`` seconds
+    after departure: businesses count only if open then, bars only if active then, lighting only
+    if it's dark then."""
+    slots, night = moments(dep, eta_s)
+    rows = np.arange(len(store.seg_id)) if seg_idx is None else np.asarray(seg_idx)
+    sub = (store.seg_poi if seg_idx is None else store.seg_poi[rows]).tocoo()
+    r, j = sub.row, sub.col
+    at = slots[r]
+    known = store.poi_hours_known[j]
+    open_then = known & store.poi_slots[j, at]
+    kind = store.poi_kind[j]
+    n = len(rows)
+    open_count = np.bincount(r, weights=(kind == "business") & open_then, minlength=n)
 
     # Bars count during the late-night window; known hours must also say open.
-    intensity = scoring.bar_intensity(when.hour, when.weekday())
-    bar = store.poi_kind == "bar"
-    bar_active = bar & (~store.poi_hours_known | store.poi_slots[:, slot])
-    bar_count = store.seg_poi @ (bar_active.astype(float) * intensity)
+    hour = (at % oh.SLOTS_PER_DAY) * oh.SLOT_MINUTES // 60
+    intensity = scoring.bar_intensity(hour, at // oh.SLOTS_PER_DAY)
+    bar_active = (kind == "bar") & (~known | store.poi_slots[j, at])
+    bar_count = np.bincount(r, weights=bar_active * intensity, minlength=n)
 
     penalties = {
-        "lighting": scoring.lighting(store.lit_fraction, night),
-        "businesses": scoring.businesses(open_count, store.length),
-        "police": scoring.help_point(store.help_dist),
+        "lighting": scoring.lighting(store.lit_fraction[rows], night),
+        "businesses": scoring.businesses(open_count, store.length[rows]),
+        "police": scoring.help_point(store.help_dist[rows]),
         "bars": scoring.bars(bar_count),
-        "reports": store.report_penalty_night if night else store.report_penalty_day,
+        "reports": np.where(night, store.report_penalty_night[rows], store.report_penalty_day[rows]),
     }
-    return Conditions(when, night, sunrise, sunset, slot, poi_open, penalties, open_count)
+    return SegmentState(penalties, open_count, night, slots, r, j, open_then)
+
+
+def eta_estimate(store: FeatureStore, dist_from_start: np.ndarray) -> np.ndarray:
+    """When (seconds after departure) each segment would be reached walking there directly."""
+    near_end = np.minimum(dist_from_start[store.seg_u], dist_from_start[store.seg_v])
+    eta = (near_end + store.length / 2) / WALK_SPEED_MPS
+    return np.where(np.isfinite(eta), eta, 0.0)
 
 
 def _weights(user: dict[str, float], kind: str) -> dict[str, float]:
@@ -105,21 +152,22 @@ def _weights(user: dict[str, float], kind: str) -> dict[str, float]:
 
 
 def shortest_path(store: FeatureStore, source: int, target: int, cost: np.ndarray,
-                  limit: float = np.inf) -> list[int]:
+                  limit: float = np.inf) -> tuple[list[int], np.ndarray]:
     """Dijkstra (SciPy, compiled) over the walk graph with this request's segment costs.
 
-    ``limit`` is an upper bound on the optimal cost (any known path's cost); nodes beyond it are
-    never expanded, which keeps searches local even on the region-wide graph.
+    Returns the node path and the cost to every node from ``source``. ``limit`` is an upper bound
+    on the optimal cost (any known path's cost); nodes beyond it are never expanded, which keeps
+    searches local even on the region-wide graph.
     """
     g = store.graph.copy()
     g.data = np.maximum(cost[store.graph_edge], 1e-6)  # zero would read as "no edge"
-    _, pred = csgraph.dijkstra(g, directed=True, indices=source, return_predecessors=True, limit=limit)
+    dist, pred = csgraph.dijkstra(g, directed=True, indices=source, return_predecessors=True, limit=limit)
     if pred[target] < 0:
         raise OutsideStudyArea("No walking route connects these two places.")
     path = [target]
     while path[-1] != source:
         path.append(int(pred[path[-1]]))
-    return path[::-1]
+    return path[::-1], dist
 
 
 def _path_segments(store: FeatureStore, nodes: list[int]) -> list[tuple[int, bool]]:
@@ -131,13 +179,13 @@ def _path_segments(store: FeatureStore, nodes: list[int]) -> list[tuple[int, boo
     return out
 
 
-def _business_json(store: FeatureStore, j: int, slot: int, poi_open: np.ndarray) -> dict:
+def _business_json(store: FeatureStore, j: int, slot: int, is_open: bool | None) -> dict:
     p = store.pois[j]
     known = bool(store.poi_hours_known[j])
     return {
         "id": p["id"], "name": p.get("name"), "category": p["category"],
         "lat": p["lat"], "lng": p["lng"], "opening_hours": p.get("opening_hours"),
-        "open": bool(poi_open[j]) if known else None,
+        "open": bool(is_open) if known else None,
         "closes_at": oh.closes_at(store.poi_slots[j], slot) if known else None,
     }
 
@@ -150,14 +198,19 @@ def _main_streets(names: list[str | None], lengths: np.ndarray, k: int = 2) -> l
     return [n for n, _ in sorted(totals.items(), key=lambda kv: -kv[1])[:k]]
 
 
-def build_route(store: FeatureStore, kind: str, nodes: list[int], cond: Conditions,
+def build_route(store: FeatureStore, kind: str, nodes: list[int], dep: Departure,
                 score_weights: dict[str, float], cost: np.ndarray) -> dict:
     hops = _path_segments(store, nodes)
     idx = np.array([i for i, _ in hops], dtype=int)
     lengths = store.length[idx]
     total = float(lengths.sum())
-    pens = {k: cond.penalties[k][idx] for k in FACTOR_KEYS}
-    scores = scoring.segment_scores(pens, score_weights)
+    # Exact timing along this route: when the walker reaches the middle of each segment.
+    eta = (np.cumsum(lengths) - lengths / 2) / WALK_SPEED_MPS
+    state = segment_state(store, idx, eta, dep)
+    pens = {k: state.penalties[k] for k in FACTOR_KEYS}
+    # Lighting only counts towards comfort on the parts walked after dark.
+    scores = np.where(state.night, scoring.segment_scores(pens, score_weights),
+                      scoring.segment_scores(pens, {**score_weights, "lighting": 0.0}))
     lit = store.lit_fraction[idx]
     lighting_cls = scoring.lighting_class(lit)
 
@@ -171,12 +224,22 @@ def build_route(store: FeatureStore, kind: str, nodes: list[int], cond: Conditio
             "id": store.seg_id[i], "coords": coords, "length_m": round(float(store.length[i]), 1),
             "name": store.name[i], "score": round(float(scores[n]), 3),
             "lighting": str(lighting_cls[n]), "lit_fraction": round(float(lit[n]), 2),
-            "open_businesses": int(cond.open_business_count[i]),
+            "open_businesses": int(state.open_count[n]),
             "penalties": {k: round(float(pens[k][n]), 3) for k in FACTOR_KEYS},
         })
 
-    poi_idx = store.segment_pois(idx)
-    business_idx = [j for j in poi_idx if store.poi_kind[j] == "business" and cond.poi_open[j]]
+    # Each business once, judged at the moment the walker first passes it.
+    businesses, seen = [], set()
+    for k in np.argsort(state.link_row, kind="stable"):
+        j = int(state.link_poi[k])
+        if j in seen or store.poi_kind[j] != "business":
+            continue
+        seen.add(j)
+        if state.link_open[k]:
+            row = int(state.link_row[k])
+            item = _business_json(store, j, int(state.slots[row]), True)
+            item["passes_at"] = (dep.when + timedelta(seconds=float(eta[row]))).isoformat(timespec="minutes")
+            businesses.append(item)
 
     def share(mask):
         return float(lengths[mask].sum() / total) if total else 0.0
@@ -187,7 +250,7 @@ def build_route(store: FeatureStore, kind: str, nodes: list[int], cond: Conditio
         "geometry": geometry,
         "distance_m": round(total, 1),
         "duration_s": round(total / WALK_SPEED_MPS),
-        "open_businesses": len(business_idx),
+        "open_businesses": len(businesses),
         "lit_share": round(float((lit * lengths).sum() / total), 3) if total else 0.0,
         "bar_area_share": round(share(pens["bars"] > 0), 3),
         "comfort_score": round(float((scores * lengths).sum() / total) * 100) if total else 100,
@@ -195,8 +258,9 @@ def build_route(store: FeatureStore, kind: str, nodes: list[int], cond: Conditio
         "reason": "",
         "main_streets": _main_streets([store.name[i] for i in idx], lengths),
         "segments": segments,
-        "businesses": [_business_json(store, j, cond.slot, cond.poi_open) for j in business_idx],
+        "businesses": businesses,
         "_nodes": nodes,
+        "_dark": bool(state.night.any()),
         "_low_streets": _low_comfort_streets(store, idx, scores, lengths),
     }
 
@@ -214,7 +278,7 @@ def _minutes(seconds: float) -> int:
     return round(seconds / 60)
 
 
-def explain(route: dict, fastest: dict, cond: Conditions) -> str:
+def explain(route: dict, fastest: dict) -> str:
     """One-line reason for a route, compared with the fastest one."""
     via = route["main_streets"][0] if route["main_streets"] else None
     if route["kind"] == "fastest":
@@ -226,7 +290,7 @@ def explain(route: dict, fastest: dict, cond: Conditions) -> str:
     extra = _minutes(route["duration_s"] - fastest["duration_s"])
     gains = []
     d_lit = route["lit_share"] - fastest["lit_share"]
-    if cond.is_night and d_lit >= 0.05:
+    if route["_dark"] and d_lit >= 0.05:
         gains.append((d_lit * 3, f"keeps {round(route['lit_share'] * 100)}% of the walk near streetlights "
                                  f"(vs {round(fastest['lit_share'] * 100)}%)"))
     d_biz = route["open_businesses"] - fastest["open_businesses"]
@@ -280,40 +344,44 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
     if src == dst:
         raise OutsideStudyArea("Origin and destination are the same place.")
 
-    cond = conditions(store, when)
+    dep = departure_info(when)
     user_w = {k: float(weights.get(k, DEFAULT_WEIGHTS[k])) for k in FACTOR_KEYS}
     # All routes are scored with the user's own weights (defaults if all zero) so they compare.
     score_w = user_w if any(user_w.values()) else dict(DEFAULT_WEIGHTS)
-    if not cond.is_night:
-        score_w = {**score_w, "lighting": 0.0}
 
-    routes = []
-    fastest_hops: np.ndarray | None = None
-    for kind in KINDS:
-        cost = scoring.edge_costs(store.length, cond.penalties, _weights(user_w, kind))
+    # Fastest = plain walking distance. Its search also gives the walking distance to every
+    # street, i.e. roughly when the walker would get there, so the comfort searches can ask
+    # "is this shop open / is it dark / are the bars busy *by the time I reach it*".
+    fast_nodes, dist = shortest_path(store, src, dst, store.length)
+    fastest_hops = np.array([i for i, _ in _path_segments(store, fast_nodes)], dtype=int)
+    penalties = segment_state(store, None, eta_estimate(store, dist), dep).penalties
+
+    routes = [build_route(store, "fastest", fast_nodes, dep, score_w, store.length)]
+    for kind in KINDS[1:]:
+        cost = scoring.edge_costs(store.length, penalties, _weights(user_w, kind))
         # The fastest path is a valid route under any weights, so its cost bounds the search.
-        limit = np.inf if fastest_hops is None else float(cost[fastest_hops].sum()) * (1 + 1e-9) + 1e-6
-        nodes = shortest_path(store, src, dst, cost, limit)
-        route = build_route(store, kind, nodes, cond, score_w, cost)
-        if fastest_hops is None:
-            fastest_hops = np.array([i for i, _ in _path_segments(store, nodes)], dtype=int)
-        routes.append(route)
+        limit = float(cost[fastest_hops].sum()) * (1 + 1e-9) + 1e-6
+        nodes, _ = shortest_path(store, src, dst, cost, limit)
+        routes.append(build_route(store, kind, nodes, dep, score_w, cost))
 
     for r in routes:
         r["same_as"] = [o["kind"] for o in routes if o is not r and o["_nodes"] == r["_nodes"]]
     fastest = routes[0]
     for r in routes:
-        r["reason"] = explain(r, fastest, cond)
+        r["reason"] = explain(r, fastest)
+    dark_during_walk = any(r["_dark"] for r in routes)
     for r in routes:
         r.pop("_nodes")
         r.pop("_low_streets")
+        r.pop("_dark")
 
     return {
         "request_id": uuid.uuid4().hex,
         "departure_time": when.isoformat(timespec="seconds"),
-        "is_night": cond.is_night,
-        "sun": {"sunrise": cond.sunrise.isoformat(timespec="minutes"),
-                "sunset": cond.sunset.isoformat(timespec="minutes")},
+        # True when any part of the walk is after dark (a 5 pm walk in November ends in the dark).
+        "is_night": dark_during_walk,
+        "sun": {"sunrise": dep.sunrise.isoformat(timespec="minutes"),
+                "sunset": dep.sunset.isoformat(timespec="minutes")},
         "snapped": {
             "origin": {"lat": float(store.node_lat[src]), "lng": float(store.node_lng[src])},
             "destination": {"lat": float(store.node_lat[dst]), "lng": float(store.node_lng[dst])},
@@ -328,5 +396,5 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
 def businesses_at(store: FeatureStore, when: datetime) -> list[dict]:
     slot = oh.slot_of(when)
     poi_open = store.poi_hours_known & store.poi_slots[:, slot]
-    return [_business_json(store, j, slot, poi_open)
+    return [_business_json(store, j, slot, poi_open[j])
             for j, p in enumerate(store.pois) if p["kind"] in ("business", "bar")]

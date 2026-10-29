@@ -137,6 +137,8 @@ export interface Business {
   open: boolean | null
   /** "HH:MM" local time, when known. */
   closes_at: string | null
+  /** Route lists only: when the walker passes it. `open` and `closes_at` are judged at this time. */
+  passes_at?: IsoDateTime
 }
 
 export interface Route {

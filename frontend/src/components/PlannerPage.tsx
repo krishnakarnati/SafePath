@@ -23,12 +23,14 @@ import { RateRouteDialog } from './feedback/RateRouteDialog'
 import { ReportSegmentDialog } from './feedback/ReportSegmentDialog'
 import { BottomSheet } from './layout/BottomSheet'
 import { snapHeight, useViewportHeight, type Snap } from '../lib/sheet'
+import { storedMapType, storeMapType, type MapType } from '../lib/mapType'
 import { PanelCard } from './layout/PanelCard'
 import { Attribution } from './map/Attribution'
 import { LayerChips } from './map/LayerChips'
 import { businessesLayer, lightingLayers, plannerRouteLayers, POLE_DOT_MIN_ZOOM, studyAreaLayer } from './map/layers'
 import { LayersMenu, type LayerVisibility } from './map/LayersMenu'
 import { MapControls } from './map/MapControls'
+import { MapTypeToggle } from './map/MapTypeToggle'
 import { MapNotice } from './map/MapNotice'
 import { MapView } from './map/MapView'
 import { AboutDialog } from './menu/AboutDialog'
@@ -42,6 +44,9 @@ const FALLBACK_CENTER: LatLng = { lat: 43.4643, lng: -80.5204 }
 const NO_BUSINESSES: Business[] = []
 const PANEL_W = 400
 const PANEL_GAP = 16
+// Desktop: the floating panel stops this far above the bottom edge, so the bottom-left map controls
+// (Satellite, Layers, key chips, attribution) can stay at the left edge without being covered.
+const PANEL_BOTTOM_CLEARANCE = 92
 
 function defaultWeights(cfg: ConfigResponse | null): Weights | null {
   if (!cfg) return null
@@ -74,6 +79,11 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
 
   // --- UI state ---
   const [layersVis, setLayersVis] = useState<LayerVisibility>({ lighting: false, businesses: false })
+  const [mapType, setMapType] = useState<MapType>(storedMapType)
+  const changeMapType = useCallback((next: MapType) => {
+    setMapType(next)
+    storeMapType(next)
+  }, [])
   const [lightingRequested, setLightingRequested] = useState(false)
   const [polesVisible, setPolesVisible] = useState(false)
   const [business, setBusiness] = useState<Business | null>(null)
@@ -233,6 +243,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           routes: routeData.routes,
           selected: selectedPrimary,
           theme: resolvedTheme,
+          satellite: mapType === 'satellite',
           onSelectRoute,
           onSegmentClick,
         }),
@@ -248,6 +259,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     routeData,
     selectedPrimary,
     resolvedTheme,
+    mapType,
     onSelectRoute,
     onSegmentClick,
     shownBusinesses,
@@ -416,6 +428,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     />
   )
 
+  const mapTypeToggle = <MapTypeToggle value={mapType} onChange={changeMapType} />
+
   const mapOverlays = (
     <>
       {/* Bottom-left: layers (desktop), key chips and attribution. Hidden behind a full phone sheet. */}
@@ -423,13 +437,15 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         className={`pointer-events-none absolute flex max-w-[calc(100%-5rem)] flex-col items-start gap-2 transition-[left,bottom] duration-200 ${
           sheetVisible && sheetSnap === 'full' ? 'hidden' : ''
         }`}
-        style={{ left: desktop ? leftInset : 8, bottom: 6 + aboveSheet }}
+        style={{ left: desktop ? PANEL_GAP : 8, bottom: 6 + aboveSheet }}
       >
         <div className="flex items-end gap-2">
+          {desktop && mapTypeToggle}
           {desktop && layersMenu}
           <LayerChips lighting={layersVis.lighting} businesses={layersVis.businesses} theme={resolvedTheme} />
         </div>
-        <div style={{ paddingLeft: desktop && leftInset < 80 ? 70 : 0, marginBottom: desktop ? 0 : 22 }}>
+        {/* Desktop: clear Google's logo in the corner. */}
+        <div style={{ paddingLeft: desktop ? 70 : 0, marginBottom: desktop ? 0 : 22 }}>
           <Attribution items={attribution} />
         </div>
       </div>
@@ -468,6 +484,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       center={cfg?.center ?? FALLBACK_CENTER}
       layers={layers}
       colorScheme={resolvedTheme}
+      mapType={mapType}
       origin={origin?.position}
       destination={destination?.position}
       onMapClick={handleMapClick}
@@ -527,7 +544,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         <div className="absolute inset-0">{map}</div>
         <div
           className="pointer-events-none absolute flex flex-col gap-3"
-          style={{ left: PANEL_GAP, top: PANEL_GAP, bottom: PANEL_GAP, width: PANEL_W }}
+          style={{ left: PANEL_GAP, top: PANEL_GAP, bottom: PANEL_BOTTOM_CLEARANCE, width: PANEL_W }}
         >
           {!directionsOpen ? (
             <>
@@ -597,7 +614,12 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
             {pickNotice}
             {lightingNotice}
           </div>
-          {mapsAvailable && layersMenu}
+          {mapsAvailable && (
+            <div className="flex flex-col items-end gap-2">
+              {layersMenu}
+              {mapTypeToggle}
+            </div>
+          )}
         </div>
         {!directionsOpen && config.error && (
           <PanelCard className="pointer-events-auto p-4">

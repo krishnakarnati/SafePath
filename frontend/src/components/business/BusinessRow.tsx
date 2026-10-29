@@ -1,5 +1,6 @@
 import type { Business } from '../../api/types'
 import { businessName, categoryLabel, openStatus } from '../../lib/business'
+import { formatClock } from '../../lib/time'
 
 const TONE = {
   open: 'text-accent-strong',
@@ -24,7 +25,10 @@ export function BusinessRow({ business, selected, onClick }: { business: Busines
         <span className={`block truncate text-[15px] ${business.open === true ? 'text-fg' : 'text-muted'}`}>
           {businessName(business)}
         </span>
-        <span className="block truncate text-[13px] text-muted">{categoryLabel(business.category)}</span>
+        <span className="block truncate text-[13px] text-muted">
+          {categoryLabel(business.category)}
+          {business.passes_at && ` · you pass ${formatClock(business.passes_at)}`}
+        </span>
       </span>
       <span className={`shrink-0 text-[13px] ${TONE[status.tone]}`}>{status.text}</span>
     </button>

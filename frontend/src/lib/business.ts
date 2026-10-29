@@ -59,9 +59,16 @@ export function businessName(b: Pick<Business, 'name' | 'category'>): string {
 }
 
 /** `when` e.g. "now" or "at 11:00 p.m." — appended to Open/Closed when given. */
+/** "21:00" (backend, local 24-hour) → "9:00 p.m.", matching formatClock. */
+function twelveHour(hhmm: string): string {
+  const [h, m] = hhmm.split(':').map(Number)
+  if (Number.isNaN(h) || Number.isNaN(m)) return hhmm
+  return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'a.m.' : 'p.m.'}`
+}
+
 export function openStatus(b: Business, when?: string): { text: string; tone: 'open' | 'closed' | 'unknown' } {
   const at = when ? ` ${when}` : ''
-  if (b.open === true) return { text: `Open${at}${b.closes_at ? ` · until ${b.closes_at}` : ''}`, tone: 'open' }
+  if (b.open === true) return { text: `Open${at}${b.closes_at ? ` · until ${twelveHour(b.closes_at)}` : ''}`, tone: 'open' }
   if (b.open === false) return { text: `Closed${at}`, tone: 'closed' }
   return { text: 'Hours unknown', tone: 'unknown' }
 }

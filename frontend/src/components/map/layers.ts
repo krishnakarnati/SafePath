@@ -151,16 +151,35 @@ export function plannerRouteLayers(opts: {
   routes: Route[]
   selected: RouteKind
   theme: Theme
+  /** Satellite imagery: grey alternatives vanish on aerial photos, so draw them light with an outline. */
+  satellite?: boolean
   onSelectRoute: (kind: RouteKind) => void
   onSegmentClick: (segment: Segment) => void
 }): Layer[] {
-  const { routes, selected, theme, onSelectRoute, onSegmentClick } = opts
+  const { routes, selected, theme, satellite, onSelectRoute, onSegmentClick } = opts
   const sel = routes.find((r) => r.kind === selected)
-  const muted: Color = theme === 'dark' ? [148, 163, 184, 150] : [100, 116, 139, 150]
-  const layers: Layer[] = [
+  const muted: Color = satellite ? [226, 232, 240, 235] : theme === 'dark' ? [148, 163, 184, 150] : [100, 116, 139, 150]
+  const others = otherRoutes(routes, selected)
+  const layers: Layer[] = []
+  if (satellite) {
+    layers.push(
+      new PathLayer<Route>({
+        id: 'routes-muted-casing',
+        data: others,
+        getPath: (r) => r.geometry,
+        getColor: [15, 23, 42, 200],
+        getWidth: 8,
+        widthUnits: 'pixels',
+        capRounded: true,
+        jointRounded: true,
+        pickable: false,
+      }),
+    )
+  }
+  layers.push(
     new PathLayer<Route>({
       id: 'routes-muted',
-      data: otherRoutes(routes, selected),
+      data: others,
       getPath: (r) => r.geometry,
       getColor: muted,
       getWidth: 5,
@@ -169,12 +188,12 @@ export function plannerRouteLayers(opts: {
       jointRounded: true,
       pickable: true,
       autoHighlight: true,
-      highlightColor: theme === 'dark' ? [203, 213, 225, 200] : [51, 65, 85, 200],
+      highlightColor: satellite ? [255, 255, 255, 255] : theme === 'dark' ? [203, 213, 225, 200] : [51, 65, 85, 200],
       onClick: (info: PickingInfo<Route>) => {
         if (info.object) onSelectRoute(info.object.kind)
       },
     }),
-  ]
+  )
   if (sel) {
     layers.push(
       new PathLayer<Route>({
