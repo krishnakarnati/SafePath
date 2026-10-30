@@ -13,6 +13,7 @@
     "typecheck": "tsc -b"
   },
   "dependencies": {
+    "@deck.gl/aggregation-layers": "^9.4.1",
     "@deck.gl/core": "^9.4.1",
     "@deck.gl/google-maps": "^9.4.1",
     "@deck.gl/layers": "^9.4.1",

@@ -1,4 +1,5 @@
 /** deck.gl layer builders. Every function returns plain layer instances for <DeckOverlay>. */
+import { HeatmapLayer } from '@deck.gl/aggregation-layers'
 import type { Color, Layer, PickingInfo } from '@deck.gl/core'
 import { GeoJsonLayer, PathLayer, ScatterplotLayer, TextLayer } from '@deck.gl/layers'
 import type { AreaFeature, Business, LngLat, Route, RouteKind, Segment } from '../../api/types'
@@ -35,47 +36,121 @@ export const POLE_COLOR: Record<Theme, Color> = {
 }
 export const rgbaCss = (c: Color): string => `rgb(${c[0]} ${c[1]} ${c[2]} / ${((c[3] ?? 255) / 255).toFixed(2)})`
 
-/** Pole dots appear from this zoom level (they are noise when zoomed out). */
-export const POLE_DOT_MIN_ZOOM = 15
+/**
+ * Light-density ramp, few lights → many. On a light map more lights read darker; on a dark map
+ * (or satellite imagery) "darker" would vanish, so there more lights read brighter instead.
+ */
+export const LIGHT_DENSITY_COLORS: Record<Theme, Color[]> = {
+  light: [
+    [255, 236, 160, 70],
+    [253, 208, 100, 125],
+    [248, 165, 45, 165],
+    [230, 118, 20, 195],
+    [190, 78, 8, 215],
+    [125, 45, 5, 230],
+  ],
+  dark: [
+    [150, 100, 20, 70],
+    [195, 135, 30, 120],
+    [235, 170, 50, 160],
+    [255, 205, 90, 190],
+    [255, 230, 150, 210],
+    [255, 248, 215, 230],
+  ],
+}
+
+/** Pole dots and lit circles take over from the density heatmap around this zoom level. */
+export const STREET_ZOOM = 15
+
+const clamp01 = (x: number) => Math.min(1, Math.max(0, x))
 
 /**
- * Streetlights: every pole gets a soft lit circle of `radiusM` metres (the radius routing uses);
- * overlapping circles add up, so dense lighting reads brighter. Small pole dots are drawn once the
- * map is zoomed in. Display only, not pickable. Both layers use constant radius/colour props (no
- * per-point accessors beyond position), which keeps ~20k points cheap.
+ * How strongly each streetlight style is drawn at this zoom (0 = hidden, 1 = full). The heatmap
+ * fades out while the pole dots and lit circles fade in; the legend uses the same values.
+ */
+export function lightingMix(zoom: number, heatmap: boolean): { heat: number; street: number } {
+  if (!heatmap) return { heat: 0, street: 1 }
+  return {
+    heat: clamp01((STREET_ZOOM + 0.75 - zoom) / 1.5), // 1 up to z14.25, 0 from z15.75
+    street: clamp01(zoom - (STREET_ZOOM - 1)), // 0 up to z14, 1 from z15
+  }
+}
+
+/**
+ * Streetlights. Zoomed out, a heatmap shows how many poles are nearby on screen: the colour
+ * domain depends only on zoom, never on what is in view, so an area turns darker as you zoom out
+ * (more poles per pixel) and lighter as you zoom in. Near street level it fades into what routing uses:
+ * a soft lit circle of `radiusM` metres around every pole (overlaps still darken) plus pole dots.
+ * With `heatmap` off, the dots and lit circles are drawn at every zoom instead. Display only, not
+ * pickable.
  */
 export function lightingLayers(
   points: LngLat[] | undefined,
   radiusM: number | undefined,
   theme: Theme,
-  streetLevel: boolean,
+  zoom: number,
+  heatmap: boolean,
 ): Layer[] {
   if (!points?.length) return []
-  return [
-    new ScatterplotLayer<LngLat>({
-      id: 'lighting-lit-area',
-      data: points,
-      getPosition: (d) => d,
-      getRadius: radiusM && radiusM > 0 ? radiusM : 25,
-      radiusUnits: 'meters',
-      getFillColor: LIT_AREA_COLOR[theme],
-      stroked: false,
-      filled: true,
-      pickable: false,
-    }),
-    new ScatterplotLayer<LngLat>({
-      id: 'lighting-poles',
-      data: points,
-      getPosition: (d) => d,
-      // Always drawn: zoomed out, the 25 m lit circles are under a pixel, so the dots carry the layer.
-      getRadius: streetLevel ? 2 : 1,
-      radiusUnits: 'pixels',
-      getFillColor: POLE_COLOR[theme],
-      stroked: false,
-      filled: true,
-      pickable: false,
-    }),
-  ]
+  const { heat, street } = lightingMix(zoom, heatmap)
+  const layers: Layer[] = []
+  if (heat > 0) {
+    layers.push(
+      new HeatmapLayer<LngLat>({
+        id: 'lighting-density',
+        data: points,
+        getPosition: (d) => d,
+        radiusPixels: 28,
+        intensity: 1,
+        threshold: 0.03,
+        colorDomain: lightDensityDomain(zoom),
+        colorRange: LIGHT_DENSITY_COLORS[theme],
+        opacity: heat,
+        debounceTimeout: 150,
+        pickable: false,
+      }),
+    )
+  }
+  if (street > 0) {
+    layers.push(
+      new ScatterplotLayer<LngLat>({
+        id: 'lighting-lit-area',
+        data: points,
+        getPosition: (d) => d,
+        getRadius: radiusM && radiusM > 0 ? radiusM : 25,
+        radiusUnits: 'meters',
+        getFillColor: LIT_AREA_COLOR[theme],
+        opacity: street,
+        stroked: false,
+        filled: true,
+        pickable: false,
+      }),
+      new ScatterplotLayer<LngLat>({
+        id: 'lighting-poles',
+        data: points,
+        getPosition: (d) => d,
+        // Without the heatmap, zoomed out the 25 m lit circles are under a pixel, so the dots carry the layer.
+        getRadius: zoom >= STREET_ZOOM ? 2 : heatmap ? 1.5 : 1,
+        radiusUnits: 'pixels',
+        getFillColor: POLE_COLOR[theme],
+        opacity: street,
+        stroked: false,
+        filled: true,
+        pickable: false,
+      }),
+    )
+  }
+  return layers
+}
+
+/**
+ * Heatmap weight range for the lightest → darkest colour, tuned on the region's ~17.6k poles. The
+ * same on-screen spot holds about 2x more poles per zoom level out; the range widens by only √2
+ * per level, so zooming out still darkens the map without the whole region turning solid.
+ */
+function lightDensityDomain(zoom: number): [number, number] {
+  const widen = 2 ** (0.5 * (14 - Math.min(16, Math.max(9, zoom))))
+  return [0.05 * widen, 1.5 * widen]
 }
 
 // --- Businesses ------------------------------------------------------------
