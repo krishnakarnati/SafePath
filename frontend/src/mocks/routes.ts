@@ -22,13 +22,14 @@ import { haversineM, pathLengthM, toLatLng } from '../lib/geo'
 import { uuid } from '../lib/session'
 import { toTorontoIso, torontoWeekdayMinutes } from '../lib/time'
 import { ApiError } from '../api/errors'
-import { ATTRIBUTION, DISCLAIMER, SERVICE_BOUNDS, businessesAt, mockConfig } from './data'
+import { ATTRIBUTION, DISCLAIMER, SERVICE_BOUNDS, businessesAt, helpPlacesAt, mockConfig } from './data'
 import { DC_TO_UPTOWN, type Leg } from './geodata'
 import { sunTimes } from './sun'
 import { journeyMetrics } from './metrics'
 
 const WALK_MPS = 1.3
 const NEAR_M = 70
+const HELP_NEAR_M = 250
 const BALANCED_FACTOR = 0.3
 const LIT_FRACTION: Record<LightingState, number> = { lit: 0.9, partial: 0.45, none: 0 }
 
@@ -115,6 +116,27 @@ function distToSegmentM(p: LatLng, a: LngLat, b: LngLat): number {
   const vy = by - ay
   const t = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / (vx * vx + vy * vy || 1)))
   return Math.hypot(px - (ax + vx * t), py - (ay + vy * t))
+}
+
+/** Police stations and hospitals within 250 m of the route, in the order you pass them (like the backend). */
+function helpNear(geometry: LngLat[], departure: Date): Business[] {
+  const found: { along: number; place: Business }[] = []
+  for (const p of helpPlacesAt(departure)) {
+    let walked = 0
+    let best = { dist: Infinity, along: 0 }
+    for (let i = 1; i < geometry.length; i++) {
+      const a = geometry[i - 1]
+      const len = haversineM(toLatLng(a), toLatLng(geometry[i]))
+      const dist = distToSegmentM(p, a, geometry[i])
+      if (dist < best.dist) best = { dist, along: walked + Math.min(len, haversineM(toLatLng(a), p)) }
+      walked += len
+    }
+    if (best.dist <= HELP_NEAR_M) {
+      const passes = new Date(departure.getTime() + (best.along / WALK_MPS) * 1000)
+      found.push({ along: best.along, place: { ...p, passes_at: toTorontoIso(passes), distance_m: Math.round(best.dist) } })
+    }
+  }
+  return found.sort((x, y) => x.along - y.along).map((f) => f.place)
 }
 
 interface Scored {
@@ -310,7 +332,10 @@ function mockSingleRoute(req: RouteRequest, exactEndpoints = false, rawParts?: M
   })
   const fastest = routes[0]
   const darkDuringWalk = night || routes.some((r) => r.segments.some((s) => s.penalties.lighting > 0))
-  for (const r of routes) r.reason = reasonFor(r.kind, r, fastest, r.same_as, darkDuringWalk)
+  for (const r of routes) {
+    r.reason = reasonFor(r.kind, r, fastest, r.same_as, darkDuringWalk)
+    r.help_places = helpNear(r.geometry, at)
+  }
 
   return {
     request_id: uuid(),
@@ -404,6 +429,7 @@ export function mockRoute(req: RouteRequest): RouteResponse {
       .filter((r) => r !== route && JSON.stringify(r.geometry) === JSON.stringify(route.geometry))
       .map((r) => r.kind)
     route.reason = reasonFor(route.kind, route, routes[0], route.same_as, night)
+    route.help_places = helpNear(route.geometry, start)
   }
   const sun = sunTimes(start, req.origin.lat, req.origin.lng)
   return {

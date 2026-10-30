@@ -29,7 +29,7 @@ import { storedMapType, storeMapType, type MapType } from '../lib/mapType'
 import { PanelCard } from './layout/PanelCard'
 import { Attribution } from './map/Attribution'
 import { LayerChips } from './map/LayerChips'
-import { businessesLayer, lightingLayers, plannerRouteLayers, POLE_DOT_MIN_ZOOM, studyAreaLayer } from './map/layers'
+import { businessesLayer, helpLayer, lightingLayers, plannerRouteLayers, POLE_DOT_MIN_ZOOM, studyAreaLayer } from './map/layers'
 import { LayersMenu, type LayerVisibility } from './map/LayersMenu'
 import { MapControls } from './map/MapControls'
 import { MapTypeToggle } from './map/MapTypeToggle'
@@ -109,7 +109,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const [userPosition, setUserPosition] = useState<LatLng | null>(null)
 
   // --- UI state ---
-  const [layersVis, setLayersVis] = useState<LayerVisibility>({ lighting: false, businesses: false })
+  const [layersVis, setLayersVis] = useState<LayerVisibility>({ lighting: false, businesses: false, help: false })
   const [mapType, setMapType] = useState<MapType>(storedMapType)
   const changeMapType = useCallback((next: MapType) => {
     setMapType(next)
@@ -179,6 +179,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const lighting = useFetch(lightingRequested ? 'lighting' : null, (signal) => api.getLightingLayer({ signal }))
   const businessesKey = layersVis.businesses ? `businesses:${depIso ?? 'now'}` : null
   const businessesLayerData = useFetch(businessesKey, (signal) => api.getBusinessesLayer(depIso, { signal }))
+  const helpKey = layersVis.help ? `help:${depIso ?? 'now'}` : null
+  const helpLayerData = useFetch(helpKey, (signal) => api.getHelpLayer(depIso, { signal }))
 
   const changeLayers = useCallback((next: LayerVisibility) => {
     if (next.lighting) setLightingRequested(true)
@@ -284,6 +286,10 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const shownBusinesses: Business[] =
     (layersVis.businesses ? (businessesLayerData.data?.businesses ?? selectedRoute?.businesses) : selectedRoute?.businesses) ??
     NO_BUSINESSES
+  // Police & hospitals: all of them with the layer on, else the ones near the route while that preference is on.
+  const helpPreferred = (weights?.police ?? 0) > 0
+  const shownHelp: Business[] =
+    (layersVis.help ? helpLayerData.data?.places : helpPreferred ? selectedRoute?.help_places : undefined) ?? NO_BUSINESSES
   const resolvedTheme = theme.resolved
   const selectedPrimary = selectedGroup?.primary ?? selectedKind
   const layers = useMemo(() => {
@@ -304,6 +310,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       )
     }
     out.push(...businessesLayer(shownBusinesses, onBusinessClick, business?.id ?? null, resolvedTheme))
+    out.push(...helpLayer(shownHelp, onBusinessClick, business?.id ?? null, resolvedTheme))
     return out.filter((l): l is Layer => l !== null)
   }, [
     cfg,
@@ -317,6 +324,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     onSelectRoute,
     onSegmentClick,
     shownBusinesses,
+    shownHelp,
     onBusinessClick,
     business,
   ])
@@ -445,6 +453,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         }}
         onBusinessClick={onBusinessClick}
         selectedBusinessId={business?.id ?? null}
+        showHelpPlaces={helpPreferred}
         mapsAvailable={mapsAvailable}
         stopLabels={stops.map((s) => s.place?.label ?? '')}
       />
@@ -503,7 +512,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       value={layersVis}
       onChange={changeLayers}
       placement={desktop ? 'top-start' : 'bottom-end'}
-      loading={{ lighting: lighting.loading, businesses: businessesLayerData.loading }}
+      loading={{ lighting: lighting.loading, businesses: businessesLayerData.loading, help: helpLayerData.loading }}
     />
   )
 
@@ -521,7 +530,12 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         <div className="flex items-end gap-2">
           {desktop && mapTypeToggle}
           {desktop && layersMenu}
-          <LayerChips lighting={layersVis.lighting} businesses={layersVis.businesses} theme={resolvedTheme} />
+          <LayerChips
+            lighting={layersVis.lighting}
+            businesses={layersVis.businesses}
+            help={layersVis.help}
+            theme={resolvedTheme}
+          />
         </div>
         {/* Desktop: clear Google's logo in the corner. */}
         <div style={{ paddingLeft: desktop ? 70 : 0, marginBottom: desktop ? 0 : 22 }}>

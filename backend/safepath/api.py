@@ -184,6 +184,12 @@ def businesses_layer(time_: datetime | None = Query(None, alias="time")):
             "businesses": router.businesses_at(state.store, when)}
 
 
+@app.get("/layers/help")
+def help_layer(time_: datetime | None = Query(None, alias="time")):
+    when = router.local_time(time_)
+    return {"time": when.isoformat(timespec="seconds"), "places": router.help_places(state.store, when)}
+
+
 @app.post("/feedback/route", status_code=201)
 def post_route_feedback(body: RouteFeedback):
     summary = state.cache.get(body.request_id) or {}

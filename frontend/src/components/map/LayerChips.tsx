@@ -1,11 +1,22 @@
+import { helpIconUrl } from '../../lib/helpIcons'
 import { LIT_AREA_COLOR, POLE_COLOR, rgbaCss } from './layers'
 
 const chipCls =
   'pointer-events-auto inline-flex h-7 items-center gap-1.5 rounded-full bg-surface/95 px-2.5 text-[12px] text-fg shadow-panel backdrop-blur'
 
 /** Tiny key chips, only while a layer is on. */
-export function LayerChips({ lighting, businesses, theme }: { lighting: boolean; businesses: boolean; theme: 'light' | 'dark' }) {
-  if (!lighting && !businesses) return null
+export function LayerChips({
+  lighting,
+  businesses,
+  help,
+  theme,
+}: {
+  lighting: boolean
+  businesses: boolean
+  help: boolean
+  theme: 'light' | 'dark'
+}) {
+  if (!lighting && !businesses && !help) return null
   const lit = LIT_AREA_COLOR[theme]
   return (
     <div className="flex flex-wrap gap-1.5">
@@ -25,6 +36,12 @@ export function LayerChips({ lighting, businesses, theme }: { lighting: boolean;
         <span className={chipCls}>
           <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full bg-[#7c5cff] ring-1 ring-white" /> Open
           <span aria-hidden="true" className="ml-1 h-2 w-2 rounded-full bg-slate-400/60" /> Closed
+        </span>
+      )}
+      {help && (
+        <span className={chipCls}>
+          <img alt="" src={helpIconUrl('police')} className="h-3.5 w-3.5" /> Police
+          <img alt="" src={helpIconUrl('hospital')} className="ml-1 h-3.5 w-3.5" /> Hospital
         </span>
       )}
     </div>

@@ -1,5 +1,6 @@
 import type { Business } from '../../api/types'
 import { businessName, categoryLabel, openStatus } from '../../lib/business'
+import { helpIconUrl, isHelpPlace } from '../../lib/helpIcons'
 import { formatClock } from '../../lib/time'
 
 const TONE = {
@@ -17,10 +18,14 @@ export function BusinessRow({ business, selected, onClick }: { business: Busines
       aria-pressed={selected}
       className={`flex min-h-12 w-full items-center gap-3 rounded-xl px-2 py-2 text-left transition-colors duration-150 hover:bg-surface-2 ${selected ? 'bg-surface-2' : ''}`}
     >
-      <span
-        aria-hidden="true"
-        className={`h-2.5 w-2.5 shrink-0 rounded-full ${business.open === true ? 'bg-[#7c5cff] ring-1 ring-white' : 'bg-slate-400/50'}`}
-      />
+      {isHelpPlace(business.category) ? (
+        <img alt="" src={helpIconUrl(business.category)} className="h-5 w-5 shrink-0" />
+      ) : (
+        <span
+          aria-hidden="true"
+          className={`h-2.5 w-2.5 shrink-0 rounded-full ${business.open === true ? 'bg-[#7c5cff] ring-1 ring-white' : 'bg-slate-400/50'}`}
+        />
+      )}
       <span className="min-w-0 flex-1">
         <span className={`block truncate text-[15px] ${business.open === true ? 'text-fg' : 'text-muted'}`}>
           {businessName(business)}

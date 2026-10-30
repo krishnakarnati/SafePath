@@ -4,6 +4,7 @@ import type {
   ConfigResponse,
   CreatedResponse,
   HealthResponse,
+  HelpLayerResponse,
   LightingLayerResponse,
   RouteFeedbackRequest,
   RouteRequest,
@@ -14,7 +15,7 @@ import type {
 } from '../api/types'
 import { uuid } from '../lib/session'
 import { toTorontoIso } from '../lib/time'
-import { businessesAt, mockConfig, mockLighting, mockStudyTrips } from './data'
+import { businessesAt, helpPlacesAt, mockConfig, mockLighting, mockStudyTrips } from './data'
 import { BUSINESS_SEEDS } from './geodata'
 import { mockRoute } from './routes'
 
@@ -32,6 +33,10 @@ export const mockApi = {
   businesses: (time: string | null): BusinessesLayerResponse => {
     const at = time ? new Date(time) : new Date()
     return { businesses: businessesAt(at), time: toTorontoIso(at) }
+  },
+  help: (time: string | null): HelpLayerResponse => {
+    const at = time ? new Date(time) : new Date()
+    return { places: helpPlacesAt(at), time: toTorontoIso(at) }
   },
   routeFeedback: (body: RouteFeedbackRequest): CreatedResponse => created('POST /feedback/route', body),
   segmentFeedback: (body: SegmentFeedbackRequest): CreatedResponse => created('POST /feedback/segment', body),

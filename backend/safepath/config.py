@@ -111,3 +111,9 @@ BUSINESS_AMENITIES = {
 }
 BAR_AMENITIES = {"bar", "nightclub"}
 HELP_AMENITIES = {"police", "hospital"}
+# Police/hospital POIs that aren't places to go for help. Dropped from routing and the map.
+HELP_EXCLUDE = {
+    "node/13952366774": "Precision Physiotherapy: a clinic mis-tagged as a hospital",
+    "node/13952336283": "Westgate Dental Care: a clinic mis-tagged as a hospital",
+    "node/6762937989": "Waterloo Region Collision Reporting Centre: for reporting collisions, not a staffed station",
+}

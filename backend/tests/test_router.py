@@ -47,6 +47,15 @@ def test_route_shape(store):
     assert result["is_night"] and result["disclaimer"]
 
 
+def test_help_places_near_the_route(store):
+    routes = kinds(router.plan(store, A, B, FRIDAY_23, WEIGHTS))
+    assert routes["fastest"]["help_places"] == []  # the park trail is ~300 m from the hospital
+    [hospital] = routes["comfort"]["help_places"]
+    assert hospital["id"] == "node/99" and hospital["category"] == "hospital"
+    assert hospital["distance_m"] == pytest.approx(55, abs=5)
+    assert hospital["open"] is None and hospital["passes_at"].startswith("2026-11-13T23:0")
+
+
 def test_zero_weights_make_all_routes_fastest(store):
     r = kinds(router.plan(store, A, B, FRIDAY_23, {k: 0 for k in WEIGHTS}))
     assert r["comfort"]["distance_m"] == pytest.approx(200)

@@ -144,7 +144,8 @@ say "same as fastest".
       "penalties": { "lighting": 0.0, "businesses": 0.2, "police": 1.0, "bars": 0.0 }
     }
   ],
-  "businesses": [ Business ]
+  "businesses": [ Business ],
+  "help_places": [ Business ]
 }
 ```
 
@@ -193,6 +194,18 @@ metres around it (the same radius routing uses). Places without poles get no spe
 ## `GET /layers/businesses?time=<iso>`
 
 `{ "businesses": [Business], "time": "<iso>" }` — every POI in the study area with `open` evaluated at `time` (default now).
+
+## `GET /layers/help?time=<iso>`
+
+`{ "places": [Business], "time": "<iso>" }` — police stations (`category: "police"`) and hospitals
+(`"hospital"`) in the service area, with `open` from OSM hours at `time` (usually `null`: few list
+hours, and police front counters are not open 24/7). Places mis-tagged in OSM or not somewhere to
+go for help are left out (`HELP_EXCLUDE` in `backend/safepath/config.py`). The map shows them only
+when the user turns the layer on.
+
+A route's `help_places` lists the ones within 250 m of it, in the order you pass them, with
+`passes_at` and `distance_m` (metres from the route). The app shows that list only while the
+"Near police or hospital" preference is on.
 
 ## `POST /feedback/route`
 

@@ -70,3 +70,5 @@ def test_layers(client):
     assert lighting["counts"] == {"kitchener": 1, "osm": 1}
     biz = client.get("/layers/businesses", params={"time": "2026-11-13T23:00:00-05:00"}).json()
     assert len(biz["businesses"]) == 16 and all(b["open"] for b in biz["businesses"])
+    help_ = client.get("/layers/help").json()
+    assert [(p["id"], p["category"], p["open"]) for p in help_["places"]] == [("node/99", "hospital", None)]

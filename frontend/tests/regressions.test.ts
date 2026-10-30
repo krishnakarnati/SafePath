@@ -477,3 +477,26 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
     delete globals.__testPlaces
   }
 })
+
+test('mock routes list police and hospitals within 250 m, in the order you pass them', () => {
+  // UW Davis Centre → Uptown Waterloo runs past campus police and the Laurier special constables.
+  const res = mockRoute({
+    origin: { lat: 43.4729, lng: -80.5422 },
+    destination: { lat: 43.4651, lng: -80.5225 },
+    departure_time: '2026-11-13T23:00:00-05:00',
+    weights: { lighting: 2, businesses: 1, police: 1, bars: 1 },
+  })
+  for (const route of res.routes) {
+    const places = route.help_places ?? []
+    assert.ok(places.every((p) => (p.distance_m ?? Infinity) <= 250 && p.passes_at))
+    const times = places.map((p) => Date.parse(p.passes_at!))
+    assert.deepEqual(
+      times,
+      [...times].sort((a, b) => a - b),
+    )
+  }
+  assert.ok(
+    res.routes.some((r) => r.help_places?.length),
+    'some route passes a police station or hospital',
+  )
+})
