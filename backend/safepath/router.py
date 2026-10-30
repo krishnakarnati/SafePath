@@ -282,17 +282,18 @@ def build_route(store: FeatureStore, kind: str, nodes: list[int], dep: Departure
         "main_streets": _main_streets([store.name[i] for i in idx], lengths),
         "segments": segments,
         "businesses": businesses,
-        "help_places": _help_along(store, geometry, dep),
+        "help_places": _help_along(store, idx, geometry, dep),
         "_nodes": nodes,
         "_dark": bool(state.night.any()),
         "_low_streets": _low_comfort_streets(store, idx, scores, lengths),
     }
 
 
-def _help_along(store: FeatureStore, geometry: list[list[float]], dep: Departure) -> list[dict]:
+def _help_along(store: FeatureStore, idx: np.ndarray, geometry: list[list[float]], dep: Departure) -> list[dict]:
     """Police stations and hospitals within ``help_near_m`` of the route, in the order you pass them."""
     help_idx = np.flatnonzero(store.poi_kind == "help")
-    if not len(help_idx) or len(geometry) < 2:
+    # No point on a segment is further than half its length from its midpoint, so this skips most routes.
+    if not len(help_idx) or len(geometry) < 2 or (store.help_dist[idx] - store.length[idx] / 2).min() > T.help_near_m:
         return []
     g = np.asarray(geometry)
     kx = 111_320 * np.cos(np.radians(g[0, 1]))  # local metres; fine at street scale

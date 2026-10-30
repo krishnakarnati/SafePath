@@ -500,3 +500,23 @@ test('mock routes list police and hospitals within 250 m, in the order you pass 
     'some route passes a police station or hospital',
   )
 })
+
+test('multi-stop mock routes list help places once for the whole trip, in passing order', () => {
+  const res = mockRoute({
+    origin: { lat: 43.4729, lng: -80.5422 },
+    waypoints: [{ lat: 43.4738, lng: -80.5275 }],
+    destination: { lat: 43.4651, lng: -80.5225 },
+    departure_time: '2026-11-13T23:00:00-05:00',
+    weights: { lighting: 2, businesses: 1, police: 1, bars: 1 },
+  })
+  for (const route of res.routes) {
+    const places = route.help_places ?? []
+    assert.equal(new Set(places.map((p) => p.id)).size, places.length)
+    const times = places.map((p) => Date.parse(p.passes_at!))
+    assert.deepEqual(
+      times,
+      [...times].sort((a, b) => a - b),
+    )
+  }
+  assert.ok(res.routes.some((r) => r.help_places?.length))
+})

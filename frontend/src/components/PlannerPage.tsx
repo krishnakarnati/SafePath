@@ -179,8 +179,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const lighting = useFetch(lightingRequested ? 'lighting' : null, (signal) => api.getLightingLayer({ signal }))
   const businessesKey = layersVis.businesses ? `businesses:${depIso ?? 'now'}` : null
   const businessesLayerData = useFetch(businessesKey, (signal) => api.getBusinessesLayer(depIso, { signal }))
-  const helpKey = layersVis.help ? `help:${depIso ?? 'now'}` : null
-  const helpLayerData = useFetch(helpKey, (signal) => api.getHelpLayer(depIso, { signal }))
+  // The places never change during a session, so fetch them once (open/closed is judged at "now").
+  const helpLayerData = useFetch(layersVis.help ? 'help' : null, (signal) => api.getHelpLayer(null, { signal }))
 
   const changeLayers = useCallback((next: LayerVisibility) => {
     if (next.lighting) setLightingRequested(true)
@@ -288,8 +288,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     NO_BUSINESSES
   // Police & hospitals: all of them with the layer on, else the ones near the route while that preference is on.
   const helpPreferred = (weights?.police ?? 0) > 0
-  const shownHelp: Business[] =
-    (layersVis.help ? helpLayerData.data?.places : helpPreferred ? selectedRoute?.help_places : undefined) ?? NO_BUSINESSES
+  const routeHelp = helpPreferred ? selectedRoute?.help_places : undefined
+  const shownHelp: Business[] = (layersVis.help ? (helpLayerData.data?.places ?? routeHelp) : routeHelp) ?? NO_BUSINESSES
   const resolvedTheme = theme.resolved
   const selectedPrimary = selectedGroup?.primary ?? selectedKind
   const layers = useMemo(() => {
@@ -454,6 +454,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         onBusinessClick={onBusinessClick}
         selectedBusinessId={business?.id ?? null}
         showHelpPlaces={helpPreferred}
+        helpNearM={cfg?.help_near_m ?? 250}
         mapsAvailable={mapsAvailable}
         stopLabels={stops.map((s) => s.place?.label ?? '')}
       />
@@ -506,6 +507,11 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       <Icon name="alert" size={16} /> Streetlights unavailable
     </MapNotice>
   )
+  const helpNotice = helpLayerData.error && layersVis.help && (
+    <MapNotice tone="warn">
+      <Icon name="alert" size={16} /> Police & hospitals unavailable
+    </MapNotice>
+  )
 
   const layersMenu = (
     <LayersMenu
@@ -551,13 +557,14 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           <MapControls onLocated={setUserPosition} />
         </div>
       )}
-      {desktop && (pickNotice || lightingNotice) && (
+      {desktop && (pickNotice || lightingNotice || helpNotice) && (
         <div
           className="pointer-events-none absolute top-4 flex flex-col items-center gap-2"
           style={{ left: leftInset, right: 16 }}
         >
           {pickNotice}
           {lightingNotice}
+          {helpNotice}
         </div>
       )}
       {desktop && business && (
@@ -718,6 +725,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           <div className="flex min-w-0 flex-col items-start gap-2">
             {pickNotice}
             {lightingNotice}
+            {helpNotice}
           </div>
           {mapsAvailable && (
             <div className="flex flex-col items-end gap-2">

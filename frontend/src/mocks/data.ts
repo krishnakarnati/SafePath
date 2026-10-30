@@ -66,6 +66,7 @@ export const mockConfig: ConfigResponse = {
   center: { lat: 43.4643, lng: -80.5204 },
   disclaimer: DISCLAIMER,
   attribution: ATTRIBUTION,
+  help_near_m: 250,
 }
 
 /** All mock POIs with `open` evaluated at `at`. */

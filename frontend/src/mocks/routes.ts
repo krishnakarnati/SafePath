@@ -29,7 +29,7 @@ import { journeyMetrics } from './metrics'
 
 const WALK_MPS = 1.3
 const NEAR_M = 70
-const HELP_NEAR_M = 250
+const HELP_NEAR_M = mockConfig.help_near_m ?? 250
 const BALANCED_FACTOR = 0.3
 const LIT_FRACTION: Record<LightingState, number> = { lit: 0.9, partial: 0.45, none: 0 }
 
@@ -104,6 +104,11 @@ function candidatesFor(o: LatLng, d: LatLng): { candidates: Candidate[]; snapped
 }
 
 function distToSegmentM(p: LatLng, a: LngLat, b: LngLat): number {
+  return projectOnSegment(p, a, b).dist
+}
+
+/** Distance from `p` to segment a–b, and how far along it (0–1) the nearest point is. */
+function projectOnSegment(p: LatLng, a: LngLat, b: LngLat): { dist: number; t: number } {
   // Planar approximation is fine at this scale.
   const k = Math.cos((p.lat * Math.PI) / 180) * 111320
   const ax = a[0] * k
@@ -115,10 +120,10 @@ function distToSegmentM(p: LatLng, a: LngLat, b: LngLat): number {
   const vx = bx - ax
   const vy = by - ay
   const t = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / (vx * vx + vy * vy || 1)))
-  return Math.hypot(px - (ax + vx * t), py - (ay + vy * t))
+  return { dist: Math.hypot(px - (ax + vx * t), py - (ay + vy * t)), t }
 }
 
-/** Police stations and hospitals within 250 m of the route, in the order you pass them (like the backend). */
+/** Police stations and hospitals within `help_near_m` of the route, in the order you pass them (like the backend). */
 function helpNear(geometry: LngLat[], departure: Date): Business[] {
   const found: { along: number; place: Business }[] = []
   for (const p of helpPlacesAt(departure)) {
@@ -127,8 +132,8 @@ function helpNear(geometry: LngLat[], departure: Date): Business[] {
     for (let i = 1; i < geometry.length; i++) {
       const a = geometry[i - 1]
       const len = haversineM(toLatLng(a), toLatLng(geometry[i]))
-      const dist = distToSegmentM(p, a, geometry[i])
-      if (dist < best.dist) best = { dist, along: walked + Math.min(len, haversineM(toLatLng(a), p)) }
+      const { dist, t } = projectOnSegment(p, a, geometry[i])
+      if (dist < best.dist) best = { dist, along: walked + t * len }
       walked += len
     }
     if (best.dist <= HELP_NEAR_M) {
@@ -334,7 +339,7 @@ function mockSingleRoute(req: RouteRequest, exactEndpoints = false, rawParts?: M
   const darkDuringWalk = night || routes.some((r) => r.segments.some((s) => s.penalties.lighting > 0))
   for (const r of routes) {
     r.reason = reasonFor(r.kind, r, fastest, r.same_as, darkDuringWalk)
-    r.help_places = helpNear(r.geometry, at)
+    if (!rawParts) r.help_places = helpNear(r.geometry, at)
   }
 
   return {

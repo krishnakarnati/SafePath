@@ -34,13 +34,13 @@ from safepath.config import (
     FEATURE_ARRAYS_PATH,
     FEATURE_STORE_PATH,
     HELP_AMENITIES,
-    HELP_EXCLUDE,
     PROCESSED_DIR,
     RAW_DIR,
     STUDY_AREA_PATH,
     UTM_EPSG,
 )
 from safepath.config import THRESHOLDS as T
+from safepath.store import unusable_help
 
 SURVEY_PATH = DATA_DIR / "survey" / "observations.csv"
 LAMP_DEDUPE_M = 3.0
@@ -232,11 +232,9 @@ def main():
     lamp_ll, lamp_xy, lamp_src = lamp_ll[keep], lamp_xy[keep], lamp_src[keep]
     lamp_tree = cKDTree(lamp_xy) if len(lamp_xy) else None
     # Police/hospitals: drop known non-places and the ones the help search buffer picks up outside the region.
-    help_xy = to_utm_xy(np.array([[p["lng"], p["lat"]] for p in pois if p["kind"] == "help"]).reshape(-1, 2))
-    help_inside = iter(shapely.contains_xy(area_utm, help_xy[:, 0], help_xy[:, 1]))
-    n_before = len(pois)
-    pois = [p for p in pois if p["kind"] != "help" or (next(help_inside) and p["id"] not in HELP_EXCLUDE)]
-    print(f"  dropped {n_before - len(pois)} police/hospital POIs (excluded or outside the region)")
+    drop = unusable_help(pois, area_feature)
+    pois = [p for p, d in zip(pois, drop) if not d]
+    print(f"  dropped {int(drop.sum())} police/hospital POIs (excluded or outside the region)")
     print(f"  {len(pois)} POIs, {len(lamp_ll)} light poles "
           f"({ {s: int((lamp_src == i).sum()) for i, s in enumerate(LAMP_SOURCES)} }), {len(survey)} survey rows")
 

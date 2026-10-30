@@ -26,6 +26,7 @@ def test_config(client):
     assert "© OpenStreetMap contributors" in body["attribution"]
     assert set(body["bounds"]) == {"west", "south", "east", "north"}
     assert "guarantee" in body["disclaimer"]
+    assert body["help_near_m"] == 250
 
 
 def test_route_and_feedback_flow(client, tmp_path):

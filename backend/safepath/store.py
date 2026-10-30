@@ -14,15 +14,24 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import orjson
+import shapely
 from pyproj import Transformer
 from scipy import sparse
 from scipy.sparse import csgraph
 from scipy.spatial import cKDTree
 
 from . import opening_hours as oh
-from .config import DATA_SOURCE, DATABASE_URL, FEATURE_ARRAYS_PATH, FEATURE_STORE_PATH, UTM_EPSG
+from .config import DATA_SOURCE, DATABASE_URL, FEATURE_ARRAYS_PATH, FEATURE_STORE_PATH, HELP_EXCLUDE, UTM_EPSG
 
 _to_utm = Transformer.from_crs(4326, UTM_EPSG, always_xy=True).transform
+
+
+def unusable_help(pois: list[dict], study_area: dict) -> np.ndarray:
+    """Police/hospital POIs to ignore: listed in HELP_EXCLUDE or outside the service area."""
+    lnglat = np.array([[p["lng"], p["lat"]] for p in pois]).reshape(-1, 2)
+    inside = shapely.contains_xy(shapely.geometry.shape(study_area["geometry"]), lnglat[:, 0], lnglat[:, 1])
+    return np.array([p["kind"] == "help" and (p["id"] in HELP_EXCLUDE or not ok) for p, ok in zip(pois, inside)],
+                    dtype=bool)
 
 
 @dataclass
@@ -85,7 +94,13 @@ class FeatureStore:
         self.routable_nodes = np.flatnonzero(labels == main)
         self.node_tree = cKDTree(self.node_xy[self.routable_nodes])
 
-        self.poi_kind = np.array([p["kind"] for p in self.pois])
+        self.poi_kind = np.array([p["kind"] for p in self.pois], dtype=object)
+        # The build already drops these; doing it again here means a feature store built before an
+        # exclusion was added is still shown and scored correctly.
+        drop = unusable_help(self.pois, self.study_area)
+        if drop.any():
+            self.poi_kind[drop] = "help_excluded"
+            self.help_dist = self._help_dist()
         slots = np.zeros((len(self.pois), oh.SLOTS_PER_WEEK), dtype=bool)
         known = np.zeros(len(self.pois), dtype=bool)
         for j, p in enumerate(self.pois):
@@ -100,6 +115,18 @@ class FeatureStore:
             self.seg_poi = sparse.csr_matrix((n_seg, len(self.pois)))
         self.report_penalty_night = np.zeros(n_seg)
         self.report_penalty_day = np.zeros(n_seg)
+
+    def _help_dist(self) -> np.ndarray:
+        """Distance from each segment's midpoint to the nearest usable police station / hospital."""
+        n_seg = len(self.seg_u)
+        help_idx = np.flatnonzero(self.poi_kind == "help")
+        if not len(help_idx):
+            return np.full(n_seg, 1e5)
+        xy = np.column_stack(_to_utm(self.coords[:, 0], self.coords[:, 1]))
+        lines = shapely.linestrings(xy, indices=np.repeat(np.arange(n_seg), np.diff(self.coord_offsets)))
+        mids = shapely.get_coordinates(shapely.line_interpolate_point(lines, 0.5, normalized=True))
+        pts = np.column_stack(_to_utm([self.pois[j]["lng"] for j in help_idx], [self.pois[j]["lat"] for j in help_idx]))
+        return cKDTree(pts).query(mids)[0]
 
     def snap(self, lat: float, lng: float) -> tuple[int, float]:
         """Nearest routable node and its distance in metres."""

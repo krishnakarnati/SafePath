@@ -81,6 +81,8 @@ export interface ConfigResponse {
   center: LatLng
   disclaimer: string
   attribution: string[]
+  /** A police station or hospital this close (metres) counts as near a route. Missing from older backends. */
+  help_near_m?: number
 }
 
 // ---------------------------------------------------------------------------
@@ -160,7 +162,7 @@ export interface Route {
   main_streets: string[]
   segments: Segment[]
   businesses: Business[]
-  /** Police stations and hospitals within 250 m, in the order you pass them. Missing from older backends. */
+  /** Police stations and hospitals within `help_near_m`, in the order you pass them. Missing from older backends. */
   help_places?: Business[]
   legs?: RouteLeg[]
 }

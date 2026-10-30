@@ -142,6 +142,7 @@ def get_config():
         "center": {"lat": CITY_LAT, "lng": CITY_LNG},
         "disclaimer": DISCLAIMER,
         "attribution": ATTRIBUTION,
+        "help_near_m": THRESHOLDS.help_near_m,
     }
 
 

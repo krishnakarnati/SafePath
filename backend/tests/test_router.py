@@ -1,5 +1,6 @@
 from datetime import UTC, date, datetime, timedelta
 
+import numpy as np
 import pytest
 
 from safepath import router
@@ -54,6 +55,22 @@ def test_help_places_near_the_route(store):
     assert hospital["id"] == "node/99" and hospital["category"] == "hospital"
     assert hospital["distance_m"] == pytest.approx(55, abs=5)
     assert hospital["open"] is None and hospital["passes_at"].startswith("2026-11-13T23:0")
+
+
+def test_help_places_excluded_or_outside_are_ignored_when_loading():
+    # A feature store built before HELP_EXCLUDE listed these places must not show or score them.
+    from safepath.config import HELP_EXCLUDE
+
+    excluded_id = next(iter(HELP_EXCLUDE))
+    near_trail = {"kind": "help", "category": "hospital", "name": "Mis-tagged clinic",
+                  "lat": A[0], "lng": (A[1] + B[1]) / 2, "opening_hours": None, "slots": None}
+    outside = {**near_trail, "id": "node/98", "name": "Out of region", "lat": 43.60}
+    s = make_store(extra_pois=[{**near_trail, "id": excluded_id}, outside])
+    assert [s.pois[j]["id"] for j in np.flatnonzero(s.poi_kind == "help")] == ["node/99"]
+    # help_dist is recomputed from the remaining hospital (~355 m north of the park trail's midpoint).
+    assert s.help_dist[0] == pytest.approx(355, abs=10)
+    assert router.help_places(s, FRIDAY_23)[0]["id"] == "node/99"
+    assert kinds(router.plan(s, A, B, FRIDAY_23, WEIGHTS))["fastest"]["help_places"] == []
 
 
 def test_zero_weights_make_all_routes_fastest(store):
