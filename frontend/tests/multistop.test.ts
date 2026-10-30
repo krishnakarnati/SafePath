@@ -52,10 +52,7 @@ test('mock routes visit every point, preserve continuity, and aggregate each kin
     assert.deepEqual(route.geometry.at(-1), [c.lng, c.lat])
     const legs = route.legs!
     assert.equal(legs[1].departure_time, legs[0].arrival_time)
-    assert.equal(
-      route.duration_s,
-      legs.reduce((sum, leg) => sum + leg.duration_s, 0),
-    )
+    assert.ok(Math.abs(route.duration_s - route.distance_m / 1.3) < 1)
     assert.ok(Math.abs(route.distance_m - legs.reduce((sum, leg) => sum + leg.distance_m, 0)) < 0.11)
     assert.equal(route.open_businesses, new Set(route.businesses.map((p) => p.id)).size)
     for (let i = 1; i < route.segments.length; i++) {

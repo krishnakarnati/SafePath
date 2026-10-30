@@ -18,6 +18,7 @@ import type {
 } from './types'
 
 import { ApiError } from './errors'
+import { validateRouteResponse } from './routeValidation'
 
 export { ApiError }
 
@@ -114,7 +115,7 @@ export const api = {
       (m) => m.route(req),
       () => http<RouteResponse>('POST', '/route', req, opts),
       opts,
-    ),
+    ).then((response) => validateRouteResponse(req, response)),
 
   getLightingLayer: (opts?: RequestOptions) =>
     call(

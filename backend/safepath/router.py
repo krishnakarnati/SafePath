@@ -6,7 +6,8 @@ import time
 import uuid
 from collections import OrderedDict
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from functools import lru_cache
 
 import numpy as np
 from astral import LocationInfo
@@ -46,8 +47,6 @@ class Departure:
     when: datetime
     sunrise: datetime
     sunset: datetime
-    slot0: int                            # week slot at departure
-    seconds_into_slot: float
     daylight: list[tuple[float, float]]   # civil dawn → dusk, in seconds after departure
 
 
@@ -86,17 +85,36 @@ def departure_info(when: datetime, days_ahead: int = 1) -> Departure:
     today = sun_times(when.date())
     # A walk can run past midnight, so keep tomorrow's daylight too.
     days = [today, *(sun_times(when.date() + timedelta(days=d)) for d in range(1, days_ahead + 1))]
-    daylight = [((d["dawn"] - when).total_seconds(), (d["dusk"] - when).total_seconds()) for d in days]
-    slot0 = oh.slot_of(when)
-    into = (when.minute % oh.SLOT_MINUTES) * 60 + when.second
-    return Departure(when, today["sunrise"], today["sunset"], slot0, into, daylight)
+    daylight = [(d["dawn"].timestamp() - when.timestamp(), d["dusk"].timestamp() - when.timestamp()) for d in days]
+    return Departure(when, today["sunrise"], today["sunset"], daylight)
+
+
+def at_elapsed(when: datetime, seconds: float) -> datetime:
+    """Advance real walking time across both skipped and repeated DST hours."""
+    return (when.astimezone(UTC) + timedelta(seconds=seconds)).astimezone(TZ)
+
+
+@lru_cache(maxsize=64)
+def _hourly_offsets(utc_day: int) -> np.ndarray:
+    # Toronto's offset transitions occur on UTC hour boundaries. Lookup tables
+    # keep segment timing vectorised instead of converting each edge in Python.
+    return np.array([datetime.fromtimestamp(utc_day * 86400 + hour * 3600, UTC)
+                     .astimezone(TZ).utcoffset().total_seconds() for hour in range(24)])
 
 
 def moments(dep: Departure, eta_s: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Week slot and darkness ``eta_s`` seconds after departure (local wall-clock time)."""
     eta_s = np.asarray(eta_s, dtype=float)
-    steps = np.floor((dep.seconds_into_slot + eta_s) / (oh.SLOT_MINUTES * 60)).astype(int)
-    slots = (dep.slot0 + steps) % oh.SLOTS_PER_WEEK
+    timestamps = dep.when.timestamp() + eta_s
+    days = np.floor(timestamps / 86400).astype(int)
+    offsets = np.zeros(eta_s.shape)
+    for day in np.unique(days):
+        mask = days == day
+        hours = ((timestamps[mask] - day * 86400) // 3600).astype(int)
+        offsets[mask] = _hourly_offsets(int(day))[hours]
+    # Unix epoch was Thursday; weekly slots start Monday.
+    slots = (np.floor((timestamps + offsets) / (oh.SLOT_MINUTES * 60)).astype(int)
+             + 3 * oh.SLOTS_PER_DAY) % oh.SLOTS_PER_WEEK
     night = np.ones(eta_s.shape, dtype=bool)
     for start, end in dep.daylight:
         night &= ~((eta_s >= start) & (eta_s <= end))
@@ -232,17 +250,17 @@ def build_route(store: FeatureStore, kind: str, nodes: list[int], dep: Departure
             "penalties": {k: round(float(pens[k][n]), 3) for k in FACTOR_KEYS},
         })
 
-    # Each business once, judged at the moment the walker first passes it.
+    # Each business once, at the first pass when it is open.
     businesses, seen = [], set()
     for k in np.argsort(state.link_row, kind="stable"):
         j = int(state.link_poi[k])
         if j in seen or store.poi_kind[j] != "business":
             continue
-        seen.add(j)
         if state.link_open[k]:
+            seen.add(j)
             row = int(state.link_row[k])
             item = _business_json(store, j, int(state.slots[row]), True)
-            item["passes_at"] = (dep.when + timedelta(seconds=float(eta[row]))).isoformat(timespec="minutes")
+            item["passes_at"] = at_elapsed(dep.when, float(eta[row])).isoformat(timespec="minutes")
             businesses.append(item)
 
     def share(mask):
@@ -378,7 +396,7 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
         elapsed, total_cost = 0.0, 0.0
         legs = []
         for index, (fast_nodes, dist, fastest_hops) in enumerate(fast_legs):
-            leg_when = when + timedelta(seconds=elapsed)
+            leg_when = at_elapsed(when, elapsed)
             cost = store.length
             path = fast_nodes
             if kind != "fastest" and len(fast_nodes) > 1:
@@ -397,7 +415,7 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
                 "segment_start": segment_start, "segment_end": len(nodes) - 1,
                 "distance_m": round(length, 1), "duration_s": round(duration),
                 "departure_time": leg_when.isoformat(timespec="seconds"),
-                "arrival_time": (leg_when + timedelta(seconds=duration)).isoformat(timespec="seconds"),
+                "arrival_time": at_elapsed(when, elapsed + duration).isoformat(timespec="seconds"),
             })
             elapsed += duration
         route = build_route(store, kind, nodes, dep, score_w, store.length)

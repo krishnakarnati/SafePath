@@ -25,6 +25,7 @@ interface DirectionsFieldsProps {
   focusStart: boolean
   focusStop: string | null
   onFocusStop: (id: string) => void
+  onBlurStop?: (id: string) => void
   biasCenter: LatLng
   bounds: Bounds | null
   menu?: ReactNode
@@ -76,12 +77,17 @@ export function DirectionsFields(props: DirectionsFieldsProps) {
                       inputClassName={FIELD_INPUT}
                       focusRequested={props.focusStop === stop.id || (start && props.focusStart && !stop.place)}
                       onFocus={() => props.onFocusStop(stop.id)}
+                      onBlur={() => props.onBlurStop?.(stop.id)}
                     />
                   ) : (
                     <button
                       type="button"
                       className="w-full text-left"
                       onClick={() => props.onFocusStop(stop.id)}
+                      onBlur={(e) => {
+                        if (!(e.relatedTarget instanceof Element && e.relatedTarget.closest('[data-quick-picks]')))
+                          props.onBlurStop?.(stop.id)
+                      }}
                       aria-label={`Select ${name.toLowerCase()} for quick picks`}
                     >
                       <PlaceSearchUnavailable

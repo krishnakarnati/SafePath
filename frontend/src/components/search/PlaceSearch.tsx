@@ -1,5 +1,5 @@
 import { useMapsLibrary } from '@vis.gl/react-google-maps'
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import type { Bounds, LatLng } from '../../api/types'
 import { useDebouncedValue } from '../../hooks/useDebouncedValue'
@@ -17,6 +17,7 @@ interface PlaceSearchProps {
   inputClassName?: string
   focusRequested?: boolean
   onFocus?: () => void
+  onBlur?: () => void
 }
 
 interface Suggestion {
@@ -41,6 +42,7 @@ export function PlaceSearch({
   inputClassName = input,
   focusRequested,
   onFocus,
+  onBlur,
 }: PlaceSearchProps) {
   const places = useMapsLibrary('places')
   const listId = useId()
@@ -53,22 +55,17 @@ export function PlaceSearch({
   const [error, setError] = useState<string | null>(null)
   const tokenRef = useRef<google.maps.places.AutocompleteSessionToken | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
-  const [localClear, setLocalClear] = useState(false)
   const selection = useRef(0)
-  const [listPosition, setListPosition] = useState({ left: 8, top: 0, width: 280, maxHeight: 320 })
+  const [listPosition, setListPosition] = useState<CSSProperties>({ left: 8, top: 0, width: 280, maxHeight: 320 })
   const query = useDebouncedValue(text, 250)
 
   // Reflect external changes (preset, map click, swap) in the box (adjust state during render).
   const [prevValue, setPrevValue] = useState(value)
   if (value !== prevValue) {
     setPrevValue(value)
-    if (localClear && value === null) {
-      setLocalClear(false)
-    } else {
-      setText(value?.label ?? '')
-      setDirty(false)
-      setSuggestions([])
-    }
+    setText(value?.label ?? '')
+    setDirty(false)
+    setSuggestions([])
   }
 
   useLayoutEffect(() => {
@@ -157,7 +154,7 @@ export function PlaceSearch({
       const maxHeight = Math.max(80, Math.min(320, above ? rect.top - 12 : below))
       setListPosition({
         left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
-        top: above ? Math.max(8, rect.top - maxHeight - 4) : rect.bottom + 4,
+        ...(above ? { bottom: window.innerHeight - rect.top + 4 } : { top: rect.bottom + 4 }),
         width,
         maxHeight,
       })
@@ -195,18 +192,33 @@ export function PlaceSearch({
           setDirty(true)
           setOpen(true)
           setError(null)
-          if (value) {
-            setLocalClear(true)
-            onChange(null)
-          }
+          // Typing is a draft; only choosing a result or explicitly clearing
+          // the text changes the committed walking location.
+          if (e.target.value === '') onChange(null)
         }}
         onFocus={(e) => {
           e.currentTarget.select()
           setOpen(true)
           onFocus?.()
         }}
-        onBlur={() => window.setTimeout(() => setOpen(false), 150)}
+        onBlur={(e) => {
+          selection.current++
+          setOpen(false)
+          setDirty(false)
+          setText(value?.label ?? '')
+          setError(null)
+          if (!(e.relatedTarget instanceof Element && e.relatedTarget.closest('[data-quick-picks]'))) onBlur?.()
+        }}
         onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            selection.current++
+            setText(value?.label ?? '')
+            setDirty(false)
+            setOpen(false)
+            setError(null)
+            return
+          }
           if (!showList) return
           if (e.key === 'ArrowDown') {
             e.preventDefault()
@@ -217,8 +229,6 @@ export function PlaceSearch({
           } else if (e.key === 'Enter') {
             e.preventDefault()
             void choose(suggestions[Math.max(active, 0)])
-          } else if (e.key === 'Escape') {
-            setOpen(false)
           }
         }}
       />

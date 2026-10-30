@@ -67,7 +67,7 @@ For every route kind, each leg starts at that kind's arrival time at the precedi
 stop. Leg searches retain the router's estimated arrival-time cost model; this is
 not a globally optimal time-dependent itinerary search. The combined path is then
 scored at the exact walking times along it. Repeated street traversals count toward
-distance; each business counts once at its first pass.
+distance; each business counts once at its first pass when open.
 
 `snapped.waypoints` returns the snapped intermediate coordinates in the same order.
 Each route also returns a `legs` array (including for two-point requests):
