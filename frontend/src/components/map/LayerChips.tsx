@@ -1,26 +1,44 @@
 import { helpIconUrl } from '../../lib/helpIcons'
-import { LIT_AREA_COLOR, POLE_COLOR, rgbaCss } from './layers'
+import { LIGHT_DENSITY_COLORS, LIT_AREA_COLOR, POLE_COLOR, lightingMix, rgbaCss } from './layers'
 
 const chipCls =
   'pointer-events-auto inline-flex h-7 items-center gap-1.5 rounded-full bg-surface/95 px-2.5 text-[12px] text-fg shadow-panel backdrop-blur'
 
-/** Tiny key chips, only while a layer is on. */
+/** Tiny key chips, only while a layer is on. Streetlight keys follow what is drawn at this zoom. */
 export function LayerChips({
   lighting,
+  heatmap,
+  zoom,
   businesses,
   help,
   theme,
 }: {
   lighting: boolean
+  heatmap: boolean
+  zoom: number
   businesses: boolean
   help: boolean
   theme: 'light' | 'dark'
 }) {
   if (!lighting && !businesses && !help) return null
+  // Legend stops are drawn fully opaque so the ramp stays readable on the chip.
+  const ramp = LIGHT_DENSITY_COLORS[theme].map((c) => rgbaCss([c[0], c[1], c[2], 255])).join(', ')
   const lit = LIT_AREA_COLOR[theme]
+  const { heat, street } = lightingMix(zoom, heatmap)
   return (
     <div className="flex flex-wrap gap-1.5">
-      {lighting && (
+      {lighting && heat > 0 && (
+        <span className={chipCls}>
+          Streetlights: few
+          <span
+            aria-hidden="true"
+            className="h-2 w-10 rounded-full"
+            style={{ background: `linear-gradient(to right, ${ramp})` }}
+          />
+          many
+        </span>
+      )}
+      {lighting && street > 0 && (
         <span className={chipCls}>
           <span
             aria-hidden="true"

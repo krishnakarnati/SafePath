@@ -25,11 +25,12 @@ import { RateRouteDialog } from './feedback/RateRouteDialog'
 import { ReportSegmentDialog } from './feedback/ReportSegmentDialog'
 import { BottomSheet } from './layout/BottomSheet'
 import { snapHeight, useViewportHeight, type Snap } from '../lib/sheet'
+import { storedHeatmap, storeHeatmap } from '../lib/heatmap'
 import { storedMapType, storeMapType, type MapType } from '../lib/mapType'
 import { PanelCard } from './layout/PanelCard'
 import { Attribution } from './map/Attribution'
 import { LayerChips } from './map/LayerChips'
-import { businessesLayer, helpLayer, lightingLayers, plannerRouteLayers, POLE_DOT_MIN_ZOOM, studyAreaLayer } from './map/layers'
+import { businessesLayer, helpLayer, lightingLayers, plannerRouteLayers, studyAreaLayer } from './map/layers'
 import { LayersMenu, type LayerVisibility } from './map/LayersMenu'
 import { MapControls } from './map/MapControls'
 import { MapTypeToggle } from './map/MapTypeToggle'
@@ -115,8 +116,13 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     setMapType(next)
     storeMapType(next)
   }, [])
+  const [heatmap, setHeatmap] = useState(storedHeatmap)
+  const changeHeatmap = useCallback((on: boolean) => {
+    setHeatmap(on)
+    storeHeatmap(on)
+  }, [])
   const [lightingRequested, setLightingRequested] = useState(false)
-  const [polesVisible, setPolesVisible] = useState(false)
+  const [mapZoom, setMapZoom] = useState(15)
   const [business, setBusiness] = useState<Business | null>(null)
   const [segment, setSegment] = useState<Segment | null>(null)
   const [rateOpen, setRateOpen] = useState(false)
@@ -295,7 +301,15 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const layers = useMemo(() => {
     const out: (Layer | null)[] = [studyAreaLayer(cfg?.study_area, resolvedTheme)]
     if (layersVis.lighting && lighting.data) {
-      out.push(...lightingLayers(lighting.data.points, lighting.data.radius_m, resolvedTheme, polesVisible))
+      out.push(
+        ...lightingLayers(
+          lighting.data.points,
+          lighting.data.radius_m,
+          mapType === 'satellite' ? 'dark' : resolvedTheme,
+          mapZoom,
+          heatmap,
+        ),
+      )
     }
     if (routeData) {
       out.push(
@@ -316,7 +330,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     cfg,
     layersVis.lighting,
     lighting.data,
-    polesVisible,
+    mapZoom,
+    heatmap,
     routeData,
     selectedPrimary,
     resolvedTheme,
@@ -517,6 +532,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     <LayersMenu
       value={layersVis}
       onChange={changeLayers}
+      heatmap={heatmap}
+      onHeatmapChange={changeHeatmap}
       placement={desktop ? 'top-start' : 'bottom-end'}
       loading={{ lighting: lighting.loading, businesses: businessesLayerData.loading, help: helpLayerData.loading }}
     />
@@ -538,9 +555,11 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           {desktop && layersMenu}
           <LayerChips
             lighting={layersVis.lighting}
+            heatmap={heatmap}
+            zoom={mapZoom}
             businesses={layersVis.businesses}
             help={layersVis.help}
-            theme={resolvedTheme}
+            theme={mapType === 'satellite' ? 'dark' : resolvedTheme}
           />
         </div>
         {/* Desktop: clear Google's logo in the corner. */}
@@ -602,7 +621,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       fitPoints={fitPoints}
       fitPadding={fitPadding}
       panTo={panTo}
-      onZoomChange={(z) => setPolesVisible(z >= POLE_DOT_MIN_ZOOM)}
+      onZoomChange={setMapZoom}
       userPosition={userPosition}
     >
       {mapOverlays}
