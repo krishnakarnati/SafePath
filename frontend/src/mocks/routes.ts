@@ -11,6 +11,7 @@ import type {
   LngLat,
   Route,
   RouteKind,
+  RouteLeg,
   RouteRequest,
   RouteResponse,
   Segment,
@@ -24,6 +25,7 @@ import { ApiError } from '../api/errors'
 import { ATTRIBUTION, DISCLAIMER, SERVICE_BOUNDS, businessesAt, mockConfig } from './data'
 import { DC_TO_UPTOWN, type Leg } from './geodata'
 import { sunTimes } from './sun'
+import { journeyMetrics } from './metrics'
 
 const WALK_MPS = 1.3
 const NEAR_M = 70
@@ -121,23 +123,40 @@ interface Scored {
   length: number
   geometry: LngLat[]
   key: string
+  litLength: number
+  barLength: number
+  comfortLength: number
 }
 
-function scoreCandidate(c: Candidate, weights: Weights, night: boolean, weekendNight: boolean, pois: Business[]): Scored {
+function scoreCandidate(c: Candidate, weights: Weights, departure: Date): Scored {
   const segments: Segment[] = []
   const nearby = new Map<string, Business>()
   const geometry: LngLat[] = []
   const wSum = FACTOR_KEYS.reduce((s, k) => s + weights[k], 0)
+  let elapsed = 0
+  let litLength = 0
+  let barLength = 0
+  let comfortLength = 0
   c.legs.forEach((leg, li) => {
     for (let i = 1; i < leg.coords.length; i++) {
       const a = leg.coords[i - 1]
       const b = leg.coords[i]
       if (geometry.length === 0) geometry.push(a)
       geometry.push(b)
-      const near = pois.filter((p) => distToSegmentM(p, a, b) <= NEAR_M)
-      near.forEach((p) => nearby.set(p.id, p))
-      const openNear = near.filter((p) => p.open === true).length
       const length_m = haversineM(toLatLng(a), toLatLng(b))
+      const passes = new Date(departure.getTime() + (elapsed + length_m / 2 / WALK_MPS) * 1000)
+      elapsed += length_m / WALK_MPS
+      const near = businessesAt(passes).filter((p) => distToSegmentM(p, a, b) <= NEAR_M)
+      near.forEach((p) => {
+        if (p.open === true && !nearby.has(p.id)) nearby.set(p.id, { ...p, passes_at: toTorontoIso(passes) })
+      })
+      const openNear = near.filter((p) => p.open === true).length
+      const sun = sunTimes(passes, a[1], a[0])
+      const night = passes < sun.sunrise || passes > sun.sunset
+      const { weekday, minutes } = torontoWeekdayMinutes(passes)
+      const nightOf = minutes >= 21 * 60 ? weekday : (weekday + 6) % 7
+      const weekendNight = [3, 4, 5].includes(nightOf)
+      const barsActive = minutes >= 21 * 60 || minutes < 3 * 60
       const per100 = (openNear / Math.max(length_m, 1)) * 100
       // Share of the segment within the lit radius of a mapped pole; penalty = share outside it.
       const litFraction = LIT_FRACTION[leg.lighting]
@@ -152,10 +171,14 @@ function scoreCandidate(c: Candidate, weights: Weights, night: boolean, weekendN
                 ? Math.max(leg.activity, 0.6)
                 : leg.activity * 0.6,
         police: leg.police,
-        bars: night ? Math.min(1, leg.bars * (weekendNight ? 1.4 : 1)) : 0,
+        bars: barsActive ? Math.min(1, leg.bars * (weekendNight ? 1.4 : 1)) : 0,
       }
       const weighted = FACTOR_KEYS.reduce((s, k) => s + weights[k] * penalties[k], 0)
-      const score = wSum === 0 ? 1 : 1 - weighted / wSum
+      const scoreSum = night ? wSum : wSum - weights.lighting
+      const score = scoreSum === 0 ? 1 : 1 - weighted / scoreSum
+      litLength += litFraction * length_m
+      barLength += penalties.bars > 0 ? length_m : 0
+      comfortLength += score * length_m
       const wayId = 1000000 + Math.floor(hash01(a[0], a[1], li) * 8999999)
       const nodeId = 100000 + Math.floor(hash01(b[0], b[1], i) * 899999)
       segments.push({
@@ -180,6 +203,9 @@ function scoreCandidate(c: Candidate, weights: Weights, night: boolean, weekendN
     length: pathLengthM(geometry),
     geometry,
     key: geometry.map(([x, y]) => `${x.toFixed(5)},${y.toFixed(5)}`).join(';'),
+    litLength,
+    barLength,
+    comfortLength,
   }
 }
 
@@ -188,17 +214,6 @@ function cost(s: Scored, weights: Weights): number {
     (sum, seg) => sum + seg.length_m * (1 + FACTOR_KEYS.reduce((a, k) => a + weights[k] * seg.penalties[k], 0)),
     0,
   )
-}
-
-function share(s: Scored, pred: (seg: Segment) => boolean): number {
-  const total = s.segments.reduce((a, g) => a + g.length_m, 0) || 1
-  return s.segments.filter(pred).reduce((a, g) => a + g.length_m, 0) / total
-}
-
-/** Length-weighted share of the route within reach of a light pole. */
-function litShare(s: Scored): number {
-  const total = s.segments.reduce((a, g) => a + g.length_m, 0) || 1
-  return s.segments.reduce((a, g) => a + g.lit_fraction * g.length_m, 0) / total
 }
 
 function mainStreets(s: Scored): string[] {
@@ -237,7 +252,7 @@ function reasonFor(kind: RouteKind, route: Route, fastest: Route, sameAs: RouteK
 const inServiceArea = (p: LatLng) =>
   p.lat >= SERVICE_BOUNDS.south && p.lat <= SERVICE_BOUNDS.north && p.lng >= SERVICE_BOUNDS.west && p.lng <= SERVICE_BOUNDS.east
 
-export function mockRoute(req: RouteRequest): RouteResponse {
+function mockSingleRoute(req: RouteRequest, exactEndpoints = false, rawParts?: Map<RouteKind, Scored>): RouteResponse {
   if (!inServiceArea(req.origin) || !inServiceArea(req.destination)) {
     throw new ApiError(422, 'Start or destination is outside Waterloo Region (Kitchener, Waterloo, Cambridge).')
   }
@@ -246,15 +261,16 @@ export function mockRoute(req: RouteRequest): RouteResponse {
   const at = req.departure_time ? new Date(req.departure_time) : new Date()
   const sun = sunTimes(at, req.origin.lat, req.origin.lng)
   const night = at < sun.sunrise || at > sun.sunset
-  const { weekday, minutes } = torontoWeekdayMinutes(at)
-  // Friday/Saturday evenings and the early hours of Saturday/Sunday
-  const lateFriSat = (weekday === 4 || weekday === 5) && minutes > 20 * 60
-  const earlySatSun = (weekday === 5 || weekday === 6) && minutes < 4 * 60
-  const weekendNight = night && (lateFriSat || earlySatSun)
-  const pois = businessesAt(at)
 
-  const { candidates, snapped } = candidatesFor(req.origin, req.destination)
-  const scored = candidates.map((c) => scoreCandidate(c, weights, night, weekendNight, pois))
+  const { candidates, snapped } = exactEndpoints
+    ? {
+        candidates:
+          haversineM(req.origin, req.destination) < 0.01 ? [{ legs: [] }] : syntheticCandidates(req.origin, req.destination),
+        snapped: { origin: req.origin, destination: req.destination },
+      }
+    : candidatesFor(req.origin, req.destination)
+  const scoreWeights = Object.values(weights).some(Boolean) ? weights : defaults
+  const scored = candidates.map((c) => scoreCandidate(c, scoreWeights, at))
   // "Balanced" trades off comfort more lightly than "comfort" does.
   const halfWeights = Object.fromEntries(FACTOR_KEYS.map((k) => [k, weights[k] * BALANCED_FACTOR])) as Weights
   const argmin = (f: (s: Scored) => number) => scored.reduce((best, s) => (f(s) < f(best) ? s : best), scored[0])
@@ -267,35 +283,137 @@ export function mockRoute(req: RouteRequest): RouteResponse {
 
   const routes: Route[] = kinds.map((kind) => {
     const s = pick[kind]
-    const total = s.segments.reduce((a, g) => a + g.length_m, 0) || 1
-    const comfort = s.segments.reduce((a, g) => a + g.score * g.length_m, 0) / total
+    rawParts?.set(kind, s)
     return {
       kind,
       same_as: kinds.filter((k) => k !== kind && pick[k].key === s.key),
-      geometry: s.geometry,
-      distance_m: Math.round(s.length * 10) / 10,
-      duration_s: Math.round(s.length / WALK_MPS),
+      geometry: s.geometry.length ? s.geometry : [[req.origin.lng, req.origin.lat]],
+      ...journeyMetrics([s]),
       open_businesses: s.businesses.filter((b) => b.open === true).length,
-      lit_share: Math.round(litShare(s) * 100) / 100,
-      bar_area_share: Math.round(share(s, (g) => g.penalties.bars >= 0.3) * 100) / 100,
-      comfort_score: Math.round(comfort * 100),
       reason: '',
       main_streets: mainStreets(s),
       segments: s.segments,
-      businesses: s.businesses,
+      businesses: s.businesses.filter((b) => b.open === true),
+      legs: [
+        {
+          from_index: 0,
+          to_index: 1,
+          segment_start: 0,
+          segment_end: s.segments.length,
+          distance_m: Math.round(s.length * 10) / 10,
+          duration_s: Math.round(s.length / WALK_MPS),
+          departure_time: toTorontoIso(at),
+          arrival_time: toTorontoIso(new Date(at.getTime() + (s.length / WALK_MPS) * 1000)),
+        },
+      ],
     }
   })
   const fastest = routes[0]
-  for (const r of routes) r.reason = reasonFor(r.kind, r, fastest, r.same_as, night)
+  const darkDuringWalk = night || routes.some((r) => r.segments.some((s) => s.penalties.lighting > 0))
+  for (const r of routes) r.reason = reasonFor(r.kind, r, fastest, r.same_as, darkDuringWalk)
 
   return {
     request_id: uuid(),
     departure_time: toTorontoIso(at),
-    is_night: night,
+    is_night: darkDuringWalk,
     sun: { sunrise: toTorontoIso(sun.sunrise), sunset: toTorontoIso(sun.sunset) },
-    snapped,
+    snapped: { ...snapped, waypoints: [] },
     routes,
     compute_ms: 40 + Math.round(Math.random() * 120),
+    disclaimer: DISCLAIMER,
+    attribution: ATTRIBUTION,
+  }
+}
+
+/** Mock journeys retain the requested order and advance each route kind's clock. */
+export function mockRoute(req: RouteRequest): RouteResponse {
+  const waypoints = req.waypoints ?? []
+  if (waypoints.length > 5) throw new ApiError(422, 'A trip supports at most 5 intermediate stops.')
+  const points = [req.origin, ...waypoints, req.destination]
+  if (points.some((p) => !inServiceArea(p))) throw new ApiError(422, 'A stop is outside Waterloo Region.')
+  if (points.every((p) => haversineM(points[0], p) < 0.01)) throw new ApiError(422, 'Choose different walking locations.')
+  if (!waypoints.length) return mockSingleRoute(req)
+  const start = req.departure_time ? new Date(req.departure_time) : new Date()
+  const kinds: RouteKind[] = ['fastest', 'balanced', 'comfort']
+  let night = false
+  const routes = kinds.map((kind): Route => {
+    const parts: Route[] = []
+    const raw: Scored[] = []
+    const legs: RouteLeg[] = []
+    let elapsed = 0
+    let segmentEnd = 0
+    for (let i = 1; i < points.length; i++) {
+      const departure = new Date(start.getTime() + elapsed * 1000)
+      const rawParts = new Map<RouteKind, Scored>()
+      const result = mockSingleRoute(
+        { ...req, waypoints: undefined, origin: points[i - 1], destination: points[i], departure_time: toTorontoIso(departure) },
+        true,
+        rawParts,
+      )
+      night ||= result.is_night
+      const part = result.routes.find((r) => r.kind === kind)!
+      const scored = rawParts.get(kind)!
+      raw.push(scored)
+      parts.push(part)
+      legs.push({
+        from_index: i - 1,
+        to_index: i,
+        segment_start: segmentEnd,
+        segment_end: segmentEnd + part.segments.length,
+        distance_m: part.distance_m,
+        duration_s: part.duration_s,
+        departure_time: toTorontoIso(departure),
+        arrival_time: toTorontoIso(new Date(start.getTime() + (elapsed + scored.length / WALK_MPS) * 1000)),
+      })
+      segmentEnd += part.segments.length
+      elapsed += scored.length / WALK_MPS
+    }
+    const businesses = new Map<string, Business>()
+    parts.forEach((p, i) =>
+      p.businesses
+        .filter((b) => b.open === true)
+        .forEach((b) => {
+          if (!businesses.has(b.id)) businesses.set(b.id, { ...b, passes_at: b.passes_at ?? legs[i].departure_time })
+        }),
+    )
+    const streets = new Map<string, number>()
+    parts
+      .flatMap((p) => p.segments)
+      .forEach((s) => {
+        if (s.name) streets.set(s.name, (streets.get(s.name) ?? 0) + s.length_m)
+      })
+    return {
+      ...parts[0],
+      kind,
+      same_as: [],
+      geometry: parts.flatMap((p, i) => (i === 0 ? p.geometry : p.geometry.slice(1))),
+      ...journeyMetrics(raw),
+      businesses: [...businesses.values()],
+      open_businesses: businesses.size,
+      segments: parts.flatMap((p) => p.segments),
+      legs,
+      main_streets: [...streets]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 2)
+        .map(([name]) => name),
+      reason: '',
+    }
+  })
+  for (const route of routes) {
+    route.same_as = routes
+      .filter((r) => r !== route && JSON.stringify(r.geometry) === JSON.stringify(route.geometry))
+      .map((r) => r.kind)
+    route.reason = reasonFor(route.kind, route, routes[0], route.same_as, night)
+  }
+  const sun = sunTimes(start, req.origin.lat, req.origin.lng)
+  return {
+    request_id: uuid(),
+    departure_time: toTorontoIso(start),
+    is_night: night,
+    sun: { sunrise: toTorontoIso(sun.sunrise), sunset: toTorontoIso(sun.sunset) },
+    snapped: { origin: req.origin, destination: req.destination, waypoints },
+    routes,
+    compute_ms: 100,
     disclaimer: DISCLAIMER,
     attribution: ATTRIBUTION,
   }

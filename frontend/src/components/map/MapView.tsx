@@ -16,6 +16,7 @@ interface MapViewProps {
   mapType?: MapType
   origin?: LatLng | null
   destination?: LatLng | null
+  stops?: { id: string; position: LatLng; label: string; title: string }[]
   /** Clicks on empty map (not on a deck.gl object). */
   onMapClick?: (p: LatLng) => void
   /** When this key changes the map fits `fitPoints`. */
@@ -105,6 +106,7 @@ export function MapView({
   mapType = 'roadmap',
   origin,
   destination,
+  stops,
   onMapClick,
   fitKey,
   fitPoints,
@@ -168,8 +170,33 @@ export function MapView({
           <DeckOverlay layers={layers} onObjectClick={markObjectClick} />
           <FitBounds fitKey={fitKey} points={fitPoints} padding={fitPadding} />
           <PanTo target={panTo} />
-          {origin && <Endpoint position={origin} kind="origin" />}
-          {destination && <Endpoint position={destination} kind="destination" />}
+          {stops ? (
+            stops.map((stop) =>
+              stop.label !== 'Start' && stops.filter((s) => s.label !== 'Start').length === 1 ? (
+                <Endpoint key={stop.id} position={stop.position} kind="destination" />
+              ) : (
+                <AdvancedMarker
+                  key={stop.id}
+                  position={stop.position}
+                  title={stop.title}
+                  anchorLeft="-50%"
+                  anchorTop="-50%"
+                  zIndex={1100}
+                >
+                  <span
+                    className={`flex h-8 min-w-8 items-center justify-center rounded-full border-[3px] border-white px-1 text-xs font-bold text-white shadow-md ${stop.label === 'Start' ? 'bg-[#0f766e]' : 'bg-[#c2410c]'}`}
+                  >
+                    {stop.label === 'Start' ? '○' : stop.label}
+                  </span>
+                </AdvancedMarker>
+              ),
+            )
+          ) : (
+            <>
+              {origin && <Endpoint position={origin} kind="origin" />}
+              {destination && <Endpoint position={destination} kind="destination" />}
+            </>
+          )}
           {userPosition && (
             <AdvancedMarker position={userPosition} title="Your location" anchorLeft="-50%" anchorTop="-50%" zIndex={900}>
               <span className="block h-4 w-4 rounded-full border-[3px] border-white bg-[#1a73e8] shadow-[0_0_0_6px_rgb(26_115_232/0.2)]" />

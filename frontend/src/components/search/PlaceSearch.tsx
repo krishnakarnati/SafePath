@@ -1,5 +1,6 @@
 import { useMapsLibrary } from '@vis.gl/react-google-maps'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { createPortal } from 'react-dom'
 import type { Bounds, LatLng } from '../../api/types'
 import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { SEARCH_BIAS_RADIUS_M, type PlaceValue } from '../../lib/places'
@@ -16,6 +17,7 @@ interface PlaceSearchProps {
   inputClassName?: string
   focusRequested?: boolean
   onFocus?: () => void
+  onBlur?: () => void
 }
 
 interface Suggestion {
@@ -40,6 +42,7 @@ export function PlaceSearch({
   inputClassName = input,
   focusRequested,
   onFocus,
+  onBlur,
 }: PlaceSearchProps) {
   const places = useMapsLibrary('places')
   const listId = useId()
@@ -52,6 +55,9 @@ export function PlaceSearch({
   const [error, setError] = useState<string | null>(null)
   const tokenRef = useRef<google.maps.places.AutocompleteSessionToken | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const selection = useRef(0)
+  const pendingSelection = useRef<number | null>(null)
+  const [listPosition, setListPosition] = useState<CSSProperties>({ left: 8, top: 0, width: 280, maxHeight: 320 })
   const query = useDebouncedValue(text, 250)
 
   // Reflect external changes (preset, map click, swap) in the box (adjust state during render).
@@ -62,6 +68,18 @@ export function PlaceSearch({
     setDirty(false)
     setSuggestions([])
   }
+
+  useLayoutEffect(() => {
+    selection.current++
+    pendingSelection.current = null
+  }, [value])
+
+  useEffect(
+    () => () => {
+      selection.current++
+    },
+    [],
+  )
 
   // Focus on request (e.g. "Choose start") without the focusRequested attribute.
   useEffect(() => {
@@ -109,20 +127,53 @@ export function PlaceSearch({
   }, [places, query, wantSuggestions, biasCenter, bounds])
 
   async function choose(s: Suggestion) {
+    const version = ++selection.current
+    pendingSelection.current = version
     setOpen(false)
+    setDirty(false)
     setText(s.main)
     try {
       const place = s.prediction.toPlace()
-      await place.fetchFields({ fields: ['location', 'displayName', 'formattedAddress'] })
-      tokenRef.current = null // session ends with fetchFields
+      const fields = place.fetchFields({ fields: ['location', 'displayName', 'formattedAddress'] })
+      tokenRef.current = null // fetchFields consumes the session, even if this pick is cancelled
+      await fields
+      if (selection.current !== version) return
       if (!place.location) throw new Error('no location')
       onChange({ position: place.location.toJSON(), label: place.displayName ?? s.main, source: 'search' })
     } catch {
-      setError("Couldn't load that place. Try another result.")
+      if (selection.current === version) setError("Couldn't load that place. Try another result.")
+    } finally {
+      if (pendingSelection.current === version) pendingSelection.current = null
     }
   }
 
   const showList = open && wantSuggestions && suggestions.length > 0
+
+  // Render outside scrollable stop rows so suggestions are never clipped.
+  useLayoutEffect(() => {
+    if (!showList) return
+    const position = () => {
+      const rect = inputRef.current?.getBoundingClientRect()
+      if (!rect) return
+      const width = Math.min(Math.max(rect.width, 280), window.innerWidth - 16)
+      const below = window.innerHeight - rect.bottom - 12
+      const above = below < 180 && rect.top > below
+      const maxHeight = Math.max(80, Math.min(320, above ? rect.top - 12 : below))
+      setListPosition({
+        left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
+        ...(above ? { bottom: window.innerHeight - rect.top + 4 } : { top: rect.bottom + 4 }),
+        width,
+        maxHeight,
+      })
+    }
+    position()
+    window.addEventListener('resize', position)
+    window.addEventListener('scroll', position, true)
+    return () => {
+      window.removeEventListener('resize', position)
+      window.removeEventListener('scroll', position, true)
+    }
+  }, [showList])
 
   return (
     <div className="relative">
@@ -143,10 +194,14 @@ export function PlaceSearch({
         ref={inputRef}
         value={text}
         onChange={(e) => {
+          selection.current++
+          pendingSelection.current = null
           setText(e.target.value)
           setDirty(true)
           setOpen(true)
           setError(null)
+          // Typing is a draft; only choosing a result or explicitly clearing
+          // the text changes the committed walking location.
           if (e.target.value === '') onChange(null)
         }}
         onFocus={(e) => {
@@ -154,8 +209,24 @@ export function PlaceSearch({
           setOpen(true)
           onFocus?.()
         }}
-        onBlur={() => window.setTimeout(() => setOpen(false), 150)}
+        onBlur={(e) => {
+          setOpen(false)
+          setDirty(false)
+          if (pendingSelection.current === null) setText(value?.label ?? '')
+          setError(null)
+          if (!(e.relatedTarget instanceof Element && e.relatedTarget.closest('[data-quick-picks]'))) onBlur?.()
+        }}
         onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            selection.current++
+            pendingSelection.current = null
+            setText(value?.label ?? '')
+            setDirty(false)
+            setOpen(false)
+            setError(null)
+            return
+          }
           if (!showList) return
           if (e.key === 'ArrowDown') {
             e.preventDefault()
@@ -166,41 +237,42 @@ export function PlaceSearch({
           } else if (e.key === 'Enter') {
             e.preventDefault()
             void choose(suggestions[Math.max(active, 0)])
-          } else if (e.key === 'Escape') {
-            setOpen(false)
           }
         }}
       />
-      {showList && (
-        <div
-          id={listId}
-          role="listbox"
-          aria-label={`${label} suggestions`}
-          className="absolute inset-x-0 top-full z-40 mt-2 max-h-80 overflow-auto rounded-2xl bg-surface py-2 shadow-float"
-        >
-          {suggestions.map((s, i) => (
-            <div
-              key={s.id}
-              id={`${listId}-${i}`}
-              role="option"
-              tabIndex={-1}
-              aria-selected={i === active}
-              className={`flex min-h-12 cursor-pointer flex-col justify-center px-4 py-2 ${i === active ? 'bg-surface-2' : ''}`}
-              onMouseDown={(e) => {
-                e.preventDefault()
-                void choose(s)
-              }}
-              onMouseEnter={() => setActive(i)}
-            >
-              <span className="block text-[15px] text-fg">{s.main}</span>
-              {s.secondary && <span className="block truncate text-[13px] text-muted">{s.secondary}</span>}
+      {showList &&
+        createPortal(
+          <div
+            id={listId}
+            role="listbox"
+            aria-label={`${label} suggestions`}
+            className="fixed z-50 overflow-auto rounded-2xl bg-surface py-2 shadow-float"
+            style={listPosition}
+          >
+            {suggestions.map((s, i) => (
+              <div
+                key={s.id}
+                id={`${listId}-${i}`}
+                role="option"
+                tabIndex={-1}
+                aria-selected={i === active}
+                className={`flex min-h-12 cursor-pointer flex-col justify-center px-4 py-2 ${i === active ? 'bg-surface-2' : ''}`}
+                onMouseDown={(e) => {
+                  e.preventDefault()
+                  void choose(s)
+                }}
+                onMouseEnter={() => setActive(i)}
+              >
+                <span className="block text-[15px] text-fg">{s.main}</span>
+                {s.secondary && <span className="block truncate text-[13px] text-muted">{s.secondary}</span>}
+              </div>
+            ))}
+            <div aria-hidden="true" className="px-4 pt-1 text-right text-[11px] text-muted">
+              Search by Google
             </div>
-          ))}
-          <div aria-hidden="true" className="px-4 pt-1 text-right text-[11px] text-muted">
-            Search by Google
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
       {error && <p className="mt-1 px-1 text-[13px] text-danger">{error}</p>}
     </div>
   )

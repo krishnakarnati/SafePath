@@ -1,5 +1,5 @@
 import type { Layer } from '@deck.gl/core'
-import { useCallback, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
 import type { Business, ConfigResponse, LatLng, LngLat, RouteKind, RouteRequest, Segment, Weights } from '../api/types'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
@@ -9,7 +9,9 @@ import type { ThemeState } from '../hooks/useTheme'
 import { departureIso, type Departure } from '../lib/departure'
 import { formatLatLng } from '../lib/geo'
 import { useMapsAvailable } from '../lib/mapsAvailable'
-import type { PlaceValue, Preset } from '../lib/places'
+import { MAX_TRIP_STOPS, type PlaceValue, type Preset, type TripStop } from '../lib/places'
+import { uuid } from '../lib/session'
+import { addStop, moveStop, quickPickTarget, removeStop, routeTripKey, selectedPlaces } from '../lib/tripStops'
 import { groupOf, groupRoutes, type RouteGroup } from '../lib/routeGroups'
 import { formatClock } from '../lib/time'
 import { BusinessPanel } from './business/BusinessPanel'
@@ -61,10 +63,39 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const vh = useViewportHeight()
   const config = useFetch('config', (signal) => api.getConfig({ signal }))
   const cfg = config.data
+  const [panTarget, setPanTarget] = useState<{ key: string; position: LatLng } | null>(null)
+  const phoneCard = useRef<HTMLDivElement>(null)
+  const [phoneCardBottom, setPhoneCardBottom] = useState(0)
+  useLayoutEffect(() => {
+    if (desktop || !phoneCard.current) return
+    const element = phoneCard.current
+    const measure = () => setPhoneCardBottom(element.getBoundingClientRect().bottom)
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    window.addEventListener('resize', measure)
+    measure()
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [desktop])
 
   // --- Trip state ---
-  const [origin, setOrigin] = useState<PlaceValue | null>(null)
-  const [destination, setDestination] = useState<PlaceValue | null>(null)
+  const [stops, setStops] = useState<TripStop[]>([
+    { id: 'start', place: null },
+    { id: 'end', place: null },
+  ])
+  const origin = stops[0].place
+  const destination = stops[stops.length - 1].place
+  const setOrigin = useCallback((place: PlaceValue | null) => {
+    setStops((prev) => prev.map((s, i) => (i === 0 ? { ...s, place } : s)))
+    setPanTarget(place ? { key: uuid(), position: place.position } : null)
+  }, [])
+  const setDestination = useCallback((place: PlaceValue | null) => {
+    setStops((prev) => prev.map((s, i) => (i === prev.length - 1 ? { ...s, place } : s)))
+    setPanTarget(place ? { key: uuid(), position: place.position } : null)
+  }, [])
+  const [focusStop, setFocusStop] = useState<string | null>(null)
   const [directionsOpen, setDirectionsOpen] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [focusStart, setFocusStart] = useState(false)
@@ -96,12 +127,15 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const [sheetPx, setSheetPx] = useState(0)
 
   // A new trip starts on the fastest route again (adjust state during render, no effect needed).
-  const tripKey = origin && destination ? `${formatLatLng(origin.position)}|${formatLatLng(destination.position)}` : null
+  const tripKey = JSON.stringify(stops.map((s) => s.place?.position ?? null))
   const [prevTripKey, setPrevTripKey] = useState(tripKey)
   if (tripKey !== prevTripKey) {
     setPrevTripKey(tripKey)
     setSelectedKind('fastest')
     setDetailsOpen(false)
+    setBusiness(null)
+    setSegment(null)
+    setRateOpen(false)
   }
 
   const defaults = defaultWeights(cfg)
@@ -110,11 +144,18 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     weightsOverride && defaults && cfg?.factors.some((f) => weightsOverride[f.key] !== defaults[f.key]),
   )
   const depIso = departureIso(departure)
+  const places = selectedPlaces(stops)
 
   // --- Routes (debounced so preference taps and typing do not flood the API) ---
   const routeRequest: RouteRequest | null =
-    origin && destination && weights
-      ? { origin: origin.position, destination: destination.position, departure_time: depIso, weights }
+    origin && destination && weights && places
+      ? {
+          origin: origin.position,
+          destination: destination.position,
+          waypoints: places.slice(1, -1).map((p) => p.position),
+          departure_time: depIso,
+          weights,
+        }
       : null
   const routeKey = routeRequest ? JSON.stringify(routeRequest) : null
   const debouncedRouteKey = useDebouncedValue(routeKey, 400)
@@ -123,7 +164,12 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       ? api.postRoute(JSON.parse(debouncedRouteKey) as RouteRequest, { signal })
       : Promise.reject(new Error('no request')),
   )
-  const routeData = routeKey ? routes.data : null
+  // Keep the last routes for the same itinerary while settings update. Never
+  // label a different set/order of stops as the requested journey.
+  const routeData =
+    routeRequest && routes.dataKey && routeTripKey(routeRequest) === routeTripKey(JSON.parse(routes.dataKey) as RouteRequest)
+      ? routes.data
+      : null
   const routesPending = routeKey !== null && (routes.loading || routeKey !== debouncedRouteKey)
   const groups = useMemo(() => (routeData ? groupRoutes(routeData.routes) : []), [routeData])
   const selectedGroup: RouteGroup | null = groupOf(groups, selectedKind) ?? groups[0] ?? null
@@ -141,6 +187,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
 
   // --- Places & location ---
   const locateAsOrigin = useCallback(() => {
+    setFocusStop(null)
     if (!('geolocation' in navigator)) {
       setLocateError('Location is not available in this browser.')
       return
@@ -154,6 +201,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         setUserPosition(p)
         setOrigin({ position: p, label: 'Your location', source: 'gps' })
         setFocusStart(false)
+        setFocusStop(null)
       },
       (err) => {
         setLocating(false)
@@ -162,7 +210,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 },
     )
-  }, [])
+  }, [setOrigin])
 
   /** Start defaults to "Your location" when permission is already granted; otherwise ask for a start. */
   const ensureOrigin = useCallback(() => {
@@ -184,26 +232,33 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       setSheetSnap('peek')
       if (!origin) ensureOrigin()
     },
-    [origin, ensureOrigin],
+    [origin, ensureOrigin, setDestination],
   )
 
   const setField = useCallback((field: Field, value: PlaceValue | null) => {
-    if (field === 'origin') setOrigin(value)
-    else setDestination(value)
+    setStops((prev) => prev.map((s) => (s.id === field ? { ...s, place: value } : s)))
+    setPanTarget(value ? { key: uuid(), position: value.position } : null)
     setPickMode(null)
   }, [])
 
   /** Quick picks in directions fill whichever field is still empty. */
   const pickPreset = (p: Preset) => {
     if (!directionsOpen) openDirectionsTo(presetPlace(p))
-    else setField(!origin ? 'origin' : 'destination', presetPlace(p))
+    else {
+      const target = quickPickTarget(stops, focusStop)
+      if (target) setField(target.id, presetPlace(p))
+    }
   }
 
   const back = () => {
     setDirectionsOpen(false)
     setDetailsOpen(false)
-    setOrigin(null)
-    setDestination(null)
+    setStops([
+      { id: 'start', place: null },
+      { id: 'end', place: null },
+    ])
+    setFocusStop(null)
+    setPanTarget(null)
     setPickMode(null)
     setBusiness(null)
     setFocusStart(false)
@@ -215,11 +270,10 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       const pin: PlaceValue = { position: p, label: `Dropped pin ${formatLatLng(p)}`, source: 'map' }
       if (pickMode) setField(pickMode, pin)
       else if (!directionsOpen) openDirectionsTo(pin)
-      else if (!origin) setOrigin(pin)
-      else if (!destination) setDestination(pin)
+      else if (stops.some((s) => !s.place)) setField(stops.find((s) => !s.place)!.id, pin)
       else setBusiness(null)
     },
-    [pickMode, directionsOpen, origin, destination, setField, openDirectionsTo],
+    [pickMode, directionsOpen, stops, setField, openDirectionsTo],
   )
 
   const onSelectRoute = useCallback((kind: RouteKind) => setSelectedKind(kind), [])
@@ -280,18 +334,14 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   }, [routeData, bounds])
   // Fit the route when there is one; otherwise show the whole service area until a place is chosen.
   const fitKey = routeData
-    ? `${formatLatLng(routeData.snapped.origin)}|${formatLatLng(routeData.snapped.destination)}`
-    : bounds && !origin && !destination
+    ? JSON.stringify([routeData.snapped.origin, ...(routeData.snapped.waypoints ?? []), routeData.snapped.destination])
+    : bounds && stops.every((s) => !s.place)
       ? 'service-area'
       : null
-  const lastChosen = destination ?? origin
-  const panTo =
-    lastChosen && !routeData
-      ? { key: `${lastChosen.source}:${formatLatLng(lastChosen.position)}`, position: lastChosen.position }
-      : null
+  const panTo = routeData ? null : panTarget
   const fitPadding: google.maps.Padding = desktop
     ? { top: 48, bottom: 48, left: directionsOpen ? PANEL_W + PANEL_GAP * 3 : 48, right: 80 }
-    : { top: directionsOpen ? 170 : 130, bottom: 24, left: 24, right: 64 }
+    : { top: phoneCardBottom + 12, bottom: 24, left: 24, right: 64 }
 
   const attribution = useMemo(() => [...(cfg?.attribution ?? []), ...(routeData?.attribution ?? [])], [cfg, routeData])
   const night = routeData ? { isNight: routeData.is_night, sunrise: routeData.sun.sunrise, sunset: routeData.sun.sunset } : null
@@ -303,12 +353,33 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
 
   const fields = (
     <DirectionsFields
-      origin={origin}
-      destination={destination}
+      stops={stops}
+      focusStop={focusStop}
+      onFocusStop={setFocusStop}
+      onBlurStop={(id) => setFocusStop((active) => (active === id ? null : active))}
+      onAdd={() => {
+        if (stops.length >= MAX_TRIP_STOPS) return
+        const id = uuid()
+        setStops((prev) => addStop(prev, id))
+        setPanTarget(null)
+        setFocusStop(id)
+        setPickMode(null)
+      }}
+      onRemove={(id) => {
+        setStops((prev) => removeStop(prev, id))
+        setPanTarget(null)
+        setPickMode(null)
+        setFocusStop(null)
+      }}
+      onReorder={(from, to) => {
+        setStops((prev) => moveStop(prev, from, to))
+        setPanTarget(null)
+      }}
       onChange={setField}
       onSwap={() => {
-        setOrigin(destination)
-        setDestination(origin)
+        setStops((prev) => [...prev].reverse())
+        setPanTarget(null)
+        setPickMode(null)
       }}
       onBack={back}
       pickMode={pickMode}
@@ -323,9 +394,13 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     />
   )
   const missingPicks =
-    !origin || !destination ? (
+    focusStop || stops.some((s) => !s.place) ? (
       <div className="pt-2 pl-12">
-        <QuickPicks onPick={pickPreset} label={!origin ? 'Popular starting points' : 'Popular destinations'} />
+        <QuickPicks
+          onPick={pickPreset}
+          onBlur={() => setFocusStop(null)}
+          label={quickPickTarget(stops, focusStop)?.id === stops[0].id ? 'Popular starting points' : 'Popular destinations'}
+        />
       </div>
     ) : null
 
@@ -345,7 +420,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   } else if (!routeRequest) {
     routeBody = (
       <p className="py-4 text-[15px] text-muted">
-        {!origin ? 'Choose a start to see walking routes.' : 'Choose a destination to see walking routes.'}
+        {!origin ? 'Choose a start to see walking routes.' : 'Choose all stops to see walking routes.'}
         {mapsAvailable && ' You can also tap the map.'}
       </p>
     )
@@ -365,10 +440,13 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         group={selectedGroup}
         onBack={() => setDetailsOpen(false)}
         rated={rated.has(ratedKey)}
-        onRate={() => setRateOpen(true)}
+        onRate={() => {
+          if (!routesPending) setRateOpen(true)
+        }}
         onBusinessClick={onBusinessClick}
         selectedBusinessId={business?.id ?? null}
         mapsAvailable={mapsAvailable}
+        stopLabels={stops.map((s) => s.place?.label ?? '')}
       />
     )
   } else {
@@ -407,7 +485,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const pickNotice = pickMode && (
     <MapNotice>
       <Icon name="pin" size={16} />
-      Tap the map to set the {pickMode === 'origin' ? 'start' : 'destination'}
+      Tap the map to set{' '}
+      {stops.findIndex((s) => s.id === pickMode) === 0 ? 'the start' : `stop ${stops.findIndex((s) => s.id === pickMode)}`}
       <button type="button" className="ml-1 min-h-9 px-1 font-semibold text-accent-strong" onClick={() => setPickMode(null)}>
         Cancel
       </button>
@@ -485,8 +564,18 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       layers={layers}
       colorScheme={resolvedTheme}
       mapType={mapType}
-      origin={origin?.position}
-      destination={destination?.position}
+      stops={stops.flatMap((s, i) =>
+        s.place
+          ? [
+              {
+                id: s.id,
+                position: s.place.position,
+                label: i === 0 ? 'Start' : String(i),
+                title: i === 0 ? 'Start' : `Stop ${i}: ${s.place.label}`,
+              },
+            ]
+          : [],
+      )}
       onMapClick={handleMapClick}
       fitKey={fitKey}
       fitPoints={fitPoints}
@@ -512,7 +601,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     <>
       {routeData && selectedGroup && (
         <RateRouteDialog
-          open={rateOpen}
+          open={rateOpen && !routesPending}
           requestId={routeData.request_id}
           routeKind={selectedGroup.primary}
           onClose={() => setRateOpen(false)}
@@ -592,23 +681,25 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       </div>
       {/* Top: search pill (idle) or the From/To card (directions) */}
       <div className="pointer-events-none absolute inset-x-0 top-0 z-10 space-y-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
-        {!directionsOpen ? (
-          <>
-            <SearchPill
-              value={destination}
-              onChange={(v) => v && openDirectionsTo(v)}
-              biasCenter={cfg?.center ?? FALLBACK_CENTER}
-              bounds={bounds ?? null}
-              menu={menu}
-            />
-            <QuickPicks onPick={pickPreset} />
-          </>
-        ) : (
-          <PanelCard className="px-1.5 py-2">
-            {fields}
-            {missingPicks}
-          </PanelCard>
-        )}
+        <div ref={phoneCard} className="space-y-2">
+          {!directionsOpen ? (
+            <>
+              <SearchPill
+                value={destination}
+                onChange={(v) => v && openDirectionsTo(v)}
+                biasCenter={cfg?.center ?? FALLBACK_CENTER}
+                bounds={bounds ?? null}
+                menu={menu}
+              />
+              <QuickPicks onPick={pickPreset} />
+            </>
+          ) : (
+            <PanelCard className="px-1.5 py-2">
+              {fields}
+              {missingPicks}
+            </PanelCard>
+          )}
+        </div>
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 flex-col items-start gap-2">
             {pickNotice}

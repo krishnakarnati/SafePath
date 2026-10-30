@@ -1,0 +1,479 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { JSDOM } from 'jsdom'
+import React, { act } from 'react'
+import { createServer } from 'vite'
+import { mockRoute } from '../src/mocks/routes.ts'
+import { mockConfig } from '../src/mocks/data.ts'
+import { validateRouteResponse } from '../src/api/routeValidation.ts'
+import { quickPickTarget, routeTripKey } from '../src/lib/tripStops.ts'
+import type { RouteRequest, RouteResponse } from '../src/api/types.ts'
+import { journeyMetrics } from '../src/mocks/metrics.ts'
+import { BUSINESS_SEEDS } from '../src/mocks/geodata.ts'
+
+const a = { lat: 43.4728, lng: -80.5421 }
+const b = { lat: 43.4643, lng: -80.5204 }
+const c = { lat: 43.451, lng: -80.4925 }
+const request = { origin: a, destination: c, waypoints: [b], departure_time: '2026-11-13T22:55:00-05:00' }
+
+test('old APIs cannot silently drop waypoints', () => {
+  const good = mockRoute(request)
+  assert.equal(validateRouteResponse(request, good), good)
+  for (const bad of [
+    { ...good, snapped: { origin: a, destination: c } },
+    { ...good, routes: good.routes.map((r) => ({ ...r, legs: undefined })) },
+    { ...good, snapped: { ...good.snapped, waypoints: [] } },
+    { ...good, routes: good.routes.map((r) => ({ ...r, legs: r.legs!.slice(0, 1) })) },
+  ])
+    assert.throws(() => validateRouteResponse(request, bad), /server needs an update/)
+  const direct = { ...request, waypoints: [] }
+  const old = mockRoute(direct)
+  assert.equal(validateRouteResponse(direct, { ...old, snapped: { origin: a, destination: c } }).request_id, old.request_id)
+})
+
+test('setting changes preserve itinerary identity; quick picks have no stale filled-row fallback', () => {
+  assert.equal(routeTripKey(request), routeTripKey({ ...request, weights: { lighting: 0 }, departure_time: null }))
+  assert.notEqual(routeTripKey(request), routeTripKey({ ...request, waypoints: [c] }))
+  const stops = [
+    { id: 'start', place: { position: a, label: 'Start', source: 'preset' as const } },
+    { id: 'middle', place: null },
+    { id: 'end', place: null },
+  ]
+  assert.equal(quickPickTarget(stops, 'end')?.id, 'end')
+  assert.equal(quickPickTarget(stops, null)?.id, 'middle')
+  assert.equal(quickPickTarget([stops[0]], null), undefined)
+})
+
+test('mock metrics aggregate raw numerators before rounding', () => {
+  const parts = [
+    { length: 1, litLength: 0.12345, barLength: 0.11111, comfortLength: 0.004 },
+    { length: 1, litLength: 0.23456, barLength: 0.22222, comfortLength: 0.0051 },
+  ]
+  const metrics = journeyMetrics(parts)
+  assert.equal(metrics.comfort_score, 0) // Averaging the rounded leg scores would yield 1.
+  assert.equal(metrics.lit_share, 0.179)
+  assert.equal(metrics.bar_area_share, 0.167)
+  assert.equal(metrics.duration_s, 2)
+  assert.equal(journeyMetrics([parts[0]]).duration_s + journeyMetrics([parts[1]]).duration_s, 2)
+})
+
+test('mock businesses closed on the outward leg count once when open on return', () => {
+  const seed = { id: 'regression-return', name: 'Return shop', category: 'cafe', ...a, opening_hours: 'Mo-Su 23:00-24:00' }
+  BUSINESS_SEEDS.push(seed)
+  try {
+    const response = mockRoute({
+      origin: a,
+      destination: a,
+      waypoints: [b],
+      departure_time: '2026-11-13T22:55:00-05:00',
+      weights: { lighting: 0, businesses: 0, police: 0, bars: 0 },
+    })
+    for (const route of response.routes) {
+      const shops = route.businesses.filter((p) => p.id === seed.id)
+      assert.equal(shops.length, 1)
+      assert.ok(Date.parse(shops[0].passes_at!) >= Date.parse('2026-11-13T23:00:00-05:00'))
+    }
+  } finally {
+    BUSINESS_SEEDS.pop()
+  }
+})
+
+test('search drafts, pending routes, camera intent and measured phone padding', async (t) => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div><button id="outside">Outside</button></body></html>', {
+    url: 'http://localhost',
+  })
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    Element: dom.window.Element,
+    HTMLElement: dom.window.HTMLElement,
+    Event: dom.window.Event,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: dom.window.navigator })
+  dom.window.HTMLDialogElement.prototype.showModal = function () {
+    this.open = true
+  }
+  dom.window.HTMLDialogElement.prototype.close = function () {
+    this.open = false
+  }
+  let desktop = true
+  let cardBottom = 200
+  Object.defineProperty(dom.window, 'innerHeight', { configurable: true, value: 800 })
+  dom.window.matchMedia = (() => ({
+    matches: desktop,
+    addEventListener() {},
+    removeEventListener() {},
+  })) as typeof dom.window.matchMedia
+  const observers = new Set<() => void>()
+  Object.assign(globalThis, {
+    ResizeObserver: class {
+      callback: () => void
+      constructor(callback: () => void) {
+        this.callback = callback
+        observers.add(callback)
+      }
+      observe() {}
+      disconnect() {
+        observers.delete(this.callback)
+      }
+    },
+  })
+  dom.window.HTMLElement.prototype.getBoundingClientRect = function () {
+    return {
+      top: 600,
+      bottom: this.tagName === 'INPUT' ? 644 : cardBottom,
+      left: 20,
+      right: 220,
+      width: 200,
+      height: 44,
+      x: 20,
+      y: 600,
+      toJSON() {},
+    }
+  }
+  const globals = globalThis as typeof globalThis & { __testPlaces?: unknown }
+  let fetchFields = async () => {}
+  const sessionTokens: unknown[] = []
+  globals.__testPlaces = {
+    AutocompleteSessionToken: class {},
+    AutocompleteSuggestion: {
+      fetchAutocompleteSuggestions: async ({ sessionToken }: { sessionToken: unknown }) => {
+        sessionTokens.push(sessionToken)
+        return {
+          suggestions: [
+            {
+              placePrediction: {
+                placeId: 'new',
+                mainText: { text: 'New place' },
+                secondaryText: { text: '' },
+                text: { text: 'New place' },
+                toPlace: () => ({ location: { toJSON: () => c }, displayName: 'New place', fetchFields: () => fetchFields() }),
+              },
+            },
+          ],
+        }
+      },
+    },
+  }
+  const server = await createServer({
+    server: { middlewareMode: true },
+    appType: 'custom',
+    ssr: { noExternal: ['@vis.gl/react-google-maps'] },
+    plugins: [
+      {
+        name: 'regression-test-maps',
+        enforce: 'pre',
+        resolveId(id) {
+          if (id === '@vis.gl/react-google-maps') return '\0test-maps'
+          if (id === './map/MapView') return '\0test-map-view'
+        },
+        load(id) {
+          if (id === '\0test-maps')
+            return `export const useMapsLibrary = () => globalThis.__testPlaces;
+          export const useMap = () => null; export const ColorScheme = {}; export const Map = () => null;
+          export const AdvancedMarker = () => null;`
+          if (id === '\0test-map-view')
+            return `import React from 'react'; export const MapView = (p) => React.createElement('div', {
+          'data-testid': 'map', 'data-fit-key': p.fitKey ?? '', 'data-pan-key': p.panTo?.key ?? '',
+          'data-pan-position': JSON.stringify(p.panTo?.position ?? null), 'data-padding': JSON.stringify(p.fitPadding),
+          'data-layer-count': p.layers.length }, p.children);`
+        },
+      },
+    ],
+  })
+  const { createRoot } = await import('react-dom/client')
+  let root = createRoot(document.getElementById('root')!)
+  const flush = async (ms = 0) => {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, ms))
+    })
+  }
+  const button = (name: string) => {
+    const matches = [...document.querySelectorAll('button')].filter(
+      (el) => el.getAttribute('aria-label') === name || el.textContent?.trim() === name,
+    )
+    assert.equal(matches.length, 1, `Expected one button: ${name}`)
+    return matches[0]
+  }
+  const click = async (name: string) => {
+    await act(async () => button(name).click())
+  }
+  const input = (name: string) =>
+    document.getElementById(
+      [...document.querySelectorAll('label')].find((l) => l.textContent === name)!.htmlFor,
+    ) as HTMLInputElement
+  const type = async (el: HTMLInputElement, text: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!.call(el, text)
+      el.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+    })
+  }
+  const map = () => document.querySelector('[data-testid="map"]')!
+  const reset = async () => {
+    await act(async () => root.unmount())
+    root = createRoot(document.getElementById('root')!)
+  }
+  try {
+    const { MapsAvailableContext } = await server.ssrLoadModule('/src/lib/mapsAvailable.ts')
+    const { PlaceSearch } = await server.ssrLoadModule('/src/components/search/PlaceSearch.tsx')
+    const place = { position: a, label: 'Committed start', source: 'preset' }
+    await t.test('typing, Escape and blur preserve a committed place; only empty text clears', async () => {
+      const changes: unknown[] = []
+      await act(async () =>
+        root.render(
+          React.createElement(PlaceSearch, {
+            label: 'Search',
+            placeholder: 'Search',
+            value: place,
+            onChange: (v: unknown) => changes.push(v),
+            biasCenter: a,
+            bounds: null,
+          }),
+        ),
+      )
+      const field = input('Search')
+      await act(async () => field.focus())
+      await type(field, 'x')
+      assert.equal(field.value, 'x')
+      assert.equal(changes.length, 0)
+      await act(async () => field.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+      assert.equal(field.value, place.label)
+      await type(field, 'another draft')
+      await act(async () => (document.getElementById('outside') as HTMLElement).focus())
+      assert.equal(field.value, place.label)
+      assert.equal(changes.length, 0)
+      await act(async () => field.focus())
+      await type(field, '')
+      assert.deepEqual(changes, [null])
+    })
+    await reset()
+    await t.test('a delayed search selection survives blur and keeps its pending label', async () => {
+      const changes: unknown[] = []
+      let resolve!: () => void
+      fetchFields = () =>
+        new Promise<void>((done) => {
+          resolve = done
+        })
+      await act(async () =>
+        root.render(
+          React.createElement(PlaceSearch, {
+            label: 'Search',
+            placeholder: 'Search',
+            value: place,
+            onChange: (v: unknown) => changes.push(v),
+            biasCenter: a,
+            bounds: null,
+          }),
+        ),
+      )
+      const field = input('Search')
+      await act(async () => field.focus())
+      await type(field, 'new')
+      await flush(300)
+      await act(async () =>
+        document.querySelector('[role="option"]')!.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true })),
+      )
+      await act(async () => (document.getElementById('outside') as HTMLElement).focus())
+      assert.equal(field.value, 'New place')
+      assert.equal(changes.length, 0)
+      await act(async () => resolve())
+      assert.deepEqual(changes, [{ position: c, label: 'New place', source: 'search' }])
+      fetchFields = async () => {}
+    })
+    await reset()
+    for (const cancellation of ['typing', 'Escape'] as const) {
+      await t.test(`${cancellation} cancels a pending pick and the next search uses a fresh session`, async () => {
+        const changes: unknown[] = []
+        let resolve!: () => void
+        fetchFields = () =>
+          new Promise<void>((done) => {
+            resolve = done
+          })
+        sessionTokens.length = 0
+        await act(async () =>
+          root.render(
+            React.createElement(PlaceSearch, {
+              label: 'Search',
+              placeholder: 'Search',
+              value: place,
+              onChange: (v: unknown) => changes.push(v),
+              biasCenter: a,
+              bounds: null,
+            }),
+          ),
+        )
+        const field = input('Search')
+        await act(async () => field.focus())
+        await type(field, 'new')
+        await flush(300)
+        const originalToken = sessionTokens.at(-1)
+        assert.ok(originalToken)
+        await act(async () =>
+          document.querySelector('[role="option"]')!.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true })),
+        )
+        if (cancellation === 'Escape') {
+          await act(async () => field.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+          assert.equal(field.value, place.label)
+        }
+        await type(field, 'different search')
+        await flush(300)
+        assert.notEqual(sessionTokens.at(-1), originalToken)
+        await act(async () => resolve())
+        assert.equal(changes.length, 0)
+        assert.equal(field.value, 'different search')
+        fetchFields = async () => {}
+      })
+      await reset()
+    }
+    await t.test('upward suggestions use bottom anchoring rather than maximum list height', async () => {
+      await act(async () =>
+        root.render(
+          React.createElement(PlaceSearch, {
+            label: 'Search',
+            placeholder: 'Search',
+            value: null,
+            onChange() {},
+            biasCenter: a,
+            bounds: null,
+          }),
+        ),
+      )
+      const field = input('Search')
+      await act(async () => field.focus())
+      await type(field, 'new')
+      await flush(300)
+      const list = document.querySelector('[role="listbox"]') as HTMLElement
+      assert.ok(list)
+      assert.equal(list.style.top, '')
+      assert.equal(list.style.bottom, '204px')
+    })
+    await reset()
+    const { api } = await server.ssrLoadModule('/src/api/client.ts')
+    api.getConfig = async () => mockConfig
+    const pending: { request: RouteRequest; resolve: (r: RouteResponse) => void; reject: (e: Error) => void }[] = []
+    api.postRoute = (req: RouteRequest) =>
+      new Promise<RouteResponse>((resolve, reject) => pending.push({ request: req, resolve, reject }))
+    const { PlannerPage } = await server.ssrLoadModule('/src/components/PlannerPage.tsx')
+    const mountPlanner = async () => {
+      await act(async () =>
+        root.render(
+          React.createElement(
+            MapsAvailableContext.Provider,
+            { value: true },
+            React.createElement(PlannerPage, { theme: { preference: 'light', resolved: 'light', set() {}, cycle() {} } }),
+          ),
+        ),
+      )
+      await flush()
+    }
+    const settle = async () => {
+      const last = pending.at(-1)!
+      await act(async () => last.resolve(mockRoute(last.request)))
+    }
+    await t.test('quick picks target the edited row and disappear on blur; GPS clears focus', async () => {
+      await mountPlanner()
+      await click('Uptown')
+      await click('UW DC')
+      await click('Add stop')
+      await click('Kitchener City Hall')
+      await flush(450)
+      await settle()
+      const start = input('Start')
+      await act(async () => start.focus())
+      assert.ok(document.querySelector('[aria-label="Popular starting points"]'))
+      await act(async () => (document.getElementById('outside') as HTMLElement).focus())
+      assert.equal(document.querySelector('[data-quick-picks]'), null)
+      await act(async () => input('Stop 2').focus())
+      await type(input('Stop 2'), 'draft')
+      await click('Laurier')
+      assert.equal(input('Stop 2').value, 'Wilfrid Laurier University')
+      assert.equal(start.value, 'UW Davis Centre')
+      await click('Add stop')
+      const editing = input('Stop 1')
+      await act(async () => editing.focus())
+      await type(editing, 'new')
+      await flush(300)
+      await act(async () =>
+        document.querySelector('[role="option"]')!.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true })),
+      )
+      // Choosing a result leaves DOM focus on this row. Further typing and a
+      // quick pick must still target it rather than the empty Stop 3.
+      await type(editing, 'another draft')
+      await click('Laurier')
+      assert.equal(input('Stop 1').value, 'Wilfrid Laurier University')
+      assert.equal(input('Stop 3').value, '')
+      await act(async () => start.focus())
+      await click('Use my location as the start')
+      assert.equal(document.querySelector('[aria-label="Popular starting points"]') === null, true)
+      await click('UW DC')
+      assert.equal(input('Stop 3').value, 'UW Davis Centre')
+      assert.equal(start.value, 'UW Davis Centre')
+      assert.equal(document.querySelector('[data-quick-picks]') === null, true)
+    })
+    await reset()
+    pending.length = 0
+    await t.test('preferences keep routes and camera visible while pending, but a changed itinerary does not', async () => {
+      await mountPlanner()
+      await click('Uptown')
+      await click('UW DC')
+      await flush(450)
+      await settle()
+      const fit = map().getAttribute('data-fit-key')
+      const layers = map().getAttribute('data-layer-count')
+      assert.ok(fit)
+      await click('Preferences')
+      // Pick the first preference's Off control without selecting another group.
+      const group = document.querySelector('[role="radiogroup"][aria-label="Well-lit streets"]')!
+      const off = [...group.querySelectorAll('button')].find((el) => el.textContent?.trim() === 'Off')!
+      await act(async () => off.click())
+      assert.equal(map().getAttribute('data-fit-key'), fit)
+      assert.equal(map().getAttribute('data-pan-key'), '')
+      assert.equal(map().getAttribute('data-layer-count'), layers)
+      await flush(450)
+      assert.equal(document.querySelector('[aria-label="Route options"]')?.getAttribute('aria-busy'), 'true')
+      assert.equal(map().getAttribute('data-fit-key'), fit)
+      await settle()
+      assert.equal(map().getAttribute('data-fit-key'), fit)
+      await click('Done')
+      await click('Leave now')
+      await click('Leave at…')
+      assert.equal(map().getAttribute('data-fit-key'), fit)
+      assert.equal(map().getAttribute('data-pan-key'), '')
+      await flush(450)
+      assert.equal(document.querySelector('[aria-label="Route options"]')?.getAttribute('aria-busy'), 'true')
+      await settle()
+      await act(async () => document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+      await click('Add stop')
+      assert.equal(map().getAttribute('data-pan-key'), '')
+    })
+    await reset()
+    desktop = false
+    pending.length = 0
+    await t.test('phone padding follows ResizeObserver; selecting only a middle stop does not fit the region', async () => {
+      await mountPlanner()
+      await click('Uptown')
+      for (let i = 0; i < 4; i++) await click('Add stop')
+      await act(async () => {
+        cardBottom = 490
+        observers.forEach((callback) => callback())
+      })
+      assert.equal(JSON.parse(map().getAttribute('data-padding')!).top, 502)
+      await click('Choose stop 1 on the map') // Changing row targeting must not move the map.
+      assert.notEqual(map().getAttribute('data-pan-position'), JSON.stringify(a))
+      assert.equal(map().getAttribute('data-fit-key'), '')
+      await act(async () => input('Stop 1').focus())
+      await type(input('Stop 1'), 'new')
+      await flush(300)
+      const option = document.querySelector('[role="option"]')!
+      await act(async () => option.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true })))
+      assert.equal(map().getAttribute('data-pan-position'), JSON.stringify(c))
+      assert.equal(map().getAttribute('data-fit-key'), '')
+    })
+  } finally {
+    await act(async () => root.unmount())
+    await server.close()
+    dom.window.close()
+    delete globals.__testPlaces
+  }
+})
