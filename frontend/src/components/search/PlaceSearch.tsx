@@ -56,6 +56,7 @@ export function PlaceSearch({
   const tokenRef = useRef<google.maps.places.AutocompleteSessionToken | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const selection = useRef(0)
+  const pendingSelection = useRef<number | null>(null)
   const [listPosition, setListPosition] = useState<CSSProperties>({ left: 8, top: 0, width: 280, maxHeight: 320 })
   const query = useDebouncedValue(text, 250)
 
@@ -70,6 +71,7 @@ export function PlaceSearch({
 
   useLayoutEffect(() => {
     selection.current++
+    pendingSelection.current = null
   }, [value])
 
   useEffect(
@@ -126,17 +128,22 @@ export function PlaceSearch({
 
   async function choose(s: Suggestion) {
     const version = ++selection.current
+    pendingSelection.current = version
     setOpen(false)
+    setDirty(false)
     setText(s.main)
     try {
       const place = s.prediction.toPlace()
-      await place.fetchFields({ fields: ['location', 'displayName', 'formattedAddress'] })
+      const fields = place.fetchFields({ fields: ['location', 'displayName', 'formattedAddress'] })
+      tokenRef.current = null // fetchFields consumes the session, even if this pick is cancelled
+      await fields
       if (selection.current !== version) return
-      tokenRef.current = null // session ends with fetchFields
       if (!place.location) throw new Error('no location')
       onChange({ position: place.location.toJSON(), label: place.displayName ?? s.main, source: 'search' })
     } catch {
       if (selection.current === version) setError("Couldn't load that place. Try another result.")
+    } finally {
+      if (pendingSelection.current === version) pendingSelection.current = null
     }
   }
 
@@ -188,6 +195,7 @@ export function PlaceSearch({
         value={text}
         onChange={(e) => {
           selection.current++
+          pendingSelection.current = null
           setText(e.target.value)
           setDirty(true)
           setOpen(true)
@@ -202,10 +210,9 @@ export function PlaceSearch({
           onFocus?.()
         }}
         onBlur={(e) => {
-          selection.current++
           setOpen(false)
           setDirty(false)
-          setText(value?.label ?? '')
+          if (pendingSelection.current === null) setText(value?.label ?? '')
           setError(null)
           if (!(e.relatedTarget instanceof Element && e.relatedTarget.closest('[data-quick-picks]'))) onBlur?.()
         }}
@@ -213,6 +220,7 @@ export function PlaceSearch({
           if (e.key === 'Escape') {
             e.preventDefault()
             selection.current++
+            pendingSelection.current = null
             setText(value?.label ?? '')
             setDirty(false)
             setOpen(false)

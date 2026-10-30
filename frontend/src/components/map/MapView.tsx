@@ -171,22 +171,26 @@ export function MapView({
           <FitBounds fitKey={fitKey} points={fitPoints} padding={fitPadding} />
           <PanTo target={panTo} />
           {stops ? (
-            stops.map((stop) => (
-              <AdvancedMarker
-                key={stop.id}
-                position={stop.position}
-                title={stop.title}
-                anchorLeft="-50%"
-                anchorTop="-50%"
-                zIndex={1100}
-              >
-                <span
-                  className={`flex h-8 min-w-8 items-center justify-center rounded-full border-[3px] border-white px-1 text-xs font-bold text-white shadow-md ${stop.label === 'Start' ? 'bg-[#0f766e]' : 'bg-[#c2410c]'}`}
+            stops.map((stop) =>
+              stop.label !== 'Start' && stops.filter((s) => s.label !== 'Start').length === 1 ? (
+                <Endpoint key={stop.id} position={stop.position} kind="destination" />
+              ) : (
+                <AdvancedMarker
+                  key={stop.id}
+                  position={stop.position}
+                  title={stop.title}
+                  anchorLeft="-50%"
+                  anchorTop="-50%"
+                  zIndex={1100}
                 >
-                  {stop.label === 'Start' ? '○' : stop.label}
-                </span>
-              </AdvancedMarker>
-            ))
+                  <span
+                    className={`flex h-8 min-w-8 items-center justify-center rounded-full border-[3px] border-white px-1 text-xs font-bold text-white shadow-md ${stop.label === 'Start' ? 'bg-[#0f766e]' : 'bg-[#c2410c]'}`}
+                  >
+                    {stop.label === 'Start' ? '○' : stop.label}
+                  </span>
+                </AdvancedMarker>
+              ),
+            )
           ) : (
             <>
               {origin && <Endpoint position={origin} kind="origin" />}

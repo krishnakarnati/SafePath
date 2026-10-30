@@ -133,22 +133,27 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
     }
   }
   const globals = globalThis as typeof globalThis & { __testPlaces?: unknown }
+  let fetchFields = async () => {}
+  const sessionTokens: unknown[] = []
   globals.__testPlaces = {
     AutocompleteSessionToken: class {},
     AutocompleteSuggestion: {
-      fetchAutocompleteSuggestions: async () => ({
-        suggestions: [
-          {
-            placePrediction: {
-              placeId: 'new',
-              mainText: { text: 'New place' },
-              secondaryText: { text: '' },
-              text: { text: 'New place' },
-              toPlace: () => ({ location: { toJSON: () => c }, displayName: 'New place', fetchFields: async () => {} }),
+      fetchAutocompleteSuggestions: async ({ sessionToken }: { sessionToken: unknown }) => {
+        sessionTokens.push(sessionToken)
+        return {
+          suggestions: [
+            {
+              placePrediction: {
+                placeId: 'new',
+                mainText: { text: 'New place' },
+                secondaryText: { text: '' },
+                text: { text: 'New place' },
+                toPlace: () => ({ location: { toJSON: () => c }, displayName: 'New place', fetchFields: () => fetchFields() }),
+              },
             },
-          },
-        ],
-      }),
+          ],
+        }
+      },
     },
   }
   const server = await createServer({
@@ -243,6 +248,84 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
       assert.deepEqual(changes, [null])
     })
     await reset()
+    await t.test('a delayed search selection survives blur and keeps its pending label', async () => {
+      const changes: unknown[] = []
+      let resolve!: () => void
+      fetchFields = () =>
+        new Promise<void>((done) => {
+          resolve = done
+        })
+      await act(async () =>
+        root.render(
+          React.createElement(PlaceSearch, {
+            label: 'Search',
+            placeholder: 'Search',
+            value: place,
+            onChange: (v: unknown) => changes.push(v),
+            biasCenter: a,
+            bounds: null,
+          }),
+        ),
+      )
+      const field = input('Search')
+      await act(async () => field.focus())
+      await type(field, 'new')
+      await flush(300)
+      await act(async () =>
+        document.querySelector('[role="option"]')!.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true })),
+      )
+      await act(async () => (document.getElementById('outside') as HTMLElement).focus())
+      assert.equal(field.value, 'New place')
+      assert.equal(changes.length, 0)
+      await act(async () => resolve())
+      assert.deepEqual(changes, [{ position: c, label: 'New place', source: 'search' }])
+      fetchFields = async () => {}
+    })
+    await reset()
+    for (const cancellation of ['typing', 'Escape'] as const) {
+      await t.test(`${cancellation} cancels a pending pick and the next search uses a fresh session`, async () => {
+        const changes: unknown[] = []
+        let resolve!: () => void
+        fetchFields = () =>
+          new Promise<void>((done) => {
+            resolve = done
+          })
+        sessionTokens.length = 0
+        await act(async () =>
+          root.render(
+            React.createElement(PlaceSearch, {
+              label: 'Search',
+              placeholder: 'Search',
+              value: place,
+              onChange: (v: unknown) => changes.push(v),
+              biasCenter: a,
+              bounds: null,
+            }),
+          ),
+        )
+        const field = input('Search')
+        await act(async () => field.focus())
+        await type(field, 'new')
+        await flush(300)
+        const originalToken = sessionTokens.at(-1)
+        assert.ok(originalToken)
+        await act(async () =>
+          document.querySelector('[role="option"]')!.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true })),
+        )
+        if (cancellation === 'Escape') {
+          await act(async () => field.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+          assert.equal(field.value, place.label)
+        }
+        await type(field, 'different search')
+        await flush(300)
+        assert.notEqual(sessionTokens.at(-1), originalToken)
+        await act(async () => resolve())
+        assert.equal(changes.length, 0)
+        assert.equal(field.value, 'different search')
+        fetchFields = async () => {}
+      })
+      await reset()
+    }
     await t.test('upward suggestions use bottom anchoring rather than maximum list height', async () => {
       await act(async () =>
         root.render(

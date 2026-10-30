@@ -5,6 +5,7 @@ import { mockRoute } from '../src/mocks/routes.ts'
 import { createServer } from 'vite'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { JSDOM } from 'jsdom'
 
 const position = (lat: number, lng: number) => ({ lat, lng })
 const a = position(43.4728, -80.5421)
@@ -113,7 +114,21 @@ test('directions render numbered, accessible editing controls and the stop limit
       React.createElement(DirectionsFields, { ...props, stops: Array.from({ length: 7 }, (_, i) => makeStop(String(i))) }),
     )
     assert.match(full, /Maximum 7 locations/)
-    assert.match(full, /disabled=""[^>]*><svg[^]*?Add stop/)
+    for (const [markup, disabled] of [
+      [html, false],
+      [full, true],
+    ] as const) {
+      const dom = new JSDOM(markup)
+      try {
+        const add = [...dom.window.document.querySelectorAll('button')].filter(
+          (button) => button.textContent?.trim() === 'Add stop',
+        )
+        assert.equal(add.length, 1)
+        assert.equal(add[0].disabled, disabled)
+      } finally {
+        dom.window.close()
+      }
+    }
   } finally {
     await server.close()
   }
