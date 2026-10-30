@@ -5,11 +5,13 @@ import { Popover } from '../ui/Popover'
 export interface LayerVisibility {
   lighting: boolean
   businesses: boolean
+  help: boolean
 }
 
 const ITEMS: { key: keyof LayerVisibility; label: string; hint: string }[] = [
   { key: 'lighting', label: 'Streetlights', hint: 'Mapped light poles and the area they light' },
   { key: 'businesses', label: 'Open businesses', hint: 'Shops, cafés and restaurants' },
+  { key: 'help', label: 'Police & hospitals', hint: 'Police stations and hospitals' },
 ]
 
 function SwitchRow({
@@ -79,7 +81,7 @@ export function LayersMenu({
       trigger={({ open, toggle, controls }) => (
         <button
           type="button"
-          className={`${mapButton} ${value.lighting || value.businesses ? 'text-accent-strong' : ''}`}
+          className={`${mapButton} ${value.lighting || value.businesses || value.help ? 'text-accent-strong' : ''}`}
           onClick={toggle}
           aria-label="Layers"
           title="Layers"

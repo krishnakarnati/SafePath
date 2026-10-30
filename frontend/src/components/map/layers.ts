@@ -1,9 +1,10 @@
 /** deck.gl layer builders. Every function returns plain layer instances for <DeckOverlay>. */
 import { HeatmapLayer } from '@deck.gl/aggregation-layers'
 import type { Color, Layer, PickingInfo } from '@deck.gl/core'
-import { GeoJsonLayer, PathLayer, ScatterplotLayer, TextLayer } from '@deck.gl/layers'
+import { GeoJsonLayer, IconLayer, PathLayer, ScatterplotLayer, TextLayer } from '@deck.gl/layers'
 import type { AreaFeature, Business, LngLat, Route, RouteKind, Segment } from '../../api/types'
 import { scoreColor } from '../../lib/colors'
+import { helpIconUrl } from '../../lib/helpIcons'
 import { pointAlong } from '../../lib/geo'
 
 type Theme = 'light' | 'dark'
@@ -196,6 +197,47 @@ export function businessesLayer(
         data: [selected],
         getPosition: (b) => [b.lng, b.lat],
         getRadius: 12,
+        radiusUnits: 'pixels',
+        filled: false,
+        stroked: true,
+        getLineColor: theme === 'dark' ? [255, 255, 255, 255] : [20, 32, 48, 255],
+        getLineWidth: 2.5,
+        lineWidthUnits: 'pixels',
+        pickable: false,
+      }),
+    )
+  }
+  return layers
+}
+
+// --- Police & hospitals ----------------------------------------------------
+
+export function helpLayer(places: Business[], onClick: (b: Business) => void, selectedId: string | null, theme: Theme): Layer[] {
+  if (!places.length) return []
+  const layers: Layer[] = [
+    new IconLayer<Business>({
+      id: 'help-places',
+      data: places,
+      getPosition: (b) => [b.lng, b.lat],
+      getIcon: (b) => ({ id: b.category, url: helpIconUrl(b.category), width: 48, height: 48 }),
+      getSize: 24,
+      sizeUnits: 'pixels',
+      pickable: true,
+      autoHighlight: true,
+      highlightColor: [255, 255, 255, 90],
+      onClick: (info: PickingInfo<Business>) => {
+        if (info.object) onClick(info.object)
+      },
+    }),
+  ]
+  const selected = selectedId ? places.find((b) => b.id === selectedId) : undefined
+  if (selected) {
+    layers.push(
+      new ScatterplotLayer<Business>({
+        id: 'help-selected',
+        data: [selected],
+        getPosition: (b) => [b.lng, b.lat],
+        getRadius: 17,
         radiusUnits: 'pixels',
         filled: false,
         stroked: true,

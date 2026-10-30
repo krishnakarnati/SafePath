@@ -30,6 +30,7 @@ from .config import (
     TZ,
     WALK_SPEED_MPS,
 )
+from .config import THRESHOLDS as T
 from .store import FeatureStore
 
 KINDS = ("fastest", "balanced", "comfort")
@@ -281,10 +282,43 @@ def build_route(store: FeatureStore, kind: str, nodes: list[int], dep: Departure
         "main_streets": _main_streets([store.name[i] for i in idx], lengths),
         "segments": segments,
         "businesses": businesses,
+        "help_places": _help_along(store, idx, geometry, dep),
         "_nodes": nodes,
         "_dark": bool(state.night.any()),
         "_low_streets": _low_comfort_streets(store, idx, scores, lengths),
     }
+
+
+def _help_along(store: FeatureStore, idx: np.ndarray, geometry: list[list[float]], dep: Departure) -> list[dict]:
+    """Police stations and hospitals within ``help_near_m`` of the route, in the order you pass them."""
+    help_idx = np.flatnonzero(store.poi_kind == "help")
+    # No point on a segment is further than half its length from its midpoint, so this skips most routes.
+    if not len(help_idx) or len(geometry) < 2 or (store.help_dist[idx] - store.length[idx] / 2).min() > T.help_near_m:
+        return []
+    g = np.asarray(geometry)
+    kx = 111_320 * np.cos(np.radians(g[0, 1]))  # local metres; fine at street scale
+    xy = g * [kx, 110_540]
+    a, ab = xy[:-1], np.diff(xy, axis=0)
+    seg_len = np.hypot(ab[:, 0], ab[:, 1])
+    along = np.concatenate([[0.0], np.cumsum(seg_len)[:-1]])
+    found = []
+    for j in help_idx:
+        p = store.pois[j]
+        q = np.array([p["lng"] * kx, p["lat"] * 110_540])
+        t = np.clip(((q - a) * ab).sum(1) / np.maximum(seg_len ** 2, 1e-9), 0.0, 1.0)
+        d = np.hypot(*(a + ab * t[:, None] - q).T)
+        n = int(d.argmin())
+        if d[n] <= T.help_near_m:
+            found.append((along[n] + t[n] * seg_len[n], float(d[n]), int(j)))
+    out = []
+    for at_m, dist, j in sorted(found):
+        when = at_elapsed(dep.when, at_m / WALK_SPEED_MPS)
+        slot = oh.slot_of(when)
+        item = _business_json(store, j, slot, bool(store.poi_hours_known[j] and store.poi_slots[j, slot]))
+        item["passes_at"] = when.isoformat(timespec="minutes")
+        item["distance_m"] = round(dist)
+        out.append(item)
+    return out
 
 
 def _low_comfort_streets(store, idx, scores, lengths) -> dict[str, float]:
@@ -451,6 +485,13 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
         "disclaimer": DISCLAIMER,
         "attribution": ATTRIBUTION,
     }
+
+
+def help_places(store: FeatureStore, when: datetime) -> list[dict]:
+    """Police stations and hospitals, with ``open`` from OSM hours (usually unknown) at ``when``."""
+    slot = oh.slot_of(when)
+    return [_business_json(store, int(j), slot, bool(store.poi_hours_known[j] and store.poi_slots[j, slot]))
+            for j in np.flatnonzero(store.poi_kind == "help")]
 
 
 def businesses_at(store: FeatureStore, when: datetime) -> list[dict]:

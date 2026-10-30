@@ -40,6 +40,7 @@ from safepath.config import (
     UTM_EPSG,
 )
 from safepath.config import THRESHOLDS as T
+from safepath.store import unusable_help
 
 SURVEY_PATH = DATA_DIR / "survey" / "observations.csv"
 LAMP_DEDUPE_M = 3.0
@@ -230,6 +231,10 @@ def main():
     keep = dedupe_points(lamp_xy, LAMP_DEDUPE_M) & shapely.contains_xy(area_utm, lamp_xy[:, 0], lamp_xy[:, 1])
     lamp_ll, lamp_xy, lamp_src = lamp_ll[keep], lamp_xy[keep], lamp_src[keep]
     lamp_tree = cKDTree(lamp_xy) if len(lamp_xy) else None
+    # Police/hospitals: drop known non-places and the ones the help search buffer picks up outside the region.
+    drop = unusable_help(pois, area_feature)
+    pois = [p for p, d in zip(pois, drop) if not d]
+    print(f"  dropped {int(drop.sum())} police/hospital POIs (excluded or outside the region)")
     print(f"  {len(pois)} POIs, {len(lamp_ll)} light poles "
           f"({ {s: int((lamp_src == i).sum()) for i, s in enumerate(LAMP_SOURCES)} }), {len(survey)} survey rows")
 

@@ -142,6 +142,7 @@ def get_config():
         "center": {"lat": CITY_LAT, "lng": CITY_LNG},
         "disclaimer": DISCLAIMER,
         "attribution": ATTRIBUTION,
+        "help_near_m": THRESHOLDS.help_near_m,
     }
 
 
@@ -182,6 +183,12 @@ def businesses_layer(time_: datetime | None = Query(None, alias="time")):
     when = router.local_time(time_)
     return {"time": when.isoformat(timespec="seconds"),
             "businesses": router.businesses_at(state.store, when)}
+
+
+@app.get("/layers/help")
+def help_layer(time_: datetime | None = Query(None, alias="time")):
+    when = router.local_time(time_)
+    return {"time": when.isoformat(timespec="seconds"), "places": router.help_places(state.store, when)}
 
 
 @app.post("/feedback/route", status_code=201)

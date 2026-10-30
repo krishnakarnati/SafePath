@@ -1,6 +1,7 @@
 import type { Business } from '../../api/types'
 import { usePlaceDetails } from '../../hooks/usePlaceDetails'
 import { businessName, categoryLabel, googleMapsSearchUrl, openStatus } from '../../lib/business'
+import { isHelpPlace } from '../../lib/helpIcons'
 import { useMapsAvailable } from '../../lib/mapsAvailable'
 import { formatClock } from '../../lib/time'
 import { iconButton } from '../ui/buttons'
@@ -16,7 +17,11 @@ interface BusinessPanelProps {
 export function BusinessPanel({ business, onClose, timeLabel }: BusinessPanelProps) {
   const mapsAvailable = useMapsAvailable()
   // Places on a route are judged at the moment you'd walk past them.
-  const status = openStatus(business, business.passes_at ? `when you pass (${formatClock(business.passes_at)})` : timeLabel)
+  const help = isHelpPlace(business.category)
+  // The police & hospitals layer is fetched once, so its open/closed is for right now.
+  const when = business.passes_at ? `when you pass (${formatClock(business.passes_at)})` : help ? 'now' : timeLabel
+  const status = openStatus(business, when)
+  const hoursUnlisted = help && status.tone === 'unknown'
   return (
     <section
       aria-label={`${businessName(business)} details`}
@@ -34,8 +39,14 @@ export function BusinessPanel({ business, onClose, timeLabel }: BusinessPanelPro
 
       <div className="mt-3 rounded-xl bg-surface-2 p-3">
         <p className="text-[12px] font-medium text-muted">From OpenStreetMap</p>
-        <p className={`mt-1 font-medium ${status.tone === 'open' ? 'text-accent-strong' : 'text-muted'}`}>{status.text}</p>
-        <p className="mt-0.5 text-xs text-muted">Hours: {business.opening_hours ?? 'not listed'}</p>
+        {hoursUnlisted ? (
+          <p className="mt-1 text-fg">Hours not listed. Check Google below.</p>
+        ) : (
+          <>
+            <p className={`mt-1 font-medium ${status.tone === 'open' ? 'text-accent-strong' : 'text-muted'}`}>{status.text}</p>
+            <p className="mt-0.5 text-xs text-muted">Hours: {business.opening_hours ?? 'not listed'}</p>
+          </>
+        )}
       </div>
 
       {mapsAvailable ? (

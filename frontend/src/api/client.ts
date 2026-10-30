@@ -8,6 +8,7 @@ import type {
   ConfigResponse,
   CreatedResponse,
   HealthResponse,
+  HelpLayerResponse,
   LightingLayerResponse,
   RouteFeedbackRequest,
   RouteRequest,
@@ -135,6 +136,15 @@ export const api = {
           undefined,
           opts,
         ),
+      opts,
+    ),
+
+  /** Police stations and hospitals. `time` null = now. */
+  getHelpLayer: (time: string | null, opts?: RequestOptions) =>
+    call(
+      (m) => m.help(time),
+      () =>
+        http<HelpLayerResponse>('GET', time ? `/layers/help?time=${encodeURIComponent(time)}` : '/layers/help', undefined, opts),
       opts,
     ),
 

@@ -33,9 +33,13 @@ Segment cost: `length × (1 + Σ w_i · p_i(e,t)) × m_u(e)`; `m_u` is 1 in Phas
   "bounds": { "south": 43.33, "west": -80.63, "north": 43.53, "east": -80.25 },
   "center": { "lat": 43.4643, "lng": -80.5204 },
   "disclaimer": "SafePath estimates how comfortable a walk is likely to feel. It does not guarantee safety.",
-  "attribution": ["© OpenStreetMap contributors", "Streetlights: City of Kitchener Open Data"]
+  "attribution": ["© OpenStreetMap contributors", "Streetlights: City of Kitchener Open Data"],
+  "help_near_m": 250
 }
 ```
+
+`help_near_m`: a police station or hospital this close (metres) counts as near a route (see
+`help_places`); the `police` factor's penalty is 0 within it.
 
 Report categories (environment/experience, never *who* is there):
 `poor_lighting`, `few_people`, `harassment_experienced`, `sidewalk_problem`, `winter_conditions`, `other`.
@@ -144,7 +148,8 @@ say "same as fastest".
       "penalties": { "lighting": 0.0, "businesses": 0.2, "police": 1.0, "bars": 0.0 }
     }
   ],
-  "businesses": [ Business ]
+  "businesses": [ Business ],
+  "help_places": [ Business ]
 }
 ```
 
@@ -193,6 +198,20 @@ metres around it (the same radius routing uses). Places without poles get no spe
 ## `GET /layers/businesses?time=<iso>`
 
 `{ "businesses": [Business], "time": "<iso>" }` — every POI in the study area with `open` evaluated at `time` (default now).
+
+## `GET /layers/help?time=<iso>`
+
+`{ "places": [Business], "time": "<iso>" }` — police stations (`category: "police"`) and hospitals
+(`"hospital"`) in the service area, with `open` from OSM hours at `time` (default now; usually
+`null`: few list hours, and police front counters are not open 24/7). The places don't depend on
+`time`, so the app fetches them once. Places mis-tagged in OSM or not somewhere to go for help are
+left out (`HELP_EXCLUDE` in `backend/safepath/config.py`), as are any outside the service area.
+This is applied when the API loads the feature store too, so it takes effect without a rebuild.
+The map shows them only when the user turns the layer on.
+
+A route's `help_places` lists the ones within `help_near_m` (`/config`) of it, in the order you pass them, with
+`passes_at` and `distance_m` (metres from the route). The app shows that list only while the
+"Near police or hospital" preference is on.
 
 ## `POST /feedback/route`
 
