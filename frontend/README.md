@@ -50,6 +50,7 @@ logged to the browser console.
 | `npm run build`     | Type-check (`tsc -b`) and production build |
 | `npm run typecheck` | Type-check only                            |
 | `npm run lint`      | oxlint (React, TypeScript, jsx-a11y rules) |
+| `npm test`          | Stop editing and mock multi-stop routing tests (Node 22.18+) |
 | `npm run format`    | Prettier                                   |
 | `npm run preview`   | Serve the production build                 |
 
@@ -57,6 +58,14 @@ logged to the browser console.
 
 The UI follows Google Maps patterns: a full-bleed map with a floating panel (desktop) or a bottom
 sheet with three snap points (phone).
+
+In directions, **Add stop** appends another destination (up to seven locations
+including the start). Select a place for every row to calculate routes. Stops are
+visited in the order shown, with matching numbered map pins. Drag a destination's
+handle (mouse or touch), or use its up/down buttons to reorder; use × to remove it.
+The reverse button reverses the entire trip. Route Details shows each leg's walking
+time and distance. All three route choices include every stop. No time spent at
+stops is assumed. Your existing feature store works without a data rebuild.
 
 - **Search**: "Where to?" (Places API (New), restricted to Waterloo Region), a quick-pick chip, or tap
   the map. Picking a destination opens directions; the start defaults to "Your location" when

@@ -9,6 +9,13 @@ export interface PlaceValue {
   source: PlaceSource
 }
 
+export interface TripStop {
+  id: string
+  place: PlaceValue | null
+}
+
+export const MAX_TRIP_STOPS = 7 // Start + five intermediate stops + destination.
+
 export interface Preset {
   id: string
   label: string

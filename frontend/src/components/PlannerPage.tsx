@@ -9,7 +9,9 @@ import type { ThemeState } from '../hooks/useTheme'
 import { departureIso, type Departure } from '../lib/departure'
 import { formatLatLng } from '../lib/geo'
 import { useMapsAvailable } from '../lib/mapsAvailable'
-import type { PlaceValue, Preset } from '../lib/places'
+import { MAX_TRIP_STOPS, type PlaceValue, type Preset, type TripStop } from '../lib/places'
+import { uuid } from '../lib/session'
+import { addStop, moveStop, removeStop, selectedPlaces } from '../lib/tripStops'
 import { groupOf, groupRoutes, type RouteGroup } from '../lib/routeGroups'
 import { formatClock } from '../lib/time'
 import { BusinessPanel } from './business/BusinessPanel'
@@ -63,8 +65,19 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const cfg = config.data
 
   // --- Trip state ---
-  const [origin, setOrigin] = useState<PlaceValue | null>(null)
-  const [destination, setDestination] = useState<PlaceValue | null>(null)
+  const [stops, setStops] = useState<TripStop[]>([
+    { id: 'start', place: null },
+    { id: 'end', place: null },
+  ])
+  const origin = stops[0].place
+  const destination = stops[stops.length - 1].place
+  const setOrigin = useCallback((place: PlaceValue | null) => {
+    setStops((prev) => prev.map((s, i) => (i === 0 ? { ...s, place } : s)))
+  }, [])
+  const setDestination = useCallback((place: PlaceValue | null) => {
+    setStops((prev) => prev.map((s, i) => (i === prev.length - 1 ? { ...s, place } : s)))
+  }, [])
+  const [focusStop, setFocusStop] = useState<string | null>(null)
   const [directionsOpen, setDirectionsOpen] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [focusStart, setFocusStart] = useState(false)
@@ -96,12 +109,15 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const [sheetPx, setSheetPx] = useState(0)
 
   // A new trip starts on the fastest route again (adjust state during render, no effect needed).
-  const tripKey = origin && destination ? `${formatLatLng(origin.position)}|${formatLatLng(destination.position)}` : null
+  const tripKey = JSON.stringify(stops.map((s) => s.place?.position ?? null))
   const [prevTripKey, setPrevTripKey] = useState(tripKey)
   if (tripKey !== prevTripKey) {
     setPrevTripKey(tripKey)
     setSelectedKind('fastest')
     setDetailsOpen(false)
+    setBusiness(null)
+    setSegment(null)
+    setRateOpen(false)
   }
 
   const defaults = defaultWeights(cfg)
@@ -110,11 +126,18 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     weightsOverride && defaults && cfg?.factors.some((f) => weightsOverride[f.key] !== defaults[f.key]),
   )
   const depIso = departureIso(departure)
+  const places = selectedPlaces(stops)
 
   // --- Routes (debounced so preference taps and typing do not flood the API) ---
   const routeRequest: RouteRequest | null =
-    origin && destination && weights
-      ? { origin: origin.position, destination: destination.position, departure_time: depIso, weights }
+    origin && destination && weights && places
+      ? {
+          origin: origin.position,
+          destination: destination.position,
+          waypoints: places.slice(1, -1).map((p) => p.position),
+          departure_time: depIso,
+          weights,
+        }
       : null
   const routeKey = routeRequest ? JSON.stringify(routeRequest) : null
   const debouncedRouteKey = useDebouncedValue(routeKey, 400)
@@ -123,7 +146,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       ? api.postRoute(JSON.parse(debouncedRouteKey) as RouteRequest, { signal })
       : Promise.reject(new Error('no request')),
   )
-  const routeData = routeKey ? routes.data : null
+  // Never present a previous trip's geometry or rating target as the new journey.
+  const routeData = routeKey && routeKey === debouncedRouteKey && !routes.loading && !routes.error ? routes.data : null
   const routesPending = routeKey !== null && (routes.loading || routeKey !== debouncedRouteKey)
   const groups = useMemo(() => (routeData ? groupRoutes(routeData.routes) : []), [routeData])
   const selectedGroup: RouteGroup | null = groupOf(groups, selectedKind) ?? groups[0] ?? null
@@ -162,7 +186,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 },
     )
-  }, [])
+  }, [setOrigin])
 
   /** Start defaults to "Your location" when permission is already granted; otherwise ask for a start. */
   const ensureOrigin = useCallback(() => {
@@ -184,26 +208,33 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       setSheetSnap('peek')
       if (!origin) ensureOrigin()
     },
-    [origin, ensureOrigin],
+    [origin, ensureOrigin, setDestination],
   )
 
   const setField = useCallback((field: Field, value: PlaceValue | null) => {
-    if (field === 'origin') setOrigin(value)
-    else setDestination(value)
+    setStops((prev) => prev.map((s) => (s.id === field ? { ...s, place: value } : s)))
+    setFocusStop(null)
     setPickMode(null)
   }, [])
 
   /** Quick picks in directions fill whichever field is still empty. */
   const pickPreset = (p: Preset) => {
     if (!directionsOpen) openDirectionsTo(presetPlace(p))
-    else setField(!origin ? 'origin' : 'destination', presetPlace(p))
+    else
+      setField(
+        (stops.find((s) => s.id === focusStop) ?? stops.find((s) => !s.place) ?? stops[stops.length - 1]).id,
+        presetPlace(p),
+      )
   }
 
   const back = () => {
     setDirectionsOpen(false)
     setDetailsOpen(false)
-    setOrigin(null)
-    setDestination(null)
+    setStops([
+      { id: 'start', place: null },
+      { id: 'end', place: null },
+    ])
+    setFocusStop(null)
     setPickMode(null)
     setBusiness(null)
     setFocusStart(false)
@@ -215,11 +246,10 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       const pin: PlaceValue = { position: p, label: `Dropped pin ${formatLatLng(p)}`, source: 'map' }
       if (pickMode) setField(pickMode, pin)
       else if (!directionsOpen) openDirectionsTo(pin)
-      else if (!origin) setOrigin(pin)
-      else if (!destination) setDestination(pin)
+      else if (stops.some((s) => !s.place)) setField(stops.find((s) => !s.place)!.id, pin)
       else setBusiness(null)
     },
-    [pickMode, directionsOpen, origin, destination, setField, openDirectionsTo],
+    [pickMode, directionsOpen, stops, setField, openDirectionsTo],
   )
 
   const onSelectRoute = useCallback((kind: RouteKind) => setSelectedKind(kind), [])
@@ -280,7 +310,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   }, [routeData, bounds])
   // Fit the route when there is one; otherwise show the whole service area until a place is chosen.
   const fitKey = routeData
-    ? `${formatLatLng(routeData.snapped.origin)}|${formatLatLng(routeData.snapped.destination)}`
+    ? JSON.stringify([routeData.snapped.origin, ...(routeData.snapped.waypoints ?? []), routeData.snapped.destination])
     : bounds && !origin && !destination
       ? 'service-area'
       : null
@@ -291,7 +321,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       : null
   const fitPadding: google.maps.Padding = desktop
     ? { top: 48, bottom: 48, left: directionsOpen ? PANEL_W + PANEL_GAP * 3 : 48, right: 80 }
-    : { top: directionsOpen ? 170 : 130, bottom: 24, left: 24, right: 64 }
+    : { top: directionsOpen ? Math.min(vh * 0.45, 190 + (stops.length - 2) * 60) : 130, bottom: 24, left: 24, right: 64 }
 
   const attribution = useMemo(() => [...(cfg?.attribution ?? []), ...(routeData?.attribution ?? [])], [cfg, routeData])
   const night = routeData ? { isNight: routeData.is_night, sunrise: routeData.sun.sunrise, sunset: routeData.sun.sunset } : null
@@ -303,12 +333,28 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
 
   const fields = (
     <DirectionsFields
-      origin={origin}
-      destination={destination}
+      stops={stops}
+      focusStop={focusStop}
+      onFocusStop={setFocusStop}
+      onAdd={() => {
+        if (stops.length >= MAX_TRIP_STOPS) return
+        const id = uuid()
+        setStops((prev) => addStop(prev, id))
+        setFocusStop(id)
+        setPickMode(null)
+      }}
+      onRemove={(id) => {
+        setStops((prev) => removeStop(prev, id))
+        setPickMode(null)
+        setFocusStop(null)
+      }}
+      onReorder={(from, to) => {
+        setStops((prev) => moveStop(prev, from, to))
+      }}
       onChange={setField}
       onSwap={() => {
-        setOrigin(destination)
-        setDestination(origin)
+        setStops((prev) => [...prev].reverse())
+        setPickMode(null)
       }}
       onBack={back}
       pickMode={pickMode}
@@ -323,7 +369,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     />
   )
   const missingPicks =
-    !origin || !destination ? (
+    focusStop || stops.some((s) => !s.place) ? (
       <div className="pt-2 pl-12">
         <QuickPicks onPick={pickPreset} label={!origin ? 'Popular starting points' : 'Popular destinations'} />
       </div>
@@ -345,7 +391,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   } else if (!routeRequest) {
     routeBody = (
       <p className="py-4 text-[15px] text-muted">
-        {!origin ? 'Choose a start to see walking routes.' : 'Choose a destination to see walking routes.'}
+        {!origin ? 'Choose a start to see walking routes.' : 'Choose all stops to see walking routes.'}
         {mapsAvailable && ' You can also tap the map.'}
       </p>
     )
@@ -369,6 +415,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         onBusinessClick={onBusinessClick}
         selectedBusinessId={business?.id ?? null}
         mapsAvailable={mapsAvailable}
+        stopLabels={stops.map((s) => s.place?.label ?? '')}
       />
     )
   } else {
@@ -407,7 +454,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const pickNotice = pickMode && (
     <MapNotice>
       <Icon name="pin" size={16} />
-      Tap the map to set the {pickMode === 'origin' ? 'start' : 'destination'}
+      Tap the map to set{' '}
+      {stops.findIndex((s) => s.id === pickMode) === 0 ? 'the start' : `stop ${stops.findIndex((s) => s.id === pickMode)}`}
       <button type="button" className="ml-1 min-h-9 px-1 font-semibold text-accent-strong" onClick={() => setPickMode(null)}>
         Cancel
       </button>
@@ -485,8 +533,18 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       layers={layers}
       colorScheme={resolvedTheme}
       mapType={mapType}
-      origin={origin?.position}
-      destination={destination?.position}
+      stops={stops.flatMap((s, i) =>
+        s.place
+          ? [
+              {
+                id: s.id,
+                position: s.place.position,
+                label: i === 0 ? 'Start' : String(i),
+                title: i === 0 ? 'Start' : `Stop ${i}: ${s.place.label}`,
+              },
+            ]
+          : [],
+      )}
       onMapClick={handleMapClick}
       fitKey={fitKey}
       fitPoints={fitPoints}

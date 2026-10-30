@@ -82,10 +82,10 @@ def is_dark(when: datetime) -> tuple[bool, datetime, datetime]:
     return (when < s["dawn"] or when > s["dusk"]), s["sunrise"], s["sunset"]
 
 
-def departure_info(when: datetime) -> Departure:
+def departure_info(when: datetime, days_ahead: int = 1) -> Departure:
     today = sun_times(when.date())
     # A walk can run past midnight, so keep tomorrow's daylight too.
-    days = [today, sun_times(when.date() + timedelta(days=1))]
+    days = [today, *(sun_times(when.date() + timedelta(days=d)) for d in range(1, days_ahead + 1))]
     daylight = [((d["dawn"] - when).total_seconds(), (d["dusk"] - when).total_seconds()) for d in days]
     slot0 = oh.slot_of(when)
     into = (when.minute % oh.SLOT_MINUTES) * 60 + when.second
@@ -159,6 +159,8 @@ def shortest_path(store: FeatureStore, source: int, target: int, cost: np.ndarra
     on the optimal cost (any known path's cost); nodes beyond it are never expanded, which keeps
     searches local even on the region-wide graph.
     """
+    if source == target:
+        return [source], np.zeros(len(store.node_lat))
     g = store.graph.copy()
     g.data = np.maximum(cost[store.graph_edge], 1e-6)  # zero would read as "no edge"
     dist, pred = csgraph.dijkstra(g, directed=True, indices=source, return_predecessors=True, limit=limit)
@@ -206,6 +208,8 @@ def build_route(store: FeatureStore, kind: str, nodes: list[int], dep: Departure
     total = float(lengths.sum())
     # Exact timing along this route: when the walker reaches the middle of each segment.
     eta = (np.cumsum(lengths) - lengths / 2) / WALK_SPEED_MPS
+    if total / WALK_SPEED_MPS >= 86400:
+        dep = departure_info(dep.when, int(total / WALK_SPEED_MPS // 86400) + 1)
     state = segment_state(store, idx, eta, dep)
     pens = {k: state.penalties[k] for k in FACTOR_KEYS}
     # Lighting only counts towards comfort on the parts walked after dark.
@@ -333,15 +337,23 @@ class RouteCache:
 
 
 def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[float, float],
-         departure: datetime | None, weights: dict[str, float]) -> dict:
+         departure: datetime | None, weights: dict[str, float],
+         waypoints: list[tuple[float, float]] | None = None) -> dict:
     t0 = time.perf_counter()
     when = local_time(departure)
-    src, d_src = store.snap(*origin)
-    dst, d_dst = store.snap(*destination)
-    if d_src > MAX_SNAP_DISTANCE_M or d_dst > MAX_SNAP_DISTANCE_M:
-        which = "origin" if d_src > MAX_SNAP_DISTANCE_M else "destination"
-        raise OutsideStudyArea(f"The {which} is outside {SERVICE_AREA_NAME}.")
-    if src == dst:
+    waypoints = waypoints or []
+    if len(waypoints) > 5:
+        raise ValueError("A trip supports at most 5 intermediate stops.")
+    points = [origin, *waypoints, destination]
+    snapped = []
+    for index, point in enumerate(points):
+        node, distance = store.snap(*point)
+        if distance > MAX_SNAP_DISTANCE_M:
+            which = "origin" if index == 0 else "destination" if index == len(points) - 1 else f"stop {index}"
+            raise OutsideStudyArea(f"The {which} is outside {SERVICE_AREA_NAME}.")
+        snapped.append(node)
+    src, dst = snapped[0], snapped[-1]
+    if len(set(snapped)) == 1:
         raise OutsideStudyArea("Origin and destination are the same place.")
 
     dep = departure_info(when)
@@ -352,17 +364,45 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
     # Fastest = plain walking distance. Its search also gives the walking distance to every
     # street, i.e. roughly when the walker would get there, so the comfort searches can ask
     # "is this shop open / is it dark / are the bars busy *by the time I reach it*".
-    fast_nodes, dist = shortest_path(store, src, dst, store.length)
-    fastest_hops = np.array([i for i, _ in _path_segments(store, fast_nodes)], dtype=int)
-    penalties = segment_state(store, None, eta_estimate(store, dist), dep).penalties
+    # Distances are shared across route kinds, but each kind reaches the next
+    # stop at its own time. Stop order is explicit; no time is spent at stops.
+    fast_legs = []
+    for start, end in zip(snapped, snapped[1:]):
+        fast_nodes, dist = shortest_path(store, start, end, store.length)
+        hops = np.array([i for i, _ in _path_segments(store, fast_nodes)], dtype=int)
+        fast_legs.append((fast_nodes, dist, hops))
 
-    routes = [build_route(store, "fastest", fast_nodes, dep, score_w, store.length)]
-    for kind in KINDS[1:]:
-        cost = scoring.edge_costs(store.length, penalties, _weights(user_w, kind))
-        # The fastest path is a valid route under any weights, so its cost bounds the search.
-        limit = float(cost[fastest_hops].sum()) * (1 + 1e-9) + 1e-6
-        nodes, _ = shortest_path(store, src, dst, cost, limit)
-        routes.append(build_route(store, kind, nodes, dep, score_w, cost))
+    routes = []
+    for kind in KINDS:
+        nodes = [src]
+        elapsed, total_cost = 0.0, 0.0
+        legs = []
+        for index, (fast_nodes, dist, fastest_hops) in enumerate(fast_legs):
+            leg_when = when + timedelta(seconds=elapsed)
+            cost = store.length
+            path = fast_nodes
+            if kind != "fastest" and len(fast_nodes) > 1:
+                penalties = segment_state(store, None, eta_estimate(store, dist), departure_info(leg_when)).penalties
+                cost = scoring.edge_costs(store.length, penalties, _weights(user_w, kind))
+                limit = float(cost[fastest_hops].sum()) * (1 + 1e-9) + 1e-6
+                path, _ = shortest_path(store, snapped[index], snapped[index + 1], cost, limit)
+            idx = np.array([i for i, _ in _path_segments(store, path)], dtype=int)
+            length = float(store.length[idx].sum())
+            duration = length / WALK_SPEED_MPS
+            total_cost += float(cost[idx].sum())
+            segment_start = len(nodes) - 1
+            nodes.extend(path[1:])
+            legs.append({
+                "from_index": index, "to_index": index + 1,
+                "segment_start": segment_start, "segment_end": len(nodes) - 1,
+                "distance_m": round(length, 1), "duration_s": round(duration),
+                "departure_time": leg_when.isoformat(timespec="seconds"),
+                "arrival_time": (leg_when + timedelta(seconds=duration)).isoformat(timespec="seconds"),
+            })
+            elapsed += duration
+        route = build_route(store, kind, nodes, dep, score_w, store.length)
+        route.update(legs=legs, cost=round(total_cost, 1))
+        routes.append(route)
 
     for r in routes:
         r["same_as"] = [o["kind"] for o in routes if o is not r and o["_nodes"] == r["_nodes"]]
@@ -385,6 +425,8 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
         "snapped": {
             "origin": {"lat": float(store.node_lat[src]), "lng": float(store.node_lng[src])},
             "destination": {"lat": float(store.node_lat[dst]), "lng": float(store.node_lng[dst])},
+            "waypoints": [{"lat": float(store.node_lat[n]), "lng": float(store.node_lng[n])}
+                          for n in snapped[1:-1]],
         },
         "routes": routes,
         "compute_ms": round((time.perf_counter() - t0) * 1000),

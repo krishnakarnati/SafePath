@@ -15,6 +15,7 @@ interface RouteDetailsViewProps {
   onBusinessClick: (b: Business) => void
   selectedBusinessId: string | null
   mapsAvailable: boolean
+  stopLabels?: string[]
 }
 
 const MAX_PLACES = 12
@@ -28,6 +29,7 @@ export function RouteDetailsView({
   onBusinessClick,
   selectedBusinessId,
   mapsAvailable,
+  stopLabels,
 }: RouteDetailsViewProps) {
   const r = group.route
   const places = [...r.businesses].sort((a, b) => Number(b.open === true) - Number(a.open === true))
@@ -66,6 +68,29 @@ export function RouteDetailsView({
           {comfortWords(r.comfort_score)} ({Math.round(r.comfort_score)}/100)
         </Row>
       </ul>
+
+      {r.legs && r.legs.length > 1 && (
+        <div className="mt-4">
+          <h3 className="mb-2 text-[13px] font-semibold tracking-wide text-muted uppercase">Stops in order</h3>
+          <ol className="space-y-2 text-[14px]">
+            {r.legs.map((leg) => (
+              <li key={leg.to_index} className="flex items-start gap-2">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent-soft font-semibold text-accent-strong">
+                  {leg.to_index}
+                </span>
+                <span className="min-w-0">
+                  <span className="block truncate text-fg">{stopLabels?.[leg.to_index] ?? `Stop ${leg.to_index}`}</span>
+                  <span className="text-muted">
+                    {leg.duration_s === 0
+                      ? 'Same walking location'
+                      : `${formatDuration(leg.duration_s)} · ${formatDistance(leg.distance_m)} from ${leg.from_index === 0 ? 'start' : `stop ${leg.from_index}`}`}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
 
       {places.length > 0 && (
         <div className="mt-4">

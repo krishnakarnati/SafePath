@@ -55,6 +55,42 @@ Request:
 
 `departure_time` may be `null` (leave now). Missing weights use defaults.
 
+Optional `waypoints: [{ "lat": 43.4725, "lng": -80.5370 }]` adds up to five
+intermediate stops. Visit order is origin → waypoints in array order → destination.
+Stop order is never optimized, and no waiting time at stops is assumed. Existing
+requests without waypoints keep working. Each location is snapped to the walking
+graph; an invalid intermediate location produces a 422 naming the stop. Adjacent
+stops snapped to the same node contribute a zero-length leg. Round trips are
+supported when at least one stop snaps to another node.
+
+For every route kind, each leg starts at that kind's arrival time at the preceding
+stop. Leg searches retain the router's estimated arrival-time cost model; this is
+not a globally optimal time-dependent itinerary search. The combined path is then
+scored at the exact walking times along it. Repeated street traversals count toward
+distance; each business counts once at its first pass.
+
+`snapped.waypoints` returns the snapped intermediate coordinates in the same order.
+Each route also returns a `legs` array (including for two-point requests):
+
+```json
+{
+  "from_index": 0,
+  "to_index": 1,
+  "segment_start": 0,
+  "segment_end": 12,
+  "distance_m": 850.4,
+  "duration_s": 654,
+  "departure_time": "2026-10-28T23:00:00-04:00",
+  "arrival_time": "2026-10-28T23:10:54-04:00"
+}
+```
+
+Indexes address `[origin, ...waypoints, destination]`. Segment ranges are zero-based,
+start inclusive and end exclusive in the combined route's `segments`. Distances,
+durations and comfort metrics on the route describe the whole journey; rounding
+can cause small differences between a sum of displayed leg values and the total.
+Feedback uses one request ID for the complete journey and does not persist stops.
+
 Time-dependent factors are judged **when the walker reaches each street**, not at departure:
 open businesses, late-night bar activity and darkness are evaluated at departure time plus the
 walking time to that point (1.3 m/s). Routing estimates that time from the walking distance to

@@ -96,6 +96,7 @@ export const ROUTE_KINDS: readonly RouteKind[] = ['fastest', 'balanced', 'comfor
 export interface RouteRequest {
   origin: LatLng
   destination: LatLng
+  waypoints?: LatLng[]
   /** null = leave now */
   departure_time: IsoDateTime | null
   /** Missing weights use defaults. */
@@ -157,6 +158,19 @@ export interface Route {
   main_streets: string[]
   segments: Segment[]
   businesses: Business[]
+  legs?: RouteLeg[]
+}
+
+export interface RouteLeg {
+  from_index: number
+  to_index: number
+  /** Inclusive start and exclusive end in Route.segments. */
+  segment_start: number
+  segment_end: number
+  distance_m: number
+  duration_s: number
+  departure_time: IsoDateTime
+  arrival_time: IsoDateTime
 }
 
 export interface SunTimes {
@@ -169,7 +183,7 @@ export interface RouteResponse {
   departure_time: IsoDateTime
   is_night: boolean
   sun: SunTimes
-  snapped: { origin: LatLng; destination: LatLng }
+  snapped: { origin: LatLng; destination: LatLng; waypoints?: LatLng[] }
   /** Always ordered fastest, balanced, comfort. */
   routes: Route[]
   compute_ms: number
