@@ -541,6 +541,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           <LayerChips
             lighting={layersVis.lighting}
             heatmap={heatmap}
+            zoom={mapZoom}
             businesses={layersVis.businesses}
             theme={mapType === 'satellite' ? 'dark' : resolvedTheme}
           />

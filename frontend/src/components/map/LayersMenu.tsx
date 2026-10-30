@@ -106,7 +106,7 @@ export function LayersMenu({
               {it.key === 'lighting' && value.lighting && (
                 <SwitchRow
                   label="Heatmap"
-                  hint="Darker where there are more lights nearby"
+                  hint="Shows where streetlights are concentrated"
                   on={heatmap}
                   onToggle={() => onHeatmapChange(!heatmap)}
                   nested

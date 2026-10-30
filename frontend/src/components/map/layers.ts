@@ -65,6 +65,18 @@ export const STREET_ZOOM = 15
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x))
 
 /**
+ * How strongly each streetlight style is drawn at this zoom (0 = hidden, 1 = full). The heatmap
+ * fades out while the pole dots and lit circles fade in; the legend uses the same values.
+ */
+export function lightingMix(zoom: number, heatmap: boolean): { heat: number; street: number } {
+  if (!heatmap) return { heat: 0, street: 1 }
+  return {
+    heat: clamp01((STREET_ZOOM + 0.75 - zoom) / 1.5), // 1 up to z14.25, 0 from z15.75
+    street: clamp01(zoom - (STREET_ZOOM - 1)), // 0 up to z14, 1 from z15
+  }
+}
+
+/**
  * Streetlights. Zoomed out, a heatmap shows how many poles are nearby on screen: the colour
  * domain depends only on zoom, never on what is in view, so an area turns darker as you zoom out
  * (more poles per pixel) and lighter as you zoom in. Near street level it fades into what routing uses:
@@ -80,8 +92,7 @@ export function lightingLayers(
   heatmap: boolean,
 ): Layer[] {
   if (!points?.length) return []
-  const heat = heatmap ? clamp01((STREET_ZOOM + 0.75 - zoom) / 1.5) : 0 // 1 up to z14.25, 0 from z15.75
-  const street = heatmap ? clamp01(zoom - (STREET_ZOOM - 1)) : 1 // 0 up to z14, 1 from z15
+  const { heat, street } = lightingMix(zoom, heatmap)
   const layers: Layer[] = []
   if (heat > 0) {
     layers.push(
