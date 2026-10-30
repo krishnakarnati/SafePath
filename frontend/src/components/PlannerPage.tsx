@@ -2,6 +2,8 @@ import type { Layer } from '@deck.gl/core'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
 import type { Business, ConfigResponse, LatLng, LngLat, RouteKind, RouteRequest, Segment, Weights } from '../api/types'
+import { useAccount } from '../hooks/useAccount'
+import { useAccountPreferences } from '../hooks/useAccountPreferences'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
 import { useFetch } from '../hooks/useFetch'
 import { useIsDesktop } from '../hooks/useMediaQuery'
@@ -10,6 +12,8 @@ import { departureIso, type Departure } from '../lib/departure'
 import { formatLatLng } from '../lib/geo'
 import { useMapsAvailable } from '../lib/mapsAvailable'
 import { MAX_TRIP_STOPS, type PlaceValue, type Preset, type TripStop } from '../lib/places'
+import { storedWeights, storeWeights } from '../lib/preferences'
+import { supabase } from '../lib/supabase'
 import { uuid } from '../lib/session'
 import { addStop, moveStop, quickPickTarget, removeStop, routeTripKey, selectedPlaces } from '../lib/tripStops'
 import { groupOf, groupRoutes, type RouteGroup } from '../lib/routeGroups'
@@ -37,7 +41,9 @@ import { MapTypeToggle } from './map/MapTypeToggle'
 import { MapNotice } from './map/MapNotice'
 import { MapView } from './map/MapView'
 import { AboutDialog } from './menu/AboutDialog'
+import { AccountMenu } from './menu/AccountMenu'
 import { AppMenu } from './menu/AppMenu'
+import { DeleteAccountDialog } from './menu/DeleteAccountDialog'
 import { QuickPicks } from './search/QuickPicks'
 import { SearchPill } from './search/SearchPill'
 import { btnSecondary } from './ui/buttons'
@@ -100,7 +106,15 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const [directionsOpen, setDirectionsOpen] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [focusStart, setFocusStart] = useState(false)
-  const [weightsOverride, setWeights] = useState<Weights | null>(null)
+  // Comfort preferences live on this device, and in the account when signed in.
+  const [weightsOverride, setWeightsState] = useState<Weights | null>(storedWeights)
+  const setWeights = useCallback((next: Weights | null) => {
+    setWeightsState(next)
+    storeWeights(next)
+  }, [])
+  const account = useAccount()
+  const syncStatus = useAccountPreferences(supabase, account.user?.id ?? null, weightsOverride, setWeights)
+  const [deleteOpen, setDeleteOpen] = useState(false)
   const [departure, setDeparture] = useState<Departure>({ mode: 'now' })
   // Normal navigation by default: the fastest route is selected; comfort/balanced are options.
   const [selectedKind, setSelectedKind] = useState<RouteKind>('fastest')
@@ -540,6 +554,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   )
 
   const mapTypeToggle = <MapTypeToggle value={mapType} onChange={changeMapType} />
+  const accountMenu = <AccountMenu account={account} syncStatus={syncStatus} onDelete={() => setDeleteOpen(true)} />
 
   const mapOverlays = (
     <>
@@ -579,7 +594,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       {desktop && (pickNotice || lightingNotice || helpNotice) && (
         <div
           className="pointer-events-none absolute top-4 flex flex-col items-center gap-2"
-          style={{ left: leftInset, right: 16 }}
+          style={{ left: leftInset, right: account.available ? 72 : 16 }}
         >
           {pickNotice}
           {lightingNotice}
@@ -663,6 +678,14 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         />
       )}
       <AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} disclaimer={cfg?.disclaimer} attribution={attribution} />
+      {account.available && (
+        <DeleteAccountDialog
+          open={deleteOpen}
+          email={account.user?.email ?? null}
+          onClose={() => setDeleteOpen(false)}
+          onConfirm={account.deleteAccount}
+        />
+      )}
     </>
   )
 
@@ -704,11 +727,15 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         {!directionsOpen && (
           <div
             className="pointer-events-none absolute flex h-12 items-center"
-            style={{ left: PANEL_W + PANEL_GAP * 2, right: PANEL_GAP, top: PANEL_GAP }}
+            style={{ left: PANEL_W + PANEL_GAP * 2, right: PANEL_GAP + (account.available ? 56 : 0), top: PANEL_GAP }}
           >
             <QuickPicks onPick={pickPreset} />
           </div>
         )}
+        {/* Top-right: account (profile picture, or a grey icon to sign in). */}
+        <div className="pointer-events-none absolute flex h-12 items-center" style={{ right: PANEL_GAP, top: PANEL_GAP }}>
+          {accountMenu}
+        </div>
         {dialogs}
       </div>
     )
@@ -746,12 +773,11 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
             {lightingNotice}
             {helpNotice}
           </div>
-          {mapsAvailable && (
-            <div className="flex flex-col items-end gap-2">
-              {layersMenu}
-              {mapTypeToggle}
-            </div>
-          )}
+          <div className="flex flex-col items-end gap-2">
+            {accountMenu}
+            {mapsAvailable && layersMenu}
+            {mapsAvailable && mapTypeToggle}
+          </div>
         </div>
         {!directionsOpen && config.error && (
           <PanelCard className="pointer-events-auto p-4">

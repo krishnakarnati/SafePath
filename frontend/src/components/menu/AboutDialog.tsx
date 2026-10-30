@@ -43,8 +43,12 @@ export function AboutDialog({ open, onClose, disclaimer, attribution }: AboutDia
         <section>
           <h3 className="mb-1 font-semibold">Privacy</h3>
           <p className="text-muted">
-            Your choices stay on this device. Ratings and reports are sent with an anonymous random ID, never your name or
-            location history.
+            Your choices stay on this device. If you sign in, only your comfort preferences are saved to your account. Ratings and
+            reports are sent with an anonymous random ID, never your name, account or location history. See the{' '}
+            <a href="/privacy.html" target="_blank" rel="noopener" className="text-accent-strong underline">
+              privacy policy
+            </a>
+            .
           </p>
         </section>
         <div className="flex justify-end">
