@@ -29,7 +29,7 @@ export function DeleteAccountDialog({
   }
 
   return (
-    <Dialog open={open} onClose={close} title={done ? 'Account deleted' : 'Delete your account?'}>
+    <Dialog open={open} onClose={close} dismissible={!busy} title={done ? 'Account deleted' : 'Delete your account?'}>
       {done ? (
         <div className="space-y-4 text-[15px] leading-relaxed">
           <p className="text-muted">

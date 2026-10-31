@@ -1,5 +1,6 @@
 import type { User } from '@supabase/supabase-js'
 import { useCallback, useEffect, useState } from 'react'
+import { authErrorInUrl } from '../lib/authRedirect'
 import { supabase } from '../lib/supabase'
 
 export interface AccountUser {
@@ -44,20 +45,16 @@ function toAccountUser(user: User | null | undefined): AccountUser | null {
 export function useAccount(): Account {
   const [ready, setReady] = useState(!supabase)
   const [user, setUser] = useState<AccountUser | null>(null)
-  // Google sends people back with ?error=… when they cancel or the app refuses them.
+  // Google sends people back with an error when they cancel or the app refuses them.
   const [error, setError] = useState<string | null>(() => {
-    if (!supabase) return null
-    const params = new URLSearchParams(window.location.search)
-    const denied = params.get('error_description') ?? params.get('error')
-    return denied ? `Sign-in didn't finish: ${denied}` : null
+    const denied = supabase ? authErrorInUrl(window.location.href) : null
+    return denied ? `Sign-in didn't finish: ${denied.message}` : null
   })
 
   useEffect(() => {
     if (!supabase) return
-    const params = new URLSearchParams(window.location.search)
-    if (params.has('error') || params.has('error_description')) {
-      window.history.replaceState(null, '', window.location.pathname + window.location.hash)
-    }
+    const denied = authErrorInUrl(window.location.href)
+    if (denied) window.history.replaceState(null, '', denied.cleanUrl)
     const { data } = supabase.auth.onAuthStateChange((_event, session) => {
       setUser((prev) => {
         const next = toAccountUser(session?.user)

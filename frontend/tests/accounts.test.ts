@@ -4,6 +4,7 @@ import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Weights } from '../src/api/types.ts'
+import { authErrorInUrl } from '../src/lib/authRedirect.ts'
 import { parseWeights, sameWeights } from '../src/lib/preferences.ts'
 
 const DEVICE: Weights = { lighting: 3, businesses: 0, police: 1, bars: 2 }
@@ -22,22 +23,49 @@ test('stored or account weights are used only when they are a full set of 0–3 
   assert.ok(!sameWeights(DEVICE, ACCOUNT))
 })
 
-/** Just enough of the Supabase client for user_preferences: one read, and upserts. */
-function fakeClient(row: { weights: unknown } | null, { failSaves = false } = {}) {
+test('a failed sign-in is read from the query or the fragment and removed from the address', () => {
+  assert.equal(authErrorInUrl('http://localhost/?code=abc'), null)
+  assert.equal(authErrorInUrl('http://localhost/#/study'), null)
+  assert.deepEqual(authErrorInUrl('http://localhost/?error=access_denied&error_description=User+cancelled&keep=1#/study'), {
+    message: 'User cancelled',
+    cleanUrl: '/?keep=1#/study',
+  })
+  assert.deepEqual(authErrorInUrl('http://localhost/#error=access_denied&error_code=403&error_description=Not%20allowed'), {
+    message: 'Not allowed',
+    cleanUrl: '/',
+  })
+})
+
+/**
+ * Just enough of the Supabase client for user_preferences: reads, and upserts that take
+ * `saveDelay` ms. The first `failReads` reads and `failSaves` saves fail.
+ */
+function fakeClient(row: { weights: unknown } | null, { failReads = 0, failSaves = 0, saveDelay = 0 } = {}) {
   const upserts: { user_id: string; weights: unknown }[] = []
+  const state = { row, inFlight: 0, maxInFlight: 0 }
   const client = {
     from: (table: string) => {
       assert.equal(table, 'user_preferences')
       return {
-        select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: row, error: null }) }) }),
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () =>
+              failReads-- > 0 ? { data: null, error: { message: 'offline' } } : { data: state.row, error: null },
+          }),
+        }),
         upsert: async (value: { user_id: string; weights: unknown }) => {
           upserts.push(value)
-          return { error: failSaves ? { message: 'offline' } : null }
+          state.maxInFlight = Math.max(state.maxInFlight, ++state.inFlight)
+          await new Promise((resolve) => setTimeout(resolve, saveDelay))
+          state.inFlight--
+          if (failSaves-- > 0) return { error: { message: 'offline' } }
+          state.row = { weights: value.weights }
+          return { error: null }
         },
       }
     },
   }
-  return { client: client as unknown as SupabaseClient, upserts }
+  return { client: client as unknown as SupabaseClient, upserts, state }
 }
 
 const wait = (ms: number) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)))
@@ -120,7 +148,7 @@ test('account preferences sync', async (t) => {
     })
 
     await t.test('a failed save shows an error and waits for the next change instead of retrying in a loop', async () => {
-      const { client, upserts } = fakeClient({ weights: ACCOUNT }, { failSaves: true })
+      const { client, upserts } = fakeClient({ weights: ACCOUNT }, { failSaves: Infinity })
       const root = await mount(client, USER)
       await act(async () => view.set!(DEVICE))
       await wait(2600)
@@ -129,6 +157,66 @@ test('account preferences sync', async (t) => {
       await act(async () => view.set!({ ...DEVICE, bars: 0 }))
       await wait(1000)
       assert.equal(upserts.length, 2)
+      await act(async () => root.unmount())
+    })
+
+    await t.test('going back to the saved value while a save is running saves it again', async () => {
+      const { client, upserts, state } = fakeClient({ weights: ACCOUNT }, { saveDelay: 1000 })
+      const root = await mount(client, USER)
+      await act(async () => view.set!({ ...ACCOUNT, bars: 3 }))
+      await wait(900)
+      assert.equal(view.status, 'saving')
+      await act(async () => view.set!(ACCOUNT))
+      await wait(2300)
+      assert.deepEqual(
+        upserts.map((u) => u.weights),
+        [{ ...ACCOUNT, bars: 3 }, ACCOUNT],
+      )
+      assert.deepEqual(state.row?.weights, ACCOUNT)
+      assert.deepEqual(view.weights, ACCOUNT)
+      assert.equal(view.status, 'saved')
+      await act(async () => root.unmount())
+    })
+
+    await t.test('saves go one at a time, so the newest choice is the one that stays', async () => {
+      const { client, upserts, state } = fakeClient({ weights: ACCOUNT }, { saveDelay: 1000 })
+      const root = await mount(client, USER)
+      await act(async () => view.set!({ ...ACCOUNT, bars: 1 }))
+      await wait(900)
+      await act(async () => view.set!({ ...ACCOUNT, bars: 2 }))
+      await wait(1100)
+      assert.equal(state.maxInFlight, 1)
+      await wait(1200)
+      assert.equal(upserts.length, 2)
+      assert.equal(state.maxInFlight, 1)
+      assert.deepEqual(state.row?.weights, { ...ACCOUNT, bars: 2 })
+      assert.equal(view.status, 'saved')
+      await act(async () => root.unmount())
+    })
+
+    await t.test('if the first sign-in could not be saved, the next change reads the account and saves', async () => {
+      const { client, upserts, state } = fakeClient(null, { failSaves: 1 })
+      const root = await mount(client, USER)
+      assert.equal(view.status, 'error')
+      await act(async () => view.set!({ ...DEVICE, bars: 0 }))
+      await wait(1000)
+      assert.equal(upserts.length, 2)
+      assert.deepEqual(state.row?.weights, { ...DEVICE, bars: 0 })
+      assert.equal(view.status, 'saved')
+      await act(async () => root.unmount())
+    })
+
+    await t.test('if the account could not be read, it is read again when back online and still wins', async () => {
+      const { client, upserts } = fakeClient({ weights: ACCOUNT }, { failReads: 1 })
+      const root = await mount(client, USER)
+      assert.equal(view.status, 'error')
+      assert.deepEqual(view.weights, DEVICE)
+      await act(async () => window.dispatchEvent(new window.Event('online')))
+      await wait(20)
+      assert.deepEqual(view.weights, ACCOUNT)
+      assert.equal(view.status, 'saved')
+      await wait(1000)
+      assert.equal(upserts.length, 0, 'the device must not be saved over the account')
       await act(async () => root.unmount())
     })
   } finally {

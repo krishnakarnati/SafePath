@@ -12,6 +12,10 @@ const SAVE_DELAY_MS = 800
  * the account win; a first sign-in carries this device's preferences over to the new account.
  * After that, every change is saved (debounced). `null` weights mean the defaults and are stored
  * as `{}`.
+ *
+ * Requests go one at a time and each save sends the latest selection, so an older value can never
+ * land after a newer one. If the account can't be read, it is read again on the next change or
+ * when the browser comes back online, before anything is saved over it.
  */
 export function useAccountPreferences(
   client: SupabaseClient | null,
@@ -20,11 +24,11 @@ export function useAccountPreferences(
   apply: (w: Weights | null) => void,
 ): SyncStatus {
   // Status of the last account operation, tagged with the account it belongs to.
-  const [result, setResult] = useState<{ userId: string; status: SyncStatus; loads: number } | null>(null)
+  const [result, setResult] = useState<{ userId: string; status: SyncStatus } | null>(null)
   const weightsRef = useRef(weights)
   const applyRef = useRef(apply)
-  // What the account holds right now; undefined until the account has been read.
-  const saved = useRef<Weights | null | undefined>(undefined)
+  // Tells the signed-in account's sync about a change; null when signed out.
+  const changed = useRef<(() => void) | null>(null)
 
   useEffect(() => {
     weightsRef.current = weights
@@ -32,57 +36,97 @@ export function useAccountPreferences(
   })
 
   useEffect(() => {
-    saved.current = undefined
     if (!client || !userId) return
-    let cancelled = false
-    const settle = (status: SyncStatus) =>
-      setResult((prev) => ({ userId, status, loads: (prev?.loads ?? 0) + (status === 'saved' ? 1 : 0) }))
-    void (async () => {
+    let stopped = false
+    // What the account holds; undefined until it has been read.
+    let saved: Weights | null | undefined
+    let busy = false
+    // A change came in while a request was running.
+    let again = false
+    let timer: number | undefined
+    const settle = (status: SyncStatus) => {
+      if (!stopped) setResult({ userId, status })
+    }
+    const write = (w: Weights | null) =>
+      client.from('user_preferences').upsert({ user_id: userId, weights: w ?? {}, updated_at: new Date().toISOString() })
+
+    // Returns true when the account's own preferences were applied.
+    const load = async (): Promise<boolean> => {
       const { data, error } = await client.from('user_preferences').select('weights').eq('user_id', userId).maybeSingle()
-      if (cancelled) return
-      if (error) return settle('error')
+      if (stopped) return false
+      if (error) {
+        settle('error')
+        return false
+      }
       if (data) {
-        const fromAccount = parseWeights(data.weights)
-        saved.current = fromAccount
-        applyRef.current(fromAccount)
-        return settle('saved')
+        saved = parseWeights(data.weights)
+        applyRef.current(saved)
+        settle('saved')
+        return true
       }
       const fromDevice = weightsRef.current
-      const { error: saveError } = await client
-        .from('user_preferences')
-        .upsert({ user_id: userId, weights: fromDevice ?? {}, updated_at: new Date().toISOString() })
-      if (cancelled) return
-      if (saveError) return settle('error')
-      saved.current = fromDevice
+      const { error: saveError } = await write(fromDevice)
+      if (stopped) return false
+      if (saveError) {
+        settle('error')
+        return false
+      }
+      saved = fromDevice
       settle('saved')
-    })()
+      return false
+    }
+
+    const run = async () => {
+      if (busy) {
+        again = true
+        return
+      }
+      busy = true
+      try {
+        do {
+          again = false
+          if (saved === undefined) {
+            // Anything chosen before the account was read gives way to what it holds.
+            if (await load()) again = false
+          } else if (sameWeights(weightsRef.current, saved)) {
+            settle('saved')
+          } else {
+            const latest = weightsRef.current
+            settle('saving')
+            const { error } = await write(latest)
+            if (stopped) return
+            if (error) {
+              // Retried when something changes, not in a loop.
+              settle('error')
+            } else {
+              saved = latest
+              again = true // settles, or sends what changed meanwhile
+            }
+          }
+        } while (again && !stopped)
+      } finally {
+        busy = false
+      }
+    }
+
+    const retry = () => void run()
+    changed.current = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(retry, SAVE_DELAY_MS)
+    }
+    window.addEventListener('online', retry)
+    void run()
     return () => {
-      cancelled = true
+      stopped = true
+      window.clearTimeout(timer)
+      window.removeEventListener('online', retry)
+      changed.current = null
     }
   }, [client, userId])
 
-  // `loads` changes once the account has been read, so changes made while it loaded get saved too.
-  // A failed save is retried on the next change, not in a loop.
-  const loads = result?.userId === userId ? result.loads : 0
   useEffect(() => {
-    if (!client || !userId || saved.current === undefined || sameWeights(weights, saved.current)) return
-    let cancelled = false
-    const timer = window.setTimeout(() => {
-      setResult({ userId, status: 'saving', loads })
-      void client
-        .from('user_preferences')
-        .upsert({ user_id: userId, weights: weights ?? {}, updated_at: new Date().toISOString() })
-        .then(({ error }) => {
-          if (cancelled) return
-          if (!error) saved.current = weights
-          setResult({ userId, status: error ? 'error' : 'saved', loads })
-        })
-    }, SAVE_DELAY_MS)
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
-    }
-  }, [client, userId, weights, loads])
+    changed.current?.()
+  }, [weights])
 
   if (!client || !userId) return 'off'
   return result?.userId === userId ? result.status : 'loading'
