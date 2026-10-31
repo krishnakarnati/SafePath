@@ -19,7 +19,7 @@ const THEMES: { key: ThemePreference; label: string }[] = [
   { key: 'dark', label: 'Dark' },
 ]
 
-/** The ⋯ menu: theme, user-study mode, About & data sources. */
+/** The ⋯ menu: theme, user-study mode, About & data sources, privacy and terms. */
 export function AppMenu({ theme, onTheme, onAbout, showStudyLink = true, showPlannerLink = false }: AppMenuProps) {
   return (
     <Popover
@@ -80,6 +80,14 @@ export function AppMenu({ theme, onTheme, onAbout, showStudyLink = true, showPla
             >
               About &amp; data sources
             </button>
+            <div className="flex gap-1 px-1">
+              <a href="/privacy.html" target="_blank" rel="noopener" className={`${menuItem} w-auto text-[13px] text-muted`}>
+                Privacy
+              </a>
+              <a href="/terms.html" target="_blank" rel="noopener" className={`${menuItem} w-auto text-[13px] text-muted`}>
+                Terms
+              </a>
+            </div>
           </div>
           {env.useMock && <p className="px-3 pb-1 text-[12px] text-warn">Using mock data (VITE_USE_MOCK)</p>}
         </div>

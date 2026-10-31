@@ -33,6 +33,20 @@ npm install && npm run dev
 
 `VITE_USE_MOCK=true npm run dev` runs the frontend against built-in fixtures without the backend.
 
+### Optional accounts (Google sign-in)
+
+Accounts only keep comfort preferences across devices; everything works signed out. Sign-in uses
+Supabase Auth with Google, and the browser can reach only `profiles`, `user_preferences` and `user_zones`,
+each limited to its owner by row-level security.
+
+1. Apply both files in [`supabase/migrations/`](supabase/migrations/), in order, to the Supabase project.
+2. Google Cloud OAuth client (Web): JavaScript origin `http://localhost:5173`, redirect URI
+   `https://<project-ref>.supabase.co/auth/v1/callback`. Paste its ID and secret into Supabase → Authentication → Providers → Google.
+3. Supabase → Authentication → URL Configuration: Site URL `http://localhost:5173`, redirect URL `http://localhost:5173/**`.
+4. `frontend/.env.local`: set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` (never the secret key).
+
+The privacy policy and terms are static pages in [`frontend/public/`](frontend/public/) (`/privacy.html`, `/terms.html`).
+
 ## Architecture
 
 Data is scored offline into a per-segment feature store. At request time the router applies the
