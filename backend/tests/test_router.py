@@ -34,6 +34,20 @@ def test_shorter_path_wins_in_daytime(store):
     assert r["comfort"]["reason"] == "The fastest route already scores best for your settings."
 
 
+def test_routes_avoid_buildings_at_night_until_building_hours_are_known():
+    # A–B runs through a building (OSM highway=corridor) that may be locked at night (#11).
+    store = make_store(highway=["corridor", "footway", "footway"])
+    for kind, route in kinds(router.plan(store, A, B, FRIDAY_23, WEIGHTS)).items():
+        assert route["distance_m"] == pytest.approx(700), kind
+    assert kinds(router.plan(store, A, B, FRIDAY_13, WEIGHTS))["fastest"]["distance_m"] == pytest.approx(200)
+
+
+def test_a_building_is_still_used_at_night_when_there_is_no_way_around():
+    store = make_store(highway=["corridor", "corridor", "corridor"])
+    r = kinds(router.plan(store, A, B, FRIDAY_23, WEIGHTS))
+    assert r["fastest"]["distance_m"] == pytest.approx(200)
+
+
 def test_route_shape(store):
     result = router.plan(store, A, B, FRIDAY_23, WEIGHTS)
     assert [r["kind"] for r in result["routes"]] == ["fastest", "balanced", "comfort"]

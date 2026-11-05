@@ -24,6 +24,7 @@ from .config import (
     DEFAULT_WEIGHTS,
     DISCLAIMER,
     FACTOR_KEYS,
+    LOCKED_INDOOR_FACTOR,
     MAX_SNAP_DISTANCE_M,
     REPORT_WEIGHT,
     SERVICE_AREA_NAME,
@@ -159,6 +160,15 @@ def eta_estimate(store: FeatureStore, dist_from_start: np.ndarray) -> np.ndarray
     near_end = np.minimum(dist_from_start[store.seg_u], dist_from_start[store.seg_v])
     eta = (near_end + store.length / 2) / WALK_SPEED_MPS
     return np.where(np.isfinite(eta), eta, 0.0)
+
+
+def lock_buildings(store: FeatureStore, cost: np.ndarray, night: np.ndarray) -> np.ndarray:
+    """Indoor corridors reached after dark cost far more, as their buildings may be locked.
+
+    Temporary rule (#11): every building counts as closed at night until real building hours are
+    known (#30), when this should ask whether each building is open at that moment instead.
+    """
+    return np.where(store.indoor & night, cost * LOCKED_INDOOR_FACTOR, cost)
 
 
 def _weights(user: dict[str, float], kind: str) -> dict[str, float]:
@@ -425,6 +435,8 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
         fast_legs.append((fast_nodes, dist, hops))
 
     routes = []
+    # Each leg of the route found first (fastest): a known path that bounds the later searches.
+    known_hops: dict[int, np.ndarray] = {}
     for kind in KINDS:
         nodes = [src]
         elapsed, total_cost = 0.0, 0.0
@@ -433,12 +445,21 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
             leg_when = at_elapsed(when, elapsed)
             cost = store.length
             path = fast_nodes
-            if kind != "fastest" and len(fast_nodes) > 1:
-                penalties = segment_state(store, None, eta_estimate(store, dist), departure_info(leg_when)).penalties
-                cost = scoring.edge_costs(store.length, penalties, _weights(user_w, kind))
-                limit = float(cost[fastest_hops].sum()) * (1 + 1e-9) + 1e-6
+            if kind == "fastest":
+                # Walk around buildings that may be locked when the walker gets there.
+                if store.indoor[fastest_hops].any():
+                    _, night = moments(departure_info(leg_when), eta_estimate(store, dist))
+                    if night[fastest_hops[store.indoor[fastest_hops]]].any():
+                        cost = lock_buildings(store, store.length, night)
+                        path, _ = shortest_path(store, snapped[index], snapped[index + 1], cost)
+            elif len(fast_nodes) > 1:
+                state = segment_state(store, None, eta_estimate(store, dist), departure_info(leg_when))
+                cost = scoring.edge_costs(store.length, state.penalties, _weights(user_w, kind))
+                cost = lock_buildings(store, cost, state.night)
+                limit = float(cost[known_hops.get(index, fastest_hops)].sum()) * (1 + 1e-9) + 1e-6
                 path, _ = shortest_path(store, snapped[index], snapped[index + 1], cost, limit)
             idx = np.array([i for i, _ in _path_segments(store, path)], dtype=int)
+            known_hops.setdefault(index, idx)
             length = float(store.length[idx].sum())
             duration = length / WALK_SPEED_MPS
             total_cost += float(cost[idx].sum())

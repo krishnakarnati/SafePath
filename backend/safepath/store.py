@@ -21,7 +21,15 @@ from scipy.sparse import csgraph
 from scipy.spatial import cKDTree
 
 from . import opening_hours as oh
-from .config import DATA_SOURCE, DATABASE_URL, FEATURE_ARRAYS_PATH, FEATURE_STORE_PATH, HELP_EXCLUDE, UTM_EPSG
+from .config import (
+    DATA_SOURCE,
+    DATABASE_URL,
+    FEATURE_ARRAYS_PATH,
+    FEATURE_STORE_PATH,
+    HELP_EXCLUDE,
+    INDOOR_HIGHWAYS,
+    UTM_EPSG,
+)
 
 _to_utm = Transformer.from_crs(4326, UTM_EPSG, always_xy=True).transform
 
@@ -63,6 +71,7 @@ class FeatureStore:
     graph: sparse.csr_matrix = field(init=False)
     graph_edge: np.ndarray = field(init=False)      # CSR entry → segment index
     routable_nodes: np.ndarray = field(init=False)
+    indoor: np.ndarray = field(init=False)          # segment is inside a building
     poi_kind: np.ndarray = field(init=False)
     poi_slots: np.ndarray = field(init=False)       # (P, 672) bool
     poi_hours_known: np.ndarray = field(init=False)
@@ -93,6 +102,8 @@ class FeatureStore:
         main = np.argmax(np.bincount(labels))
         self.routable_nodes = np.flatnonzero(labels == main)
         self.node_tree = cKDTree(self.node_xy[self.routable_nodes])
+
+        self.indoor = np.array([h in INDOOR_HIGHWAYS for h in self.highway], dtype=bool)
 
         self.poi_kind = np.array([p["kind"] for p in self.pois], dtype=object)
         # The build already drops these; doing it again here means a feature store built before an
