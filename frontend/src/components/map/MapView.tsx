@@ -33,6 +33,20 @@ interface MapViewProps {
   children?: ReactNode
 }
 
+/** The map's zoom events can miss a programmatic change, so re-read the real zoom whenever it settles. */
+function ZoomSync({ onChange }: { onChange: (zoom: number) => void }) {
+  const map = useMap()
+  useEffect(() => {
+    if (!map) return
+    const listener = map.addListener('idle', () => {
+      const zoom = map.getZoom()
+      if (zoom !== undefined) onChange(zoom)
+    })
+    return () => listener.remove()
+  }, [map, onChange])
+  return null
+}
+
 function PanTo({ target }: { target: { key: string; position: LatLng } | null | undefined }) {
   const map = useMap()
   const positionRef = useRef(target?.position)
@@ -170,6 +184,7 @@ export function MapView({
           <DeckOverlay layers={layers} onObjectClick={markObjectClick} />
           <FitBounds fitKey={fitKey} points={fitPoints} padding={fitPadding} />
           <PanTo target={panTo} />
+          {onZoomChange && <ZoomSync onChange={onZoomChange} />}
           {stops ? (
             stops.map((stop) =>
               stop.label !== 'Start' && stops.filter((s) => s.label !== 'Start').length === 1 ? (

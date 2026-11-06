@@ -27,7 +27,7 @@ export function BusinessRow({ business, selected, onClick }: { business: Busines
       ) : (
         <span
           aria-hidden="true"
-          className={`h-2.5 w-2.5 shrink-0 rounded-full ${business.open === true ? 'bg-[#7c5cff] ring-1 ring-white' : 'bg-slate-400/50'}`}
+          className={`h-2.5 w-2.5 shrink-0 rounded-full ${business.open === true ? 'bg-[#be1893] ring-1 ring-white' : 'bg-slate-400/50'}`}
         />
       )}
       <span className="min-w-0 flex-1">

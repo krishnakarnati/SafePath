@@ -79,7 +79,7 @@ stops is assumed. Your existing feature store works without a data rebuild.
 - **Details**: why, main streets, near-streetlights share, open businesses, comfort score, places
   along the way (tap for live Google details), "Rate this route". Tap a coloured part of the route to
   report a problem there.
-- **Map**: Layers button (Streetlights, Open businesses), my location and zoom (bottom right).
+- **Map**: Layers button (Streetlights, Open businesses, Police & hospitals), my location and zoom (bottom right). Open businesses: zoomed out, a magenta glow shows the streets with the most places open; up close, open places are storefront badges and closed or unknown-hours ones are small grey dots.
 - **⋯ menu**: theme, user study mode (`/#/study`, or `/study` with SPA fallback), About & data sources.
 
 ## Code map

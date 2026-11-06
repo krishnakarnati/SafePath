@@ -34,7 +34,14 @@ import { storedMapType, storeMapType, type MapType } from '../lib/mapType'
 import { PanelCard } from './layout/PanelCard'
 import { Attribution } from './map/Attribution'
 import { LayerChips } from './map/LayerChips'
-import { businessesLayer, helpLayer, lightingLayers, plannerRouteLayers, studyAreaLayer } from './map/layers'
+import {
+  businessDensityLayer,
+  businessesLayer,
+  helpLayer,
+  lightingLayers,
+  plannerRouteLayers,
+  studyAreaLayer,
+} from './map/layers'
 import { LayersMenu, type LayerVisibility } from './map/LayersMenu'
 import { MapControls } from './map/MapControls'
 import { MapTypeToggle } from './map/MapTypeToggle'
@@ -312,6 +319,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const shownHelp: Business[] = (layersVis.help ? (helpLayerData.data?.places ?? routeHelp) : routeHelp) ?? NO_BUSINESSES
   const resolvedTheme = theme.resolved
   const selectedPrimary = selectedGroup?.primary ?? selectedKind
+  // Satellite imagery is dark whatever the theme.
+  const overlayTheme = mapType === 'satellite' ? 'dark' : resolvedTheme
   const layers = useMemo(() => {
     const out: (Layer | null)[] = [studyAreaLayer(cfg?.study_area, resolvedTheme)]
     if (layersVis.lighting && lighting.data) {
@@ -325,6 +334,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         ),
       )
     }
+    // The glow is for browsing the layer; a route's own places don't need it.
+    if (layersVis.businesses) out.push(businessDensityLayer(shownBusinesses, overlayTheme, mapZoom))
     if (routeData) {
       out.push(
         ...plannerRouteLayers({
@@ -337,12 +348,14 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         }),
       )
     }
-    out.push(...businessesLayer(shownBusinesses, onBusinessClick, business?.id ?? null, resolvedTheme))
+    out.push(...businessesLayer(shownBusinesses, onBusinessClick, business?.id ?? null, overlayTheme, mapZoom))
     out.push(...helpLayer(shownHelp, onBusinessClick, business?.id ?? null, resolvedTheme))
     return out.filter((l): l is Layer => l !== null)
   }, [
     cfg,
     layersVis.lighting,
+    layersVis.businesses,
+    overlayTheme,
     lighting.data,
     mapZoom,
     heatmap,

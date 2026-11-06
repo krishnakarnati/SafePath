@@ -3,6 +3,13 @@ import { HeatmapLayer } from '@deck.gl/aggregation-layers'
 import type { Color, Layer, PickingInfo } from '@deck.gl/core'
 import { GeoJsonLayer, IconLayer, PathLayer, ScatterplotLayer, TextLayer } from '@deck.gl/layers'
 import type { AreaFeature, Business, LngLat, Route, RouteKind, Segment } from '../../api/types'
+import {
+  BUSINESS_BADGE_PX,
+  BUSINESS_BADGE_ZOOM,
+  BUSINESS_CLOSED_ZOOM,
+  OPEN_BADGE_URL,
+  splitBadges,
+} from '../../lib/businessMarkers'
 import { scoreColor } from '../../lib/colors'
 import { helpIconUrl } from '../../lib/helpIcons'
 import { pointAlong } from '../../lib/geo'
@@ -156,39 +163,120 @@ function lightDensityDomain(zoom: number): [number, number] {
 
 // --- Businesses ------------------------------------------------------------
 
+const OPEN_COLOR: Color = [190, 24, 147, 255]
+const closedColor = (theme: Theme): Color => (theme === 'dark' ? [172, 180, 192, 235] : [107, 114, 128, 235])
+
+/** Density of open places, few → many. On a dark map more reads brighter, as with streetlights. */
+export const BUSINESS_DENSITY_COLORS: Record<Theme, Color[]> = {
+  light: [
+    [244, 170, 220, 60],
+    [236, 120, 196, 110],
+    [222, 70, 170, 150],
+    [190, 24, 147, 185],
+    [150, 12, 118, 210],
+    [105, 6, 90, 230],
+  ],
+  dark: [
+    [150, 30, 120, 60],
+    [190, 40, 150, 110],
+    [225, 60, 175, 150],
+    [245, 95, 195, 185],
+    [252, 140, 215, 210],
+    [255, 190, 235, 230],
+  ],
+}
+
+/**
+ * Zoomed out, a tight magenta glow shows which streets have the most places open. Kept narrow so it
+ * doesn't cover the streetlight heatmap. Drawn under the routes, and gone once badges take over.
+ */
+export function businessDensityLayer(businesses: Business[], theme: Theme, zoom: number): Layer | null {
+  if (zoom >= BUSINESS_BADGE_ZOOM) return null
+  const open = businesses.filter((b) => b.open === true)
+  if (!open.length) return null
+  const widen = 2 ** (0.5 * (14 - Math.min(16, Math.max(9, zoom))))
+  return new HeatmapLayer<Business>({
+    id: 'business-density',
+    data: open,
+    getPosition: (b) => [b.lng, b.lat],
+    radiusPixels: 20,
+    opacity: 0.8,
+    threshold: 0.03,
+    colorDomain: [0.02 * widen, 0.45 * widen],
+    colorRange: BUSINESS_DENSITY_COLORS[theme],
+    debounceTimeout: 150,
+    pickable: false,
+  })
+}
+
+function businessDots(
+  id: string,
+  data: Business[],
+  radius: number,
+  outline: number,
+  fill: Color,
+  onClick: (b: Business) => void,
+): Layer {
+  return new ScatterplotLayer<Business>({
+    id,
+    data,
+    getPosition: (b) => [b.lng, b.lat],
+    getRadius: radius,
+    radiusUnits: 'pixels',
+    getFillColor: fill,
+    getLineColor: [255, 255, 255, 255],
+    getLineWidth: outline,
+    lineWidthUnits: 'pixels',
+    stroked: outline > 0,
+    pickable: true,
+    autoHighlight: true,
+    highlightColor: [255, 255, 255, 120],
+    onClick: (info: PickingInfo<Business>) => {
+      if (info.object) onClick(info.object)
+    },
+  })
+}
+
+/** Open places get bolder as you zoom in; closed or unknown ones stay small and only appear up close. */
 export function businessesLayer(
   businesses: Business[],
   onClick: (b: Business) => void,
   selectedId: string | null,
   theme: Theme,
+  zoom: number,
 ): Layer[] {
   if (!businesses.length) return []
-  // Draw closed/unknown first so open ones sit on top.
-  const sorted = [...businesses].sort((a, b) => Number(a.open === true) - Number(b.open === true))
-  const layers: Layer[] = [
-    new ScatterplotLayer<Business>({
-      id: 'businesses',
-      data: sorted,
-      getPosition: (b) => [b.lng, b.lat],
-      // Metres with pixel clamps: tiny dots across the region, normal markers at street level.
-      getRadius: (b) => (b.open === true ? 12 : 8),
-      radiusUnits: 'meters',
-      radiusMinPixels: 1.5,
-      radiusMaxPixels: 6,
-      getFillColor: (b) => (b.open === true ? [124, 92, 255, 255] : theme === 'dark' ? [148, 163, 184, 90] : [100, 116, 139, 80]),
-      getLineColor: (b) => (b.open === true ? [255, 255, 255, 255] : [255, 255, 255, 60]),
-      getLineWidth: (b) => (b.open === true ? 1 : 0),
-      lineWidthUnits: 'pixels',
-      stroked: true,
-      pickable: true,
-      autoHighlight: true,
-      highlightColor: [255, 255, 255, 120],
-      onClick: (info: PickingInfo<Business>) => {
-        if (info.object) onClick(info.object)
-      },
-      updateTriggers: { getFillColor: theme },
-    }),
-  ]
+  const open = businesses.filter((b) => b.open === true)
+  const closed = businesses.filter((b) => b.open !== true)
+  const badgeZoom = zoom >= BUSINESS_BADGE_ZOOM
+  const layers: Layer[] = []
+  if (zoom >= BUSINESS_CLOSED_ZOOM && closed.length) {
+    layers.push(businessDots('businesses-closed', closed, 3, 1, closedColor(theme), onClick))
+  }
+  if (badgeZoom) {
+    const { badges, dots } = splitBadges(open, zoom)
+    layers.push(businessDots('businesses-open-dots', dots, 4, 1, OPEN_COLOR, onClick))
+    layers.push(
+      new IconLayer<Business>({
+        id: 'businesses-open-badges',
+        data: badges,
+        getPosition: (b) => [b.lng, b.lat],
+        getIcon: () => ({ id: 'open', url: OPEN_BADGE_URL, width: 64, height: 64 }),
+        getSize: BUSINESS_BADGE_PX,
+        sizeUnits: 'pixels',
+        pickable: true,
+        autoHighlight: true,
+        highlightColor: [255, 255, 255, 90],
+        onClick: (info: PickingInfo<Business>) => {
+          if (info.object) onClick(info.object)
+        },
+      }),
+    )
+  } else {
+    const radius = zoom >= BUSINESS_CLOSED_ZOOM ? 5 : zoom >= 13 ? 3 : 1.5
+    const outline = zoom >= BUSINESS_CLOSED_ZOOM ? 1.5 : zoom >= 13 ? 1 : 0
+    layers.push(businessDots('businesses-open', open, radius, outline, OPEN_COLOR, onClick))
+  }
   const selected = selectedId ? businesses.find((b) => b.id === selectedId) : undefined
   if (selected) {
     layers.push(
@@ -196,7 +284,7 @@ export function businessesLayer(
         id: 'business-selected',
         data: [selected],
         getPosition: (b) => [b.lng, b.lat],
-        getRadius: 12,
+        getRadius: badgeZoom ? 16 : 12,
         radiusUnits: 'pixels',
         filled: false,
         stroked: true,
