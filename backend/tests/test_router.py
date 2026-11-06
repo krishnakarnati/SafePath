@@ -5,8 +5,9 @@ import pytest
 
 from safepath import router
 from safepath.config import TZ, WALK_SPEED_MPS
+from safepath.store import FeatureStore
 
-from .conftest import A, B, make_store
+from .conftest import ALWAYS_OPEN, LAT0, LNG0, A, B, make_store
 
 FRIDAY_23 = datetime(2026, 11, 13, 23, 0, tzinfo=TZ)
 FRIDAY_13 = datetime(2026, 11, 13, 13, 0, tzinfo=TZ)
@@ -73,6 +74,59 @@ def test_even_a_very_short_locked_corridor_is_walked_around():
     store.length[0] = 0.5
     for kind, route in kinds(router.plan(store, A, B, FRIDAY_23, WEIGHTS)).items():
         assert route["distance_m"] == pytest.approx(700), kind
+
+
+def _detour_store(detours: int) -> FeatureStore:
+    """A–B: 100 m outdoors with no shops. Plus ``detours`` shop-lined footways A–Dk (300 m, 301 m,
+    …) that each end in a 1 m corridor Dk–B, so comfort prefers every detour over A–B."""
+    lng = [LNG0, LNG0 + 100 / 80_800] + [LNG0 + 50 / 80_800] * detours
+    lat = [LAT0, LAT0] + [LAT0 + (150 + 10 * k) / 111_000 for k in range(detours)]
+    seg_u = [0] + [0] * detours + [2 + k for k in range(detours)]
+    seg_v = [1] + [2 + k for k in range(detours)] + [1] * detours
+    pois = [{"id": f"node/{n}", "kind": "business", "category": "shop:convenience", "name": f"Shop {n}",
+             "lat": lat[2 + n // 7], "lng": lng[2], "opening_hours": "24/7", "slots": ALWAYS_OPEN}
+            for n in range(7 * detours)]
+    links = [(1 + n // 7, n, 5.0) for n in range(7 * detours)]
+    coords = [c for u, v in zip(seg_u, seg_v) for c in ([lng[u], lat[u]], [lng[v], lat[v]])]
+    n_seg = len(seg_u)
+    poly = {"type": "Feature", "properties": {}, "geometry": {"type": "Polygon", "coordinates": [
+        [[LNG0 - 0.01, LAT0 - 0.01], [LNG0 + 0.01, LAT0 - 0.01], [LNG0 + 0.01, LAT0 + 0.01],
+         [LNG0 - 0.01, LAT0 + 0.01], [LNG0 - 0.01, LAT0 - 0.01]]]}}
+    return FeatureStore(
+        meta={"built_at": "test", "counts": {}}, study_area=poly,
+        bounds={"west": LNG0 - 0.01, "south": LAT0 - 0.01, "east": LNG0 + 0.01, "north": LAT0 + 0.01},
+        node_osm_id=np.arange(1, len(lng) + 1), node_lng=np.array(lng), node_lat=np.array(lat),
+        seg_u=np.array(seg_u), seg_v=np.array(seg_v),
+        length=np.array([100.0] + [300.0 + k for k in range(detours)] + [1.0] * detours),
+        name=[None] * n_seg, highway=["path"] + ["footway"] * detours + ["corridor"] * detours,
+        lit_fraction=np.ones(n_seg), help_dist=np.full(n_seg, 1e5),
+        coord_offsets=np.arange(0, 2 * n_seg + 1, 2), coords=np.array(coords),
+        pois=pois, links=np.array(links, dtype=float),
+        lamp_lnglat=np.zeros((0, 2)), lamp_source=[],
+    )
+
+
+def test_many_detours_into_locked_buildings_still_end_on_the_way_around():
+    # Leaving 200 s before dusk, each detour reaches its corridor after dark, which only shows once
+    # the detour is tried. More detours than the search retries must still end on A–B outdoors.
+    store = _detour_store(9)
+    dusk = router.sun_times(FRIDAY_13.date())["dusk"]
+    start = dusk - timedelta(seconds=200)
+    r = router.plan(store, (LAT0, LNG0), (LAT0, LNG0 + 100 / 80_800), start,
+                    {"lighting": 0, "businesses": 3, "police": 0, "bars": 0})
+    for route in r["routes"]:
+        assert not _uses_corridor(route, store), route["kind"]
+        assert route["distance_m"] == pytest.approx(100), route["kind"]
+
+
+def test_out_of_retries_with_no_way_outdoors_still_gives_a_route():
+    store = _detour_store(9)
+    store.indoor[0] = True  # A–B is indoors too
+    dusk = router.sun_times(FRIDAY_13.date())["dusk"]
+    r = kinds(router.plan(store, (LAT0, LNG0), (LAT0, LNG0 + 100 / 80_800), dusk - timedelta(seconds=200),
+                          {"lighting": 0, "businesses": 3, "police": 0, "bars": 0}))
+    assert r["fastest"]["distance_m"] == pytest.approx(100)  # all walked before dusk
+    assert r["comfort"]["distance_m"] == pytest.approx(301)  # as little indoors as possible
 
 
 def test_a_building_is_still_used_at_night_when_there_is_no_way_around():

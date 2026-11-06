@@ -199,8 +199,9 @@ def route_around_buildings(store: FeatureStore, source: int, target: int, cost: 
 
     Locked segments are left out of the graph, and the chosen path is checked against when the
     walker really gets to each building; any it reaches in the dark is locked too and the search
-    runs again. Only when no path avoids them does the route go through, as little indoors as
-    possible (e.g. the start is inside a building).
+    runs again. If that keeps finding new ones, the route keeps out of every building instead.
+    Only when no path avoids them does the route go through, as little indoors as possible (e.g.
+    the start is inside a building).
     """
     locked = locked.copy()
     for _ in range(max_passes):
@@ -212,13 +213,20 @@ def route_around_buildings(store: FeatureStore, source: int, target: int, cost: 
             if np.isfinite(limit):  # the known path is within the limit, so search without one
                 known_hops = None
                 continue
-            break  # no way around
+            break  # no way around the buildings locked so far
         hops = np.array([i for i, _ in _path_segments(store, path)], dtype=int)
         late = _locked_on_path(store, hops, dep)
         late = late[~locked[late]]
         if not len(late):
             return path
         locked[late] = True
+    else:
+        # Out of passes, which doesn't mean there's no way around: try one that stays outdoors.
+        try:
+            path, _ = shortest_path(store, source, target, np.where(store.indoor, np.inf, cost))
+            return path
+        except OutsideStudyArea:
+            locked = store.indoor  # which buildings are open is unclear, so count them all
     path, _ = shortest_path(store, source, target, np.where(locked, cost * LOCKED_INDOOR_FACTOR, cost))
     return path
 
