@@ -17,8 +17,15 @@ from safepath.store import load_from_file
 FEATURE_TABLES = ["segment_pois", "segments", "walk_nodes", "pois", "streetlights"]
 
 
+def _env_flag(name: str) -> bool:
+    value = os.getenv(name, "").strip().lower()
+    return value in {"1", "true", "yes", "on"}
+
+
 def validate_feature_counts(current_counts: dict[str, int], new_counts: dict[str, int]) -> None:
     """Refuse a refresh that would sharply reduce the built feature store."""
+    if _env_flag("SAFEPATH_ALLOW_LARGE_DATA_DROP"):
+        return
     for key, minimum_ratio in {"segments": 0.8, "pois": 0.8, "lamps": 0.8}.items():
         previous = int((current_counts or {}).get(key, 0) or 0)
         if previous <= 0:

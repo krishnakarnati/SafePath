@@ -181,6 +181,11 @@ def fetch_kitchener_streetlights():
             page = _fetch_arcgis_page(url, params)
             page_features = page.get("features", [])
             if not page_features:
+                if page.get("exceededTransferLimit"):
+                    raise RuntimeError(
+                        f"{layer}: empty page while exceededTransferLimit is true at offset {offset}; "
+                        "refusing to keep a partial data set."
+                    )
                 break
             for f in page_features:
                 g = f.get("geometry") or {}

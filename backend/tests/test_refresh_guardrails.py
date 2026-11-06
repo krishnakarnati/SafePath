@@ -14,6 +14,7 @@ def test_overpass_rejects_timeout_remarks(monkeypatch):
             return {"remark": "Query timed out. Partial data returned", "elements": []}
 
     monkeypatch.setattr(fetch.requests, "post", lambda *args, **kwargs: FakeResponse())
+    monkeypatch.setattr(fetch.time, "sleep", lambda *_args, **_kwargs: None)
 
     with pytest.raises(RuntimeError, match="remark|timeout|partial data"):
         fetch.overpass("node(1);")
