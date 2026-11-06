@@ -8,6 +8,7 @@ interface AppMenuProps {
   theme: ThemePreference
   onTheme: (t: ThemePreference) => void
   onAbout: () => void
+  onAvoidPlaces?: () => void
   /** Hide the link to the mode we're already in. */
   showStudyLink?: boolean
   showPlannerLink?: boolean
@@ -20,7 +21,7 @@ const THEMES: { key: ThemePreference; label: string }[] = [
 ]
 
 /** The ⋯ menu: theme, user-study mode, About & data sources, privacy and terms. */
-export function AppMenu({ theme, onTheme, onAbout, showStudyLink = true, showPlannerLink = false }: AppMenuProps) {
+export function AppMenu({ theme, onTheme, onAbout, onAvoidPlaces, showStudyLink = true, showPlannerLink = false }: AppMenuProps) {
   return (
     <Popover
       label="Menu"
@@ -60,6 +61,18 @@ export function AppMenu({ theme, onTheme, onAbout, showStudyLink = true, showPla
             ))}
           </div>
           <div className="border-t border-line pt-1">
+            {onAvoidPlaces && (
+              <button
+                type="button"
+                className={menuItem}
+                onClick={() => {
+                  close()
+                  onAvoidPlaces()
+                }}
+              >
+                Places to avoid
+              </button>
+            )}
             {showStudyLink && (
               <a href="#/study" className={menuItem} onClick={close}>
                 User study mode

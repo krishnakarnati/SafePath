@@ -31,7 +31,7 @@ from .config import (
     WALK_SPEED_MPS,
 )
 from .config import THRESHOLDS as T
-from .store import FeatureStore
+from .store import FeatureStore, _to_utm
 
 KINDS = ("fastest", "balanced", "comfort")
 _LOCATION = LocationInfo("Waterloo", "Canada", "America/Toronto", CITY_LAT, CITY_LNG)
@@ -390,10 +390,14 @@ class RouteCache:
 
 def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[float, float],
          departure: datetime | None, weights: dict[str, float],
-         waypoints: list[tuple[float, float]] | None = None) -> dict:
+         waypoints: list[tuple[float, float]] | None = None,
+         avoid_places: list[tuple[float, float]] | None = None) -> dict:
     t0 = time.perf_counter()
     when = local_time(departure)
     waypoints = waypoints or []
+    avoid_places = avoid_places or []
+    if len(avoid_places) > 20:
+        raise ValueError("A maximum of 20 places can be avoided.")
     if len(waypoints) > 5:
         raise ValueError("A trip supports at most 5 intermediate stops.")
     points = [origin, *waypoints, destination]
@@ -424,19 +428,50 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
         hops = np.array([i for i, _ in _path_segments(store, fast_nodes)], dtype=int)
         fast_legs.append((fast_nodes, dist, hops))
 
+    # Exclude complete street geometries, not merely their nodes or midpoints.
+    # A one-metre margin covers projection/coordinate rounding at the 200 m boundary.
+    blocked = store.avoided_segments(avoid_places, 201.0)
+    avoided_legs = []
+    avoidance_failed = False
+    if avoid_places:
+        x, y = _to_utm([p[1] for p in avoid_places], [p[0] for p in avoid_places])
+        avoid_xy = np.column_stack([x, y])
+        avoid_xy = avoid_xy[np.isfinite(avoid_xy).all(axis=1)]
+        # Include original locations as well as snapped nodes and duplicate stops.
+        px, py = _to_utm([p[1] for p in points], [p[0] for p in points])
+        endpoints = np.vstack([store.node_xy[snapped], np.column_stack([px, py])])
+        avoidance_failed = bool(np.any(np.linalg.norm(endpoints[:, None] - avoid_xy[None, :], axis=2) <= 201.0))
+    for start, end, (_fast_nodes, _, hops) in zip(snapped, snapped[1:], fast_legs):
+        if avoidance_failed:
+            break
+        try:
+            if blocked[hops].any():
+                path, _ = shortest_path(store, start, end, np.where(blocked, np.inf, store.length))
+                hops = np.array([i for i, _ in _path_segments(store, path)], dtype=int)
+            avoided_legs.append(hops)
+        except OutsideStudyArea:
+            avoidance_failed = True
+            break
+
+    unavailable = []
     routes = []
     for kind in KINDS:
+        if kind != "fastest" and avoidance_failed:
+            unavailable.append({"kind": kind, "reason": "No walking route can keep 200 m from all your avoided places. "
+                                "A start, destination or stop may be inside an avoided area. Edit your places to avoid or choose different stops."})
+            continue
         nodes = [src]
         elapsed, total_cost = 0.0, 0.0
         legs = []
-        for index, (fast_nodes, dist, fastest_hops) in enumerate(fast_legs):
+        for index, (fast_nodes, dist, _fastest_hops) in enumerate(fast_legs):
             leg_when = at_elapsed(when, elapsed)
             cost = store.length
             path = fast_nodes
             if kind != "fastest" and len(fast_nodes) > 1:
                 penalties = segment_state(store, None, eta_estimate(store, dist), departure_info(leg_when)).penalties
                 cost = scoring.edge_costs(store.length, penalties, _weights(user_w, kind))
-                limit = float(cost[fastest_hops].sum()) * (1 + 1e-9) + 1e-6
+                cost = np.where(blocked, np.inf, cost)
+                limit = float(cost[avoided_legs[index]].sum()) * (1 + 1e-9) + 1e-6
                 path, _ = shortest_path(store, snapped[index], snapped[index + 1], cost, limit)
             idx = np.array([i for i, _ in _path_segments(store, path)], dtype=int)
             length = float(store.length[idx].sum())
@@ -481,6 +516,8 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
                           for n in snapped[1:-1]],
         },
         "routes": routes,
+        "unavailable_routes": unavailable,
+        "avoidance": {"radius_m": 200, "places": [{"lat": lat, "lng": lng} for lat, lng in avoid_places]},
         "compute_ms": round((time.perf_counter() - t0) * 1000),
         "disclaimer": DISCLAIMER,
         "attribution": ATTRIBUTION,

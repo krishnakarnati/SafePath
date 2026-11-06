@@ -470,6 +470,43 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
       assert.equal(map().getAttribute('data-pan-position'), JSON.stringify(c))
       assert.equal(map().getAttribute('data-fit-key'), '')
     })
+    await reset()
+    desktop = true
+    pending.length = 0
+    await t.test('places to avoid can be searched inside the dialog, saved, sent and removed', async () => {
+      await mountPlanner()
+      await click('Menu')
+      await click('Places to avoid')
+      const search = input('Search for a place to avoid')
+      await act(async () => search.focus())
+      await type(search, 'new')
+      await flush(300)
+      const option = document.querySelector('[role="option"]')!
+      assert.equal(Boolean(option.closest('dialog')), true, 'suggestions must stay inside the native modal top layer')
+      await act(async () => option.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true })))
+      const name = [...document.querySelectorAll('input')].find((el) => el.placeholder === 'A name for this place')!
+      await type(name, 'Avoided cafe')
+      await click('Add place to avoid')
+      assert.equal(JSON.parse(dom.window.localStorage.getItem('safepath.avoidPlaces')!)[0].label, 'Avoided cafe')
+      await click('Done')
+      await click('Uptown')
+      await click('UW DC')
+      await flush(450)
+      assert.deepEqual(pending.at(-1)!.request.avoid_places, [c])
+      await settle()
+      const original = pending.at(-1)!.request
+      await click('Preferences')
+      await click('Places to avoid (1)')
+      await click('Remove Avoided cafe from places to avoid')
+      await click('Done')
+      await flush(450)
+      assert.deepEqual(pending.at(-1)!.request.avoid_places, [])
+      assert.deepEqual(pending.at(-1)!.request.origin, original.origin)
+      assert.deepEqual(pending.at(-1)!.request.destination, original.destination)
+      assert.equal(map().getAttribute('data-pan-key'), '')
+      await settle()
+      assert.deepEqual(JSON.parse(dom.window.localStorage.getItem('safepath.avoidPlaces')!), [])
+    })
   } finally {
     await act(async () => root.unmount())
     await server.close()

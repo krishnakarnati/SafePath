@@ -258,3 +258,20 @@ reports, decay over time, and are never shown individually.
 ## `GET /health`
 
 `{ "ok": true, "segments": 41234, "pois": 1820, "lamps": 9120, "data_built_at": "..." }`
+
+
+### Personal places to avoid
+
+`POST /route` accepts optional `avoid_places: [{lat, lng}, ...]` (maximum 20).
+These coordinates are request-scoped and are not stored in feedback or account data.
+The fastest route ignores the list. Balanced and comfort exclude every street polyline within
+200 metres of any listed point, with a 1 m numerical margin. This applies to every leg and to
+both the original and snapped start, destination and waypoints. A spatial index checks full
+street geometries; it is built lazily and reused without mutating the shared graph.
+
+If a compliant journey is impossible, the response retains fastest and omits the constrained
+options rather than silently violating the buffer. `unavailable_routes` contains `{kind, reason}`
+for each omitted option. `avoidance: {radius_m: 200, places: [...]}` echoes the applied request,
+so clients can detect older backends that ignore avoidance. Successful `routes` remain ordered
+fastest, balanced, comfort. Buffers are measured from the saved coordinate, not a building boundary.
+The frontend keeps the list on this device, independently of account comfort-weight syncing.

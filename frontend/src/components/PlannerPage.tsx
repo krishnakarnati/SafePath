@@ -12,6 +12,7 @@ import { departureIso, type Departure } from '../lib/departure'
 import { formatLatLng } from '../lib/geo'
 import { useMapsAvailable } from '../lib/mapsAvailable'
 import { MAX_TRIP_STOPS, type PlaceValue, type Preset, type TripStop } from '../lib/places'
+import { storedAvoidPlaces, storeAvoidPlaces, type AvoidPlace } from '../lib/avoidPlaces'
 import { storedWeights, storeWeights } from '../lib/preferences'
 import { supabase } from '../lib/supabase'
 import { uuid } from '../lib/session'
@@ -21,6 +22,7 @@ import { formatClock } from '../lib/time'
 import { BusinessPanel } from './business/BusinessPanel'
 import { DirectionsFields, type Field } from './directions/DirectionsFields'
 import { DisclaimerLine } from './directions/DisclaimerLine'
+import { AvoidPlacesDialog } from './directions/AvoidPlacesDialog'
 import { PreferencesDialog } from './directions/PreferencesDialog'
 import { RouteDetailsView } from './directions/RouteDetailsView'
 import { RouteList, RouteSummary } from './directions/RouteList'
@@ -34,7 +36,7 @@ import { storedMapType, storeMapType, type MapType } from '../lib/mapType'
 import { PanelCard } from './layout/PanelCard'
 import { Attribution } from './map/Attribution'
 import { LayerChips } from './map/LayerChips'
-import { businessesLayer, helpLayer, lightingLayers, plannerRouteLayers, studyAreaLayer } from './map/layers'
+import { avoidPlacesLayer, businessesLayer, helpLayer, lightingLayers, plannerRouteLayers, studyAreaLayer } from './map/layers'
 import { LayersMenu, type LayerVisibility } from './map/LayersMenu'
 import { MapControls } from './map/MapControls'
 import { MapTypeToggle } from './map/MapTypeToggle'
@@ -112,6 +114,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     setWeightsState(next)
     storeWeights(next)
   }, [])
+  const [avoidPlaces, setAvoidPlacesState] = useState(storedAvoidPlaces)
+  const [avoidOpen, setAvoidOpen] = useState(false)
   const account = useAccount()
   const syncStatus = useAccountPreferences(supabase, account.user?.id ?? null, weightsOverride, setWeights)
   const [deleteOpen, setDeleteOpen] = useState(false)
@@ -145,6 +149,13 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const [rated, setRated] = useState<ReadonlySet<string>>(new Set())
   const [sheetSnap, setSheetSnap] = useState<Snap>('peek')
   const [sheetPx, setSheetPx] = useState(0)
+  const setAvoidPlaces = useCallback((next: AvoidPlace[]) => {
+    setAvoidPlacesState(next)
+    storeAvoidPlaces(next)
+    setPanTarget(null)
+    setDetailsOpen(false)
+    setRateOpen(false)
+  }, [])
 
   // A new trip starts on the fastest route again (adjust state during render, no effect needed).
   const tripKey = JSON.stringify(stops.map((s) => s.place?.position ?? null))
@@ -161,7 +172,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const defaults = defaultWeights(cfg)
   const weights = weightsOverride ?? defaults
   const preferencesChanged = Boolean(
-    weightsOverride && defaults && cfg?.factors.some((f) => weightsOverride[f.key] !== defaults[f.key]),
+    avoidPlaces.length || (weightsOverride && defaults && cfg?.factors.some((f) => weightsOverride[f.key] !== defaults[f.key])),
   )
   const depIso = departureIso(departure)
   const places = selectedPlaces(stops)
@@ -173,6 +184,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           origin: origin.position,
           destination: destination.position,
           waypoints: places.slice(1, -1).map((p) => p.position),
+          avoid_places: avoidPlaces.map((p) => p.position),
           departure_time: depIso,
           weights,
         }
@@ -314,6 +326,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const selectedPrimary = selectedGroup?.primary ?? selectedKind
   const layers = useMemo(() => {
     const out: (Layer | null)[] = [studyAreaLayer(cfg?.study_area, resolvedTheme)]
+    if (avoidPlaces.length) out.push(avoidPlacesLayer(avoidPlaces))
     if (layersVis.lighting && lighting.data) {
       out.push(
         ...lightingLayers(
@@ -342,6 +355,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     return out.filter((l): l is Layer => l !== null)
   }, [
     cfg,
+    avoidPlaces,
     layersVis.lighting,
     lighting.data,
     mapZoom,
@@ -386,7 +400,14 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const ratedKey = routeData && selectedGroup ? `${routeData.request_id}:${selectedGroup.primary}` : ''
 
   // --- Panel pieces ---
-  const menu = <AppMenu theme={theme.preference} onTheme={theme.set} onAbout={() => setAboutOpen(true)} />
+  const menu = (
+    <AppMenu
+      theme={theme.preference}
+      onTheme={theme.set}
+      onAbout={() => setAboutOpen(true)}
+      onAvoidPlaces={() => setAvoidOpen(true)}
+    />
+  )
 
   const fields = (
     <DirectionsFields
@@ -491,6 +512,11 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   } else {
     routeBody = (
       <>
+        {Boolean(routeData.unavailable_routes?.length) && (
+          <p role="status" className="py-3 text-sm text-muted">
+            Balanced and most comfortable routes are unavailable. {routeData.unavailable_routes![0].reason}
+          </p>
+        )}
         <RouteList
           groups={groups}
           selected={selectedGroup}
@@ -654,6 +680,14 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
 
   const dialogs = (
     <>
+      <AvoidPlacesDialog
+        open={avoidOpen}
+        onClose={() => setAvoidOpen(false)}
+        places={avoidPlaces}
+        onChange={setAvoidPlaces}
+        center={cfg?.center ?? FALLBACK_CENTER}
+        bounds={cfg?.bounds ?? null}
+      />
       {routeData && selectedGroup && (
         <RateRouteDialog
           open={rateOpen && !routesPending}
@@ -674,6 +708,11 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           factors={cfg.factors}
           weights={weights}
           onChange={setWeights}
+          onAvoidPlaces={() => {
+            setPrefsOpen(false)
+            setAvoidOpen(true)
+          }}
+          avoidCount={avoidPlaces.length}
           isNight={routeData?.is_night}
         />
       )}

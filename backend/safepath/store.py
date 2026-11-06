@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import gzip
 from dataclasses import dataclass, field
+from functools import cached_property
 
 import numpy as np
 import orjson
@@ -115,6 +116,24 @@ class FeatureStore:
             self.seg_poi = sparse.csr_matrix((n_seg, len(self.pois)))
         self.report_penalty_night = np.zeros(n_seg)
         self.report_penalty_day = np.zeros(n_seg)
+
+    @cached_property
+    def segment_tree(self) -> shapely.STRtree:
+        """Full street polylines in metres; built only when personal avoidance is used."""
+        xy = np.column_stack(_to_utm(self.coords[:, 0], self.coords[:, 1]))
+        lines = shapely.linestrings(xy, indices=np.repeat(np.arange(len(self.length)), np.diff(self.coord_offsets)))
+        return shapely.STRtree(lines)
+
+    def avoided_segments(self, places: list[tuple[float, float]], radius_m: float) -> np.ndarray:
+        blocked = np.zeros(len(self.length), dtype=bool)
+        if places:
+            x, y = _to_utm([p[1] for p in places], [p[0] for p in places])
+            xy = np.column_stack([x, y])
+            xy = xy[np.isfinite(xy).all(axis=1)]
+            if len(xy):
+                matches = self.segment_tree.query(shapely.points(xy), predicate="dwithin", distance=radius_m)
+                blocked[matches[1]] = True
+        return blocked
 
     def _help_dist(self) -> np.ndarray:
         """Distance from each segment's midpoint to the nearest usable police station / hospital."""

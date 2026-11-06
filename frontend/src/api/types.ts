@@ -99,6 +99,8 @@ export interface RouteRequest {
   origin: LatLng
   destination: LatLng
   waypoints?: LatLng[]
+  /** Personal places excluded by 200 m from balanced and comfort; fastest ignores them. */
+  avoid_places?: LatLng[]
   /** null = leave now */
   departure_time: IsoDateTime | null
   /** Missing weights use defaults. */
@@ -190,8 +192,10 @@ export interface RouteResponse {
   is_night: boolean
   sun: SunTimes
   snapped: { origin: LatLng; destination: LatLng; waypoints?: LatLng[] }
-  /** Always ordered fastest, balanced, comfort. */
+  /** Ordered fastest, balanced, comfort; unavailable constrained options are omitted. */
   routes: Route[]
+  unavailable_routes?: { kind: RouteKind; reason: string }[]
+  avoidance?: { radius_m: number; places: LatLng[] }
   compute_ms: number
   disclaimer: string
   attribution: string[]

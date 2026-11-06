@@ -21,5 +21,13 @@ export function validateRouteResponse(request: RouteRequest, response: RouteResp
       'The SafePath server needs an update to support multi-stop routes. Please try again after the backend is updated.',
     )
   }
+  if (
+    request.avoid_places?.length &&
+    (response.avoidance?.radius_m !== 200 || JSON.stringify(response.avoidance.places) !== JSON.stringify(request.avoid_places))
+  )
+    throw new ApiError(
+      503,
+      'The SafePath server needs an update to support places to avoid. Please update the backend and try again.',
+    )
   return response
 }

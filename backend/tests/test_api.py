@@ -73,3 +73,14 @@ def test_layers(client):
     assert len(biz["businesses"]) == 16 and all(b["open"] for b in biz["businesses"])
     help_ = client.get("/layers/help").json()
     assert [(p["id"], p["category"], p["open"]) for p in help_["places"]] == [("node/99", "hospital", None)]
+
+
+def test_avoid_places_validation_and_unavailable_routes(client):
+    avoids = [{"lat": A[0], "lng": A[1]}]
+    data = client.post("/route", json=route_body(avoid_places=avoids)).json()
+    assert [r["kind"] for r in data["routes"]] == ["fastest"]
+    assert data["avoidance"] == {"radius_m": 200, "places": avoids}
+    assert len(data["unavailable_routes"]) == 2
+    assert client.post("/route", json=route_body(avoid_places=avoids * 21)).status_code == 422
+    assert client.post("/route", json=route_body(avoid_places=[{"lat": 91, "lng": 0}])).status_code == 422
+    assert client.post("/route", json=route_body(avoid_places=[{"lat": "bad", "lng": 0}])).status_code == 422

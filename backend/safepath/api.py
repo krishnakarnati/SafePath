@@ -56,6 +56,7 @@ class RouteRequest(BaseModel):
     origin: LatLng
     destination: LatLng
     waypoints: list[LatLng] = Field(default_factory=list, max_length=5)
+    avoid_places: list[LatLng] = Field(default_factory=list, max_length=20)
     departure_time: datetime | None = None
     weights: Weights = Weights()
 
@@ -153,7 +154,8 @@ def post_route(req: RouteRequest):
     try:
         result = router.plan(state.store, (req.origin.lat, req.origin.lng),
                              (req.destination.lat, req.destination.lng), req.departure_time, weights,
-                             [(p.lat, p.lng) for p in req.waypoints])
+                             [(p.lat, p.lng) for p in req.waypoints],
+                             [(p.lat, p.lng) for p in req.avoid_places])
     except router.OutsideStudyArea as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     state.cache.put(result["request_id"], {
