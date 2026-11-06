@@ -1,0 +1,49 @@
+name: Refresh routing data
+
+on:
+  schedule:
+    # Weekly on Sunday at 08:00 UTC.
+    - cron: "0 8 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: refresh-routing-data
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Install pipeline dependencies
+        run: uv sync --frozen --no-dev --extra pipeline
+
+      - name: Fetch current source data
+        run: uv run --no-sync python -m pipeline.fetch
+
+      - name: Rebuild feature store
+        run: uv run --no-sync python -m pipeline.build
+
+      - name: Load feature store into Supabase
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "Required repository secret DATABASE_URL is not configured." >&2
+            exit 1
+          fi
+          uv run --no-sync python -m pipeline.load_postgis

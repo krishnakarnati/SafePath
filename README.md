@@ -1,6 +1,6 @@
 # SafePath
 
-SafePath recommends the most *comfortable* walking route, not just the fastest one: well-lit
+SafePath recommends the most _comfortable_ walking route, not just the fastest one: well-lit
 streets, open businesses and active sidewalks, weighted by what each person cares about.
 Walking routes cover all of Waterloo Region: Kitchener, Waterloo and Cambridge. It's a Google × University of Waterloo Futures Lab project.
 
@@ -8,13 +8,13 @@ Walking routes cover all of Waterloo Region: Kitchener, Waterloo and Cambridge. 
 
 ## Repository
 
-| path | what | stack |
-|------|------|-------|
-| [`frontend/`](frontend/) | web app (mobile-responsive) | React + TypeScript, Tailwind, Google Maps JS (`@vis.gl/react-google-maps`), deck.gl |
-| [`backend/`](backend/) | comfort router, routing/feedback/data API, data pipeline | Python, FastAPI, SciPy (csgraph), OSMnx |
-| [`supabase/`](supabase/) | database schema | Supabase (PostgreSQL + PostGIS) |
-| [`docs/API.md`](docs/API.md) | API contract shared by web and (later) mobile | |
-| [`prototype/`](prototype/) | the earlier Leaflet demo with mock data (kept for reference) | vanilla JS |
+| path                         | what                                                         | stack                                                                               |
+| ---------------------------- | ------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
+| [`frontend/`](frontend/)     | web app (mobile-responsive)                                  | React + TypeScript, Tailwind, Google Maps JS (`@vis.gl/react-google-maps`), deck.gl |
+| [`backend/`](backend/)       | comfort router, routing/feedback/data API, data pipeline     | Python, FastAPI, SciPy (csgraph), OSMnx                                             |
+| [`supabase/`](supabase/)     | database schema                                              | Supabase (PostgreSQL + PostGIS)                                                     |
+| [`docs/API.md`](docs/API.md) | API contract shared by web and (later) mobile                |                                                                                     |
+| [`prototype/`](prototype/)   | the earlier Leaflet demo with mock data (kept for reference) | vanilla JS                                                                          |
 
 ## Quick start
 
@@ -53,7 +53,10 @@ taps a business. OSM is credited in the app.
 ## Deployment
 
 - **Backend → Render**: [`render.yaml`](render.yaml). The service loads the feature store from Supabase
-  (`SAFEPATH_DATA_SOURCE=postgres`). Run `pipeline.load_postgis` after each data build.
+  (`SAFEPATH_DATA_SOURCE=postgres`). [`.github/workflows/refresh-data.yml`](.github/workflows/refresh-data.yml)
+  refreshes OSM business opening hours and streetlight data weekly (Sunday, 08:00 UTC), rebuilds the
+  feature store, and loads it into Supabase. Configure the repository secret `DATABASE_URL` with the
+  Supabase session-pooler connection string. The workflow can also be started manually from GitHub Actions.
 - **Frontend → Vercel**: root directory `frontend/`, env vars from `frontend/.env.example`.
 - **CI**: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs backend lint and tests, then the frontend build.
 
