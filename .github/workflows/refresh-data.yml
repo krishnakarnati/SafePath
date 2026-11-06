@@ -23,6 +23,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Validate required secrets
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "Required repository secret DATABASE_URL is not configured." >&2
+            exit 1
+          fi
+
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
@@ -41,9 +50,10 @@ jobs:
       - name: Load feature store into Supabase
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-        run: |
-          if [ -z "$DATABASE_URL" ]; then
-            echo "Required repository secret DATABASE_URL is not configured." >&2
-            exit 1
-          fi
-          uv run --no-sync python -m pipeline.load_postgis
+        run: uv run --no-sync python -m pipeline.load_postgis
+
+      - name: Trigger Render redeploy
+        if: ${{ secrets.RENDER_DEPLOY_HOOK_URL != '' }}
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL"

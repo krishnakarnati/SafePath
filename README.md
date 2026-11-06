@@ -54,9 +54,9 @@ taps a business. OSM is credited in the app.
 
 - **Backend → Render**: [`render.yaml`](render.yaml). The service loads the feature store from Supabase
   (`SAFEPATH_DATA_SOURCE=postgres`). [`.github/workflows/refresh-data.yml`](.github/workflows/refresh-data.yml)
-  refreshes OSM business opening hours and streetlight data weekly (Sunday, 08:00 UTC), rebuilds the
-  feature store, and loads it into Supabase. Configure the repository secret `DATABASE_URL` with the
-  Supabase session-pooler connection string. The workflow can also be started manually from GitHub Actions.
+  refreshes the full dataset weekly (network, roads, POIs, streetlights, and opening hours), rebuilds the
+  feature store, loads it into Supabase, and triggers a Render redeploy when `RENDER_DEPLOY_HOOK_URL` is configured.
+  Set the repository secret `DATABASE_URL` to the Supabase session-pooler connection string. The workflow can also be started manually from GitHub Actions.
 - **Frontend → Vercel**: root directory `frontend/`, env vars from `frontend/.env.example`.
 - **CI**: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs backend lint and tests, then the frontend build.
 
