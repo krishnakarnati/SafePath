@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from safepath import router
-from safepath.config import TZ
+from safepath.config import TZ, WALK_SPEED_MPS
 
 from .conftest import A, B, make_store
 
@@ -40,6 +40,39 @@ def test_routes_avoid_buildings_at_night_until_building_hours_are_known():
     for kind, route in kinds(router.plan(store, A, B, FRIDAY_23, WEIGHTS)).items():
         assert route["distance_m"] == pytest.approx(700), kind
     assert kinds(router.plan(store, A, B, FRIDAY_13, WEIGHTS))["fastest"]["distance_m"] == pytest.approx(200)
+
+
+def _uses_corridor(route, store):
+    return any(store.indoor[store.seg_index[seg["id"]]] for seg in route["segments"])
+
+
+def test_buildings_are_checked_when_the_walker_actually_gets_there():
+    # A 1 m corridor C–B, only reached via the 350 m King St block: the walker enters it ~270 s
+    # after leaving, though B is just 200 m away (the park trail), so a straight-line estimate says
+    # ~155 s. Leaving 200 s before dusk, the corridor is entered after dark.
+    store = make_store(highway=["path", "footway", "corridor"])
+    store.length[2] = 1.0
+    dusk = router.sun_times(FRIDAY_13.date())["dusk"]
+    r = router.plan(store, A, B, dusk - timedelta(seconds=200), {"lighting": 0, "businesses": 3, "police": 0, "bars": 0})
+    for route in r["routes"]:
+        assert not _uses_corridor(route, store), route["kind"]
+
+
+def test_buildings_entered_before_dawn_count_as_locked():
+    # The 350 m corridor C–B is entered 5 s before dawn; most of it is walked after dawn.
+    store = make_store(highway=["path", "footway", "corridor"])
+    dawn = router.sun_times(FRIDAY_13.date())["dawn"]
+    start = dawn - timedelta(seconds=350 / WALK_SPEED_MPS + 5)
+    r = router.plan(store, A, B, start, {"lighting": 0, "businesses": 3, "police": 0, "bars": 0})
+    for route in r["routes"]:
+        assert not _uses_corridor(route, store), route["kind"]
+
+
+def test_even_a_very_short_locked_corridor_is_walked_around():
+    store = make_store(highway=["corridor", "footway", "footway"])
+    store.length[0] = 0.5
+    for kind, route in kinds(router.plan(store, A, B, FRIDAY_23, WEIGHTS)).items():
+        assert route["distance_m"] == pytest.approx(700), kind
 
 
 def test_a_building_is_still_used_at_night_when_there_is_no_way_around():
