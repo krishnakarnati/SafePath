@@ -19,6 +19,7 @@ import type {
 } from '../api/types'
 import { FACTOR_KEYS } from '../api/types'
 import { haversineM, pathLengthM, toLatLng } from '../lib/geo'
+import { avoidancePolicy } from '../lib/avoidancePolicy'
 import { pathAvoidsPlaces } from '../lib/avoidPlaces'
 import { uuid } from '../lib/session'
 import { toTorontoIso, torontoWeekdayMinutes } from '../lib/time'
@@ -28,6 +29,7 @@ import { DC_TO_UPTOWN, type Leg } from './geodata'
 import { sunTimes } from './sun'
 import { journeyMetrics } from './metrics'
 
+const AVOIDANCE = avoidancePolicy(mockConfig.avoidance)
 const WALK_MPS = 1.3
 const NEAR_M = 70
 const HELP_NEAR_M = mockConfig.help_near_m ?? 250
@@ -301,11 +303,13 @@ function mockSingleRoute(req: RouteRequest, exactEndpoints = false, rawParts?: M
   const scored = candidates.map((c) => scoreCandidate(c, scoreWeights, at))
   // "Balanced" trades off comfort more lightly than "comfort" does.
   const halfWeights = Object.fromEntries(FACTOR_KEYS.map((k) => [k, weights[k] * BALANCED_FACTOR])) as Weights
-  const endpointsAllowed = [req.origin, req.destination].every((p) => pathAvoidsPlaces([[p.lng, p.lat]], req.avoid_places ?? []))
+  const endpointsAllowed = [req.origin, req.destination].every((p) =>
+    pathAvoidsPlaces([[p.lng, p.lat]], req.avoid_places ?? [], AVOIDANCE),
+  )
   const eligible = scored.filter(
     (s) =>
       endpointsAllowed &&
-      pathAvoidsPlaces(s.geometry.length ? s.geometry : [[req.origin.lng, req.origin.lat]], req.avoid_places ?? []),
+      pathAvoidsPlaces(s.geometry.length ? s.geometry : [[req.origin.lng, req.origin.lat]], req.avoid_places ?? [], AVOIDANCE),
   )
   const argmin = (list: Scored[], f: (s: Scored) => number) =>
     list.length ? list.reduce((best, s) => (f(s) < f(best) ? s : best), list[0]) : undefined
@@ -368,7 +372,8 @@ function mockSingleRoute(req: RouteRequest, exactEndpoints = false, rawParts?: M
 
 /** Mock journeys retain the requested order and advance each route kind's clock. */
 export function mockRoute(req: RouteRequest): RouteResponse {
-  if ((req.avoid_places?.length ?? 0) > 20) throw new ApiError(422, 'A maximum of 20 places can be avoided.')
+  if ((req.avoid_places?.length ?? 0) > AVOIDANCE.max_places)
+    throw new ApiError(422, `A maximum of ${AVOIDANCE.max_places} places can be avoided.`)
   const waypoints = req.waypoints ?? []
   if (waypoints.length > 5) throw new ApiError(422, 'A trip supports at most 5 intermediate stops.')
   const points = [req.origin, ...waypoints, req.destination]
@@ -474,13 +479,12 @@ export function mockRoute(req: RouteRequest): RouteResponse {
 
 function avoidanceResponse(req: RouteRequest, routes: Route[]) {
   return {
-    avoidance: { radius_m: 200, places: req.avoid_places ?? [] },
+    avoidance: { radius_m: AVOIDANCE.radius_m, clearance_m: AVOIDANCE.clearance_m, places: req.avoid_places ?? [] },
     unavailable_routes: (['balanced', 'comfort'] as const)
       .filter((kind) => !routes.some((r) => r.kind === kind))
       .map((kind) => ({
         kind,
-        reason:
-          'No mock walking route can keep 200 m from all your avoided places. Edit your places to avoid or choose different stops.',
+        reason: `No mock walking route can keep ${AVOIDANCE.radius_m} m from all your avoided places. Edit your places to avoid or choose different stops.`,
       })),
   }
 }

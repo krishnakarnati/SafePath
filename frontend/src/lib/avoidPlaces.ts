@@ -1,44 +1,62 @@
-import type { LatLng, LngLat } from '../api/types'
+import type { AvoidancePolicy, LatLng, LngLat } from '../api/types'
+import { DEFAULT_AVOIDANCE } from './avoidancePolicy'
 import { readStorage, writeStorage } from './storage'
 
-export const MAX_AVOID_PLACES = 20
-export const AVOID_RADIUS_M = 200
 const KEY = 'safepath.avoidPlaces'
+export const MAX_AVOID_NAME_LENGTH = 150
 export interface AvoidPlace {
   id: string
   label: string
+  labelSource: 'user' | 'generic'
   position: LatLng
+}
+
+function safePlaces(raw: unknown): AvoidPlace[] {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter(
+      (p) =>
+        p &&
+        typeof p.id === 'string' &&
+        Number.isFinite(p.position?.lat) &&
+        Number.isFinite(p.position?.lng) &&
+        Math.abs(p.position.lat) <= 90 &&
+        Math.abs(p.position.lng) <= 180,
+    )
+    .slice(0, DEFAULT_AVOIDANCE.max_places)
+    .map((p) => {
+      const userLabel =
+        p.labelSource === 'user' &&
+        typeof p.label === 'string' &&
+        p.label.trim().length > 0 &&
+        p.label.trim().length <= MAX_AVOID_NAME_LENGTH
+      return {
+        id: p.id,
+        label: userLabel ? p.label.trim() : 'Avoided place',
+        labelSource: userLabel ? ('user' as const) : ('generic' as const),
+        position: { lat: p.position.lat, lng: p.position.lng },
+      }
+    })
 }
 
 export function storedAvoidPlaces(): AvoidPlace[] {
   try {
-    const raw: unknown = JSON.parse(readStorage(KEY) ?? '[]')
-    if (!Array.isArray(raw)) return []
-    return raw
-      .filter(
-        (p): p is AvoidPlace =>
-          p &&
-          typeof p.id === 'string' &&
-          typeof p.label === 'string' &&
-          p.label.trim().length > 0 &&
-          p.label.length <= 150 &&
-          Number.isFinite(p.position?.lat) &&
-          Number.isFinite(p.position?.lng) &&
-          Math.abs(p.position.lat) <= 90 &&
-          Math.abs(p.position.lng) <= 180,
-      )
-      .slice(0, MAX_AVOID_PLACES)
+    const raw = readStorage(KEY)
+    const places = safePlaces(JSON.parse(raw ?? '[]'))
+    // Old versions copied search labels. Remove those unmarked labels without losing coordinates.
+    if (raw !== null && raw !== JSON.stringify(places)) storeAvoidPlaces(places)
+    return places
   } catch {
     return []
   }
 }
 
 export function storeAvoidPlaces(places: AvoidPlace[]): void {
-  writeStorage(KEY, JSON.stringify(places))
+  writeStorage(KEY, JSON.stringify(safePlaces(places)))
 }
 
 /** Minimum distance to every line segment, including bends; never just the vertices. */
-export function pathAvoidsPlaces(coords: LngLat[], places: LatLng[]): boolean {
+export function pathAvoidsPlaces(coords: LngLat[], places: LatLng[], policy: AvoidancePolicy = DEFAULT_AVOIDANCE): boolean {
   return places.every((p) => {
     const cos = Math.cos((p.lat * Math.PI) / 180)
     const project = ([lng, lat]: LngLat) => [
@@ -54,7 +72,7 @@ export function pathAvoidsPlaces(coords: LngLat[], places: LatLng[]): boolean {
         dy = b[1] - a[1]
       const length2 = dx * dx + dy * dy
       const t = length2 ? Math.max(0, Math.min(1, -(a[0] * dx + a[1] * dy) / length2)) : 0
-      if (Math.hypot(a[0] + t * dx, a[1] + t * dy) <= AVOID_RADIUS_M + 1) return false
+      if (Math.hypot(a[0] + t * dx, a[1] + t * dy) <= policy.clearance_m) return false
     }
     return true
   })

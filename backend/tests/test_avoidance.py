@@ -43,7 +43,7 @@ def test_full_segment_geometry_is_excluded_and_fastest_is_identical():
     for route in after["routes"][1:]:
         assert route["distance_m"] == pytest.approx(1562.0, abs=.1)
         for seg in route["segments"]:
-            assert not store.avoided_segments(avoid, 200)[store.seg_index[seg["id"]]]
+            assert not store.avoided_segments(avoid, 200)[0][store.seg_index[seg["id"]]]
     cleared = router.plan(store, a, b, WHEN, ZERO)
     assert cleared["routes"] == before["routes"]  # No per-user mutation of the shared graph.
 
@@ -83,11 +83,51 @@ def test_bent_segment_is_checked_between_every_vertex():
     bend = np.array([p[1], p[0]])
     store = replace(store, coords=np.vstack([store.coords[0], bend, store.coords[1:]]),
                     coord_offsets=np.array([0, 3, 5, 7]))
-    assert store.avoided_segments([p], 201)[0]
+    assert store.avoided_segments([p], 201)[0][0]
 
 
 
 def test_boundary_uses_a_conservative_margin():
     store, _, place = graph()
-    assert store.avoided_segments([place(500, -200)], 201)[0]
-    assert not store.avoided_segments([place(500, -205)], 201)[0]
+    assert store.avoided_segments([place(500, -200)], 201)[0][0]
+    assert not store.avoided_segments([place(500, -205)], 201)[0][0]
+
+
+def test_spatial_index_is_ready_before_first_request_and_reused():
+    store, _, place = graph()
+    tree = store.segment_tree
+    assert tree is not None
+    blocked, projected = store.avoided_segments([place(500, 0)], 201)
+    assert blocked[0]
+    assert projected.shape == (1, 2)
+    assert np.linalg.norm(projected[0] - store.node_xy[0]) == pytest.approx(500)
+    assert store.segment_tree is tree
+
+
+@pytest.mark.parametrize("max_passes", [0, 8])
+@pytest.mark.parametrize("blocked_edge", [0, 1])
+def test_building_search_and_every_fallback_keep_personal_exclusions(max_passes, blocked_edge):
+    store, _, _ = graph()
+    store = replace(store, highway=["corridor", "footway", "footway"])
+    blocked = np.zeros(3, dtype=bool)
+    blocked[blocked_edge] = True
+    path = router.route_around_buildings(store, 0, 1, store.length, store.indoor,
+                                        router.departure_info(WHEN.replace(hour=23)), max_passes=max_passes,
+                                        blocked=blocked)
+    hops = [i for i, _ in router._path_segments(store, path)]
+    assert not blocked[hops].any()
+    assert hops == ([1, 2] if blocked_edge == 0 else [0])
+
+
+def test_building_fallback_can_never_reopen_an_avoided_street_in_plan():
+    store, (a, b, _), place = graph()
+    store = replace(store, highway=["corridor", "footway", "footway"])
+    at = WHEN.replace(hour=23)
+    baseline = router.plan(store, a, b, at, ZERO)
+    avoids = [place(250, 300)]  # Blocks the outdoor detour; the indoor route stays outside the buffer.
+    result = router.plan(store, a, b, at, ZERO, avoid_places=avoids)
+    assert result["routes"][0]["geometry"] == baseline["routes"][0]["geometry"]
+    blocked, _ = store.avoided_segments(avoids, 201)
+    for route in result["routes"][1:]:
+        assert route["distance_m"] == pytest.approx(1000)
+        assert all(not blocked[store.seg_index[seg["id"]]] for seg in route["segments"])

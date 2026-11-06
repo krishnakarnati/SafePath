@@ -4,6 +4,7 @@ import { JSDOM } from 'jsdom'
 import { pathAvoidsPlaces, storedAvoidPlaces, storeAvoidPlaces } from '../src/lib/avoidPlaces.ts'
 import { validateRouteResponse } from '../src/api/routeValidation.ts'
 import { routeTripKey } from '../src/lib/tripStops.ts'
+import { DEFAULT_AVOIDANCE } from '../src/lib/avoidancePolicy.ts'
 import { mockRoute } from '../src/mocks/routes.ts'
 
 const a = { lat: 43.4728, lng: -80.5421 }
@@ -49,7 +50,7 @@ test('saved avoidance entries survive reload; malformed data and oversized lists
   const dom = new JSDOM('', { url: 'http://localhost' })
   Object.assign(globalThis, { window: dom.window })
   try {
-    const place = { id: 'one', label: 'Avoided place', position: a }
+    const place = { id: 'one', label: 'Avoided place', labelSource: 'generic' as const, position: a }
     storeAvoidPlaces([place])
     assert.deepEqual(storedAvoidPlaces(), [place])
     dom.window.localStorage.setItem(
@@ -79,7 +80,11 @@ test('mock fastest ignores the list and unavailable comfort routes are explicit'
   assert.deepEqual(withAvoidance.routes[0].geometry, baseline.routes[0].geometry)
   assert.equal(withAvoidance.routes[0].distance_m, baseline.routes[0].distance_m)
   assert.equal(withAvoidance.unavailable_routes?.length, 2)
-  assert.deepEqual(withAvoidance.avoidance, { radius_m: 200, places: [a] })
+  assert.deepEqual(withAvoidance.avoidance, {
+    radius_m: DEFAULT_AVOIDANCE.radius_m,
+    clearance_m: DEFAULT_AVOIDANCE.clearance_m,
+    places: [a],
+  })
   assert.equal(validateRouteResponse({ ...request, avoid_places: [a] }, withAvoidance), withAvoidance)
   for (const bad of [
     { ...withAvoidance, avoidance: undefined },
@@ -99,4 +104,45 @@ test('multi-stop mocks preserve fastest and never stitch a missing constrained l
   assert.equal(result.routes[0].legs?.length, 2)
   assert.equal(result.unavailable_routes?.length, 2)
   assert.notEqual(routeTripKey(req), routeTripKey({ ...req, avoid_places: [] }))
+})
+
+test('legacy search labels are removed from storage without losing their coordinates', () => {
+  const dom = new JSDOM('', { url: 'http://localhost' })
+  Object.assign(globalThis, { window: dom.window })
+  try {
+    dom.window.localStorage.setItem(
+      'safepath.avoidPlaces',
+      JSON.stringify([
+        { id: 'old', label: 'Google search content', position: a },
+        { id: 'long', label: 'G'.repeat(200), position: b },
+        { id: 'user', label: 'My own label', labelSource: 'user', position: b },
+      ]),
+    )
+    const saved = storedAvoidPlaces()
+    assert.equal(saved.length, 3)
+    assert.equal(saved[0].label, 'Avoided place')
+    assert.equal(saved[1].label, 'Avoided place')
+    assert.equal(saved[2].label, 'My own label')
+    assert.ok(!dom.window.localStorage.getItem('safepath.avoidPlaces')!.includes('Google search content'))
+    assert.deepEqual(storedAvoidPlaces(), saved)
+  } finally {
+    dom.window.close()
+    Reflect.deleteProperty(globalThis, 'window')
+  }
+})
+
+test('clearance and response validation use the supplied server policy', () => {
+  const policy = { radius_m: 350, clearance_m: 351, max_places: 10 }
+  const center = { lat: 43.46, lng: -80.52 }
+  const path: [number, number][] = [
+    [-80.53, 43.463],
+    [-80.51, 43.463],
+  ]
+  assert.equal(pathAvoidsPlaces(path, [center]), true)
+  assert.equal(pathAvoidsPlaces(path, [center], policy), false)
+  const req = { ...request, avoid_places: [a] }
+  const res = mockRoute(req)
+  assert.throws(() => validateRouteResponse(req, res, policy), /places to avoid/)
+  const applied = { ...res, avoidance: { ...policy, places: [a] } }
+  assert.equal(validateRouteResponse(req, applied, policy), applied)
 })

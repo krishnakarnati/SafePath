@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
-import type { Bounds, LatLng } from '../../api/types'
-import { MAX_AVOID_PLACES, type AvoidPlace } from '../../lib/avoidPlaces'
+import type { AvoidancePolicy, Bounds, LatLng } from '../../api/types'
+import { MAX_AVOID_NAME_LENGTH, type AvoidPlace } from '../../lib/avoidPlaces'
+import { DEFAULT_AVOIDANCE } from '../../lib/avoidancePolicy'
 import { useMapsAvailable } from '../../lib/mapsAvailable'
 import type { PlaceValue } from '../../lib/places'
 import { uuid } from '../../lib/session'
@@ -15,6 +16,7 @@ export function AvoidPlacesDialog({
   onChange,
   center,
   bounds,
+  policy = DEFAULT_AVOIDANCE,
 }: {
   open: boolean
   onClose: () => void
@@ -22,6 +24,7 @@ export function AvoidPlacesDialog({
   onChange: (places: AvoidPlace[]) => void
   center: LatLng
   bounds: Bounds | null
+  policy?: AvoidancePolicy
 }) {
   const maps = useMapsAvailable()
   const id = useId()
@@ -43,7 +46,6 @@ export function AvoidPlacesDialog({
   }
   const pick = (place: PlaceValue | null) => {
     setDraft(place)
-    setLabel(place?.label ?? '')
     setLat(place ? String(place.position.lat) : '')
     setLng(place ? String(place.position.lng) : '')
     setError(null)
@@ -51,7 +53,6 @@ export function AvoidPlacesDialog({
   const add = () => {
     const position = { lat: Number(lat), lng: Number(lng) }
     if (
-      !label.trim() ||
       !lat.trim() ||
       !lng.trim() ||
       !Number.isFinite(position.lat) ||
@@ -59,7 +60,11 @@ export function AvoidPlacesDialog({
       Math.abs(position.lat) > 90 ||
       Math.abs(position.lng) > 180
     ) {
-      setError('Choose a place, or enter a name and valid coordinates.')
+      setError('Choose a place or enter valid coordinates.')
+      return
+    }
+    if (label.trim().length > MAX_AVOID_NAME_LENGTH) {
+      setError(`Keep the place name to ${MAX_AVOID_NAME_LENGTH} characters or fewer.`)
       return
     }
     if (
@@ -68,8 +73,11 @@ export function AvoidPlacesDialog({
       setError('That place is already in your list.')
       return
     }
-    if (places.length >= MAX_AVOID_PLACES) return
-    onChange([...places, { id: uuid(), label: label.trim(), position }])
+    if (places.length >= policy.max_places) return
+    onChange([
+      ...places,
+      { id: uuid(), label: label.trim() || 'Avoided place', labelSource: label.trim() ? 'user' : 'generic', position },
+    ])
     reset()
   }
   return (
@@ -77,7 +85,7 @@ export function AvoidPlacesDialog({
       open={open}
       onClose={close}
       title="Places to avoid"
-      description="Balanced and most comfortable routes stay at least 200 m from these places. The fastest route ignores this list."
+      description={`Balanced and most comfortable routes stay at least ${policy.radius_m} m from these places. The fastest route ignores this list.`}
     >
       <div className="space-y-4">
         <p className="text-sm text-muted">
@@ -103,7 +111,7 @@ export function AvoidPlacesDialog({
         ) : (
           <p className="text-sm text-muted">No places added yet.</p>
         )}
-        {places.length < MAX_AVOID_PLACES ? (
+        {places.length < policy.max_places ? (
           <div className="space-y-3 border-t border-line pt-4">
             {maps && (
               <PlaceSearch
@@ -116,11 +124,11 @@ export function AvoidPlacesDialog({
               />
             )}
             <label className="block text-sm" htmlFor={`${id}-name`}>
-              Place name
+              Place name (optional)
               <input
                 id={`${id}-name`}
                 className={`${input} mt-1 w-full`}
-                maxLength={150}
+                maxLength={MAX_AVOID_NAME_LENGTH}
                 value={label}
                 placeholder="A name for this place"
                 onChange={(e) => setLabel(e.target.value)}
@@ -171,7 +179,7 @@ export function AvoidPlacesDialog({
             </button>
           </div>
         ) : (
-          <p className="text-sm text-muted">Maximum {MAX_AVOID_PLACES} places. Remove one to add another.</p>
+          <p className="text-sm text-muted">Maximum {policy.max_places} places. Remove one to add another.</p>
         )}
         <div className="flex justify-end">
           <button type="button" className={btnPrimary} onClick={close}>

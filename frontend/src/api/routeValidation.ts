@@ -1,8 +1,13 @@
 import { ApiError } from './errors'
-import type { RouteRequest, RouteResponse } from './types'
+import { DEFAULT_AVOIDANCE } from '../lib/avoidancePolicy'
+import type { AvoidancePolicy, RouteRequest, RouteResponse } from './types'
 
 /** Protect multi-stop clients during independent frontend/backend deployments. */
-export function validateRouteResponse(request: RouteRequest, response: RouteResponse): RouteResponse {
+export function validateRouteResponse(
+  request: RouteRequest,
+  response: RouteResponse,
+  policy: AvoidancePolicy = DEFAULT_AVOIDANCE,
+): RouteResponse {
   const count = request.waypoints?.length ?? 0
   if (
     count &&
@@ -23,7 +28,9 @@ export function validateRouteResponse(request: RouteRequest, response: RouteResp
   }
   if (
     request.avoid_places?.length &&
-    (response.avoidance?.radius_m !== 200 || JSON.stringify(response.avoidance.places) !== JSON.stringify(request.avoid_places))
+    (response.avoidance?.radius_m !== policy.radius_m ||
+      response.avoidance.clearance_m !== policy.clearance_m ||
+      JSON.stringify(response.avoidance.places) !== JSON.stringify(request.avoid_places))
   )
     throw new ApiError(
       503,

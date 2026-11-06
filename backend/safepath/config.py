@@ -70,6 +70,16 @@ REPORT_WEIGHT = 0.5
 REPORT_MIN_SESSIONS = 3        # independent reports before a segment is affected
 REPORT_HALF_LIFE_DAYS = 30
 
+# Shared personal-avoidance contract, exposed through /config.
+AVOID_RADIUS_M = 200.0
+AVOID_MARGIN_M = 1.0
+AVOID_CLEARANCE_M = AVOID_RADIUS_M + AVOID_MARGIN_M
+MAX_AVOID_PLACES = 20
+
+# Match Enzo's building-access policy; personal exclusions always remain hard constraints.
+INDOOR_HIGHWAYS = ("corridor",)
+LOCKED_INDOOR_FACTOR = 1000.0
+
 # Floor for the Phase 2 personal multiplier m_u(e) so A*'s heuristic stays admissible.
 PERSONAL_MULTIPLIER_FLOOR = 0.5
 

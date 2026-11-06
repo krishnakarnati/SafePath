@@ -485,6 +485,11 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
       assert.equal(Boolean(option.closest('dialog')), true, 'suggestions must stay inside the native modal top layer')
       await act(async () => option.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true })))
       const name = [...document.querySelectorAll('input')].find((el) => el.placeholder === 'A name for this place')!
+      assert.equal(name.value, '', 'search result names must never populate the saved label')
+      await type(name, 'x'.repeat(151))
+      await click('Add place to avoid')
+      assert.match(document.querySelector('[role="alert"]')!.textContent!, /150/)
+      assert.equal(dom.window.localStorage.getItem('safepath.avoidPlaces'), null)
       await type(name, 'Avoided cafe')
       await click('Add place to avoid')
       assert.equal(JSON.parse(dom.window.localStorage.getItem('safepath.avoidPlaces')!)[0].label, 'Avoided cafe')
@@ -506,6 +511,42 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
       assert.equal(map().getAttribute('data-pan-key'), '')
       await settle()
       assert.deepEqual(JSON.parse(dom.window.localStorage.getItem('safepath.avoidPlaces')!), [])
+    })
+    await reset()
+    desktop = false
+    pending.length = 0
+    await t.test('phone peek explains why comfort routes are unavailable and generic labels are safe', async () => {
+      await mountPlanner()
+      await click('Menu')
+      await click('Places to avoid')
+      const field = input('Search for a place to avoid')
+      await act(async () => field.focus())
+      await type(field, 'new')
+      await flush(300)
+      await act(async () =>
+        document.querySelector('[role="option"]')!.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true })),
+      )
+      await click('Add place to avoid')
+      const saved = JSON.parse(dom.window.localStorage.getItem('safepath.avoidPlaces')!)
+      assert.equal(saved[0].label, 'Avoided place')
+      assert.equal(saved[0].labelSource, 'generic')
+      assert.ok(!JSON.stringify(saved).includes('New place'))
+      await click('Done')
+      await click('Uptown')
+      await click('UW DC')
+      await flush(450)
+      const last = pending.at(-1)!
+      const response = mockRoute(last.request)
+      response.routes = response.routes.filter((r) => r.kind === 'fastest').map((r) => ({ ...r, same_as: [] }))
+      response.unavailable_routes = [
+        { kind: 'comfort', reason: 'No route keeps the required clearance.' },
+        { kind: 'balanced', reason: 'No route keeps the required clearance.' },
+      ]
+      await act(async () => last.resolve(response))
+      const sheet = document.querySelector('section[aria-label="Route options"]')!
+      assert.equal(sheet.querySelector('[aria-expanded="false"]') !== null, true, 'sheet is at the collapsed peek state')
+      assert.match(sheet.querySelector('[role="status"]')!.textContent!, /Balanced and most comfortable routes are unavailable/)
+      dom.window.localStorage.removeItem('safepath.avoidPlaces')
     })
   } finally {
     await act(async () => root.unmount())

@@ -22,12 +22,15 @@ from pydantic import BaseModel, Field
 from . import feedback, router
 from .config import (
     ATTRIBUTION,
+    AVOID_CLEARANCE_M,
+    AVOID_RADIUS_M,
     CITY_LAT,
     CITY_LNG,
     CORS_ORIGINS,
     DISCLAIMER,
     FACTOR_KEYS,
     FACTORS,
+    MAX_AVOID_PLACES,
     REPORT_CATEGORIES,
     STUDY_TRIPS_PATH,
     THRESHOLDS,
@@ -56,7 +59,7 @@ class RouteRequest(BaseModel):
     origin: LatLng
     destination: LatLng
     waypoints: list[LatLng] = Field(default_factory=list, max_length=5)
-    avoid_places: list[LatLng] = Field(default_factory=list, max_length=20)
+    avoid_places: list[LatLng] = Field(default_factory=list, max_length=MAX_AVOID_PLACES)
     departure_time: datetime | None = None
     weights: Weights = Weights()
 
@@ -137,6 +140,7 @@ def health():
 def get_config():
     return {
         "factors": [f.__dict__ for f in FACTORS],
+        "avoidance": {"radius_m": AVOID_RADIUS_M, "clearance_m": AVOID_CLEARANCE_M, "max_places": MAX_AVOID_PLACES},
         "report_categories": [{"key": k, "label": label} for k, label in REPORT_CATEGORIES],
         "study_area": state.store.study_area,
         "bounds": state.store.bounds,

@@ -267,11 +267,25 @@ These coordinates are request-scoped and are not stored in feedback or account d
 The fastest route ignores the list. Balanced and comfort exclude every street polyline within
 200 metres of any listed point, with a 1 m numerical margin. This applies to every leg and to
 both the original and snapped start, destination and waypoints. A spatial index checks full
-street geometries; it is built lazily and reused without mutating the shared graph.
+street geometries; it is built once when the feature store loads and reused without mutating the shared graph.
 
 If a compliant journey is impossible, the response retains fastest and omits the constrained
 options rather than silently violating the buffer. `unavailable_routes` contains `{kind, reason}`
-for each omitted option. `avoidance: {radius_m: 200, places: [...]}` echoes the applied request,
+for each omitted option. `avoidance: {radius_m: 200, clearance_m: 201, places: [...]}` echoes the applied policy and request,
 so clients can detect older backends that ignore avoidance. Successful `routes` remain ordered
 fastest, balanced, comfort. Buffers are measured from the saved coordinate, not a building boundary.
 The frontend keeps the list on this device, independently of account comfort-weight syncing.
+
+
+`GET /config` supplies `avoidance: {radius_m, clearance_m, max_places}`. Routing, map circles,
+mock routing and response validation use this policy; the current defaults are 200 m, a 201 m
+conservative clearance, and 20 places. The constants live in `backend/safepath/config.py`.
+The browser keeps one fallback policy for older configuration responses and offline mocks.
+Saved list labels are user-entered text or "Avoided place", never copied from a search result.
+Legacy unmarked labels are replaced with that generic label on load without losing coordinates.
+
+Building-lock integration follows Enzo's `e7403cb` implementation: actual corridor entry/exit
+times are checked and an all-outdoor route is attempted when retries run out. Personal exclusions
+are applied inside `route_around_buildings`, including its outdoor and weighted indoor fallbacks.
+The building fallback may relax uncertain building access but can never relax a personal exclusion.
+Fastest follows the shared building-access rules while ignoring the personal list.

@@ -12,6 +12,7 @@ import { departureIso, type Departure } from '../lib/departure'
 import { formatLatLng } from '../lib/geo'
 import { useMapsAvailable } from '../lib/mapsAvailable'
 import { MAX_TRIP_STOPS, type PlaceValue, type Preset, type TripStop } from '../lib/places'
+import { avoidancePolicy } from '../lib/avoidancePolicy'
 import { storedAvoidPlaces, storeAvoidPlaces, type AvoidPlace } from '../lib/avoidPlaces'
 import { storedWeights, storeWeights } from '../lib/preferences'
 import { supabase } from '../lib/supabase'
@@ -72,6 +73,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const vh = useViewportHeight()
   const config = useFetch('config', (signal) => api.getConfig({ signal }))
   const cfg = config.data
+  const avoidPolicy = avoidancePolicy(cfg?.avoidance)
   const [panTarget, setPanTarget] = useState<{ key: string; position: LatLng } | null>(null)
   const phoneCard = useRef<HTMLDivElement>(null)
   const [phoneCardBottom, setPhoneCardBottom] = useState(0)
@@ -326,7 +328,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const selectedPrimary = selectedGroup?.primary ?? selectedKind
   const layers = useMemo(() => {
     const out: (Layer | null)[] = [studyAreaLayer(cfg?.study_area, resolvedTheme)]
-    if (avoidPlaces.length) out.push(avoidPlacesLayer(avoidPlaces))
+    if (avoidPlaces.length) out.push(avoidPlacesLayer(avoidPlaces, avoidPolicy.radius_m))
     if (layersVis.lighting && lighting.data) {
       out.push(
         ...lightingLayers(
@@ -356,6 +358,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   }, [
     cfg,
     avoidPlaces,
+    avoidPolicy.radius_m,
     layersVis.lighting,
     lighting.data,
     mapZoom,
@@ -472,6 +475,11 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     />
   )
 
+  const avoidanceNotice = routeData?.unavailable_routes?.length ? (
+    <p role="status" className="py-2 text-sm text-muted">
+      Balanced and most comfortable routes are unavailable. {routeData.unavailable_routes[0].reason}
+    </p>
+  ) : null
   let routeBody: ReactNode
   if (config.error) {
     routeBody = <ErrorBox title="Couldn't load SafePath settings." message={config.error.message} onRetry={config.reload} />
@@ -512,11 +520,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   } else {
     routeBody = (
       <>
-        {Boolean(routeData.unavailable_routes?.length) && (
-          <p role="status" className="py-3 text-sm text-muted">
-            Balanced and most comfortable routes are unavailable. {routeData.unavailable_routes![0].reason}
-          </p>
-        )}
+        {avoidanceNotice}
         <RouteList
           groups={groups}
           selected={selectedGroup}
@@ -534,7 +538,10 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
 
   const peek =
     routeData && selectedGroup && !routes.error ? (
-      <RouteSummary group={selectedGroup} onExpand={() => setSheetSnap('half')} />
+      <>
+        {avoidanceNotice}
+        <RouteSummary group={selectedGroup} onExpand={() => setSheetSnap('half')} />
+      </>
     ) : (
       routeBody
     )
@@ -687,6 +694,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         onChange={setAvoidPlaces}
         center={cfg?.center ?? FALLBACK_CENTER}
         bounds={cfg?.bounds ?? null}
+        policy={avoidPolicy}
       />
       {routeData && selectedGroup && (
         <RateRouteDialog

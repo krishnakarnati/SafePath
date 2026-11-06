@@ -21,8 +21,10 @@ C = (LAT0 + DLAT_300M, LNG0 + DLNG_200M / 2)
 ALWAYS_OPEN = oh.to_hex(oh.parse("24/7"))
 
 
-def make_store(hours: dict[int, str] | None = None, extra_pois: list[dict] | None = None) -> FeatureStore:
+def make_store(hours: dict[int, str] | None = None, extra_pois: list[dict] | None = None,
+               highway: list[str] | None = None) -> FeatureStore:
     """``hours`` overrides opening hours for shops by index (0–7 first King St block, 8–15 second).
+    ``highway`` overrides the OSM class of the three segments (A–B, A–C, C–B).
 
     POI 16 is a hospital near C.
     """
@@ -48,7 +50,7 @@ def make_store(hours: dict[int, str] | None = None, extra_pois: list[dict] | Non
         node_osm_id=np.array([1, 2, 3]), node_lng=lng, node_lat=lat,
         seg_u=np.array([0, 0, 1]), seg_v=np.array([1, 2, 2]),
         length=np.array([200.0, 350.0, 350.0]), name=["Park trail", "King Street", "King Street"],
-        highway=["path", "footway", "footway"],
+        highway=highway or ["path", "footway", "footway"],
         lit_fraction=np.array([0.1, 1.0, 1.0]), help_dist=np.zeros(3),
         coord_offsets=np.array([0, 2, 4, 6]), coords=np.array(coords),
         pois=pois, links=np.array(links, dtype=float),

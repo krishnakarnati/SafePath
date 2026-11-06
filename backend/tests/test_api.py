@@ -2,6 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from safepath import api, feedback
+from safepath.config import AVOID_CLEARANCE_M, AVOID_RADIUS_M, MAX_AVOID_PLACES
 
 from .conftest import A, B, make_store
 
@@ -27,6 +28,7 @@ def test_config(client):
     assert set(body["bounds"]) == {"west", "south", "east", "north"}
     assert "guarantee" in body["disclaimer"]
     assert body["help_near_m"] == 250
+    assert body["avoidance"] == {"radius_m": AVOID_RADIUS_M, "clearance_m": AVOID_CLEARANCE_M, "max_places": MAX_AVOID_PLACES}
 
 
 def test_route_and_feedback_flow(client, tmp_path):
@@ -79,7 +81,7 @@ def test_avoid_places_validation_and_unavailable_routes(client):
     avoids = [{"lat": A[0], "lng": A[1]}]
     data = client.post("/route", json=route_body(avoid_places=avoids)).json()
     assert [r["kind"] for r in data["routes"]] == ["fastest"]
-    assert data["avoidance"] == {"radius_m": 200, "places": avoids}
+    assert data["avoidance"] == {"radius_m": AVOID_RADIUS_M, "clearance_m": AVOID_CLEARANCE_M, "places": avoids}
     assert len(data["unavailable_routes"]) == 2
     assert client.post("/route", json=route_body(avoid_places=avoids * 21)).status_code == 422
     assert client.post("/route", json=route_body(avoid_places=[{"lat": 91, "lng": 0}])).status_code == 422

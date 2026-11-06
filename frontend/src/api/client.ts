@@ -2,6 +2,7 @@
  * Typed client for the SafePath API (docs/API.md). With VITE_USE_MOCK=true every call is served
  * from src/mocks/ after a short simulated delay, so the UI works without a backend.
  */
+import { DEFAULT_AVOIDANCE, avoidancePolicy } from '../lib/avoidancePolicy'
 import { env } from '../lib/env'
 import type {
   BusinessesLayerResponse,
@@ -103,20 +104,25 @@ export function isAbortError(err: unknown): boolean {
   return err instanceof DOMException && err.name === 'AbortError'
 }
 
+let currentAvoidancePolicy = DEFAULT_AVOIDANCE
+
 export const api = {
   getConfig: (opts?: RequestOptions) =>
     call(
       (m) => m.config(),
       () => http<ConfigResponse>('GET', '/config', undefined, opts),
       opts,
-    ),
+    ).then((config) => {
+      currentAvoidancePolicy = avoidancePolicy(config.avoidance)
+      return config
+    }),
 
   postRoute: (req: RouteRequest, opts?: RequestOptions) =>
     call(
       (m) => m.route(req),
       () => http<RouteResponse>('POST', '/route', req, opts),
       opts,
-    ).then((response) => validateRouteResponse(req, response)),
+    ).then((response) => validateRouteResponse(req, response, currentAvoidancePolicy)),
 
   getLightingLayer: (opts?: RequestOptions) =>
     call(
