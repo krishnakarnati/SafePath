@@ -1,5 +1,7 @@
 import pytest
 
+pytest.importorskip("osmnx")
+
 from pipeline import fetch, load_postgis
 
 
