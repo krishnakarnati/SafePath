@@ -1,4 +1,4 @@
-
+# Render blueprint for the SafePath API. The frontend deploys to Vercel (see frontend/).
 services:
   - type: web
     name: safepath-api
@@ -12,8 +12,8 @@ services:
       - key: PYTHON_VERSION
         value: 3.12.8
       - key: SAFEPATH_DATA_SOURCE
-        value: postgres          
-      - key: DATABASE_URL          
+        value: postgres # load the feature store from Supabase at startup
+      - key: DATABASE_URL # Supabase *session pooler* connection string (IPv4)
         sync: false
-      - key: CORS_ORIGINS          
+      - key: CORS_ORIGINS # e.g. https://safepath.vercel.app
         sync: false

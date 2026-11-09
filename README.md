@@ -1,6 +1,6 @@
 # SafePath
 
-SafePath recommends the most comfortable walking route, not just the fastest one: well-lit
+SafePath recommends the most _comfortable_ walking route, not just the fastest one: well-lit
 streets, open businesses and active sidewalks, weighted by what each person cares about.
 Walking routes cover all of Waterloo Region: Kitchener, Waterloo and Cambridge. It's a Google × University of Waterloo Futures Lab project.
 
@@ -55,8 +55,9 @@ taps a business. OSM is credited in the app.
 - **Backend → Render**: [`render.yaml`](render.yaml). The service loads the feature store from Supabase
   (`SAFEPATH_DATA_SOURCE=postgres`). [`.github/workflows/refresh-data.yml`](.github/workflows/refresh-data.yml)
   refreshes the full dataset weekly (network, roads, POIs, streetlights, and opening hours), rebuilds the
-  feature store, loads it into Supabase, and triggers a Render redeploy when `RENDER_DEPLOY_HOOK_URL` is configured.
-  Set the repository secret `DATABASE_URL` to the Supabase session-pooler connection string. The workflow can also be started manually from GitHub Actions.
+  feature store, loads it into Supabase, and triggers a Render redeploy. Configure the required repository
+  secrets `DATABASE_URL` (the Supabase session-pooler connection string) and `RENDER_DEPLOY_HOOK_URL`.
+  The workflow can also be started manually from GitHub Actions.
 - **Frontend → Vercel**: root directory `frontend/`, env vars from `frontend/.env.example`.
 - **CI**: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs backend lint and tests, then the frontend build.
 
