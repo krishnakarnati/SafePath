@@ -67,7 +67,11 @@ taps a business. OSM is credited in the app.
 ## Deployment
 
 - **Backend → Render**: [`render.yaml`](render.yaml). The service loads the feature store from Supabase
-  (`SAFEPATH_DATA_SOURCE=postgres`). Run `pipeline.load_postgis` after each data build.
+  (`SAFEPATH_DATA_SOURCE=postgres`). [`.github/workflows/refresh-data.yml`](.github/workflows/refresh-data.yml)
+  refreshes the full dataset weekly (network, roads, POIs, streetlights, and opening hours), rebuilds the
+  feature store, loads it into Supabase, and triggers a Render redeploy. Configure the required repository
+  secrets `DATABASE_URL` (the Supabase session-pooler connection string) and `RENDER_DEPLOY_HOOK_URL`.
+  The workflow can also be started manually from GitHub Actions.
 - **Frontend → Vercel**: root directory `frontend/`, env vars from `frontend/.env.example`.
 - **CI**: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs backend lint and tests, then the frontend build.
 
