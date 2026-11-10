@@ -8,9 +8,10 @@ import {
   BUSINESS_BADGE_ZOOM,
   BUSINESS_CLOSED_ZOOM,
   OPEN_BADGE_URL,
-  splitBadges,
+  OPEN_BUSINESS_CSS,
+  type splitBadges,
 } from '../../lib/businessMarkers'
-import { scoreColor } from '../../lib/colors'
+import { hexRgb, scoreColor } from '../../lib/colors'
 import { helpIconUrl } from '../../lib/helpIcons'
 import { pointAlong } from '../../lib/geo'
 
@@ -163,7 +164,7 @@ function lightDensityDomain(zoom: number): [number, number] {
 
 // --- Businesses ------------------------------------------------------------
 
-const OPEN_COLOR: Color = [190, 24, 147, 255]
+const OPEN_COLOR: Color = [...hexRgb(OPEN_BUSINESS_CSS), 255]
 const closedColor = (theme: Theme): Color => (theme === 'dark' ? [172, 180, 192, 235] : [107, 114, 128, 235])
 
 /** Density of open places, few → many. On a dark map more reads brighter, as with streetlights. */
@@ -172,7 +173,7 @@ export const BUSINESS_DENSITY_COLORS: Record<Theme, Color[]> = {
     [244, 170, 220, 60],
     [236, 120, 196, 110],
     [222, 70, 170, 150],
-    [190, 24, 147, 185],
+    [...hexRgb(OPEN_BUSINESS_CSS), 185],
     [150, 12, 118, 210],
     [105, 6, 90, 230],
   ],
@@ -190,10 +191,8 @@ export const BUSINESS_DENSITY_COLORS: Record<Theme, Color[]> = {
  * Zoomed out, a tight magenta glow shows which streets have the most places open. Kept narrow so it
  * doesn't cover the streetlight heatmap. Drawn under the routes, and gone once badges take over.
  */
-export function businessDensityLayer(businesses: Business[], theme: Theme, zoom: number): Layer | null {
-  if (zoom >= BUSINESS_BADGE_ZOOM) return null
-  const open = businesses.filter((b) => b.open === true)
-  if (!open.length) return null
+export function businessDensityLayer(open: Business[], theme: Theme, zoom: number): Layer | null {
+  if (zoom >= BUSINESS_BADGE_ZOOM || !open.length) return null
   const widen = 2 ** (0.5 * (14 - Math.min(16, Math.max(9, zoom))))
   return new HeatmapLayer<Business>({
     id: 'business-density',
@@ -237,29 +236,30 @@ function businessDots(
   })
 }
 
-/** Open places get bolder as you zoom in; closed or unknown ones stay small and only appear up close. */
+/**
+ * Open places get bolder as you zoom in; closed or unknown ones stay small and only appear up close.
+ * `badges` is `splitBadges` for the current whole zoom level, or null below the badge zoom.
+ */
 export function businessesLayer(
-  businesses: Business[],
+  open: Business[],
+  closed: Business[],
+  badges: ReturnType<typeof splitBadges> | null,
   onClick: (b: Business) => void,
   selectedId: string | null,
   theme: Theme,
   zoom: number,
 ): Layer[] {
-  if (!businesses.length) return []
-  const open = businesses.filter((b) => b.open === true)
-  const closed = businesses.filter((b) => b.open !== true)
-  const badgeZoom = zoom >= BUSINESS_BADGE_ZOOM
+  if (!open.length && !closed.length) return []
   const layers: Layer[] = []
   if (zoom >= BUSINESS_CLOSED_ZOOM && closed.length) {
     layers.push(businessDots('businesses-closed', closed, 3, 1, closedColor(theme), onClick))
   }
-  if (badgeZoom) {
-    const { badges, dots } = splitBadges(open, zoom)
-    layers.push(businessDots('businesses-open-dots', dots, 4, 1, OPEN_COLOR, onClick))
+  if (badges) {
+    layers.push(businessDots('businesses-open-dots', badges.dots, 4, 1, OPEN_COLOR, onClick))
     layers.push(
       new IconLayer<Business>({
         id: 'businesses-open-badges',
-        data: badges,
+        data: badges.badges,
         getPosition: (b) => [b.lng, b.lat],
         getIcon: () => ({ id: 'open', url: OPEN_BADGE_URL, width: 64, height: 64 }),
         getSize: BUSINESS_BADGE_PX,
@@ -277,14 +277,14 @@ export function businessesLayer(
     const outline = zoom >= BUSINESS_CLOSED_ZOOM ? 1.5 : zoom >= 13 ? 1 : 0
     layers.push(businessDots('businesses-open', open, radius, outline, OPEN_COLOR, onClick))
   }
-  const selected = selectedId ? businesses.find((b) => b.id === selectedId) : undefined
+  const selected = selectedId ? (open.find((b) => b.id === selectedId) ?? closed.find((b) => b.id === selectedId)) : undefined
   if (selected) {
     layers.push(
       new ScatterplotLayer<Business>({
         id: 'business-selected',
         data: [selected],
         getPosition: (b) => [b.lng, b.lat],
-        getRadius: badgeZoom ? 16 : 12,
+        getRadius: badges ? 16 : 12,
         radiusUnits: 'pixels',
         filled: false,
         stroked: true,

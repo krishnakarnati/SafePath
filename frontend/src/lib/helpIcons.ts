@@ -7,7 +7,8 @@ const HELP_SVG: Record<'police' | 'hospital', string> = {
   hospital:
     '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="5" fill="#d93025" stroke="#fff" stroke-width="1.5"/><path d="M10 6h4v4h4v4h-4v4h-4v-4H6v-4h4z" fill="#fff"/></svg>',
 }
-const toUrl = (svg: string) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+/** An inline SVG as an image URL (shared with the business badge). */
+export const toUrl = (svg: string) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
 const URLS = { police: toUrl(HELP_SVG.police), hospital: toUrl(HELP_SVG.hospital) }
 
 /** Map/list icon for a police station or hospital (`Business.category`). */
