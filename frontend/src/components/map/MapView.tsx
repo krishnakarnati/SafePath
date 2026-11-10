@@ -33,6 +33,29 @@ interface MapViewProps {
   children?: ReactNode
 }
 
+/**
+ * The one place the map's zoom is tracked. `<Map onZoomChanged>` missed the first fit: React runs
+ * child effects before their parent's, so <FitBounds> zoomed the map before <Map> had subscribed to
+ * zoom_changed. When the map was already laid out the zoom changed synchronously and no event
+ * reached us (when it wasn't, the change came later and got through, hence "sometimes"). Rendered
+ * before <FitBounds> and <PanTo>, this subscribes first and also reads the zoom when it subscribes,
+ * which covers a remounted map (theme change) too.
+ */
+function ZoomTracker({ onChange }: { onChange: (zoom: number) => void }) {
+  const map = useMap()
+  useEffect(() => {
+    if (!map) return
+    const read = () => {
+      const zoom = map.getZoom()
+      if (zoom !== undefined) onChange(zoom)
+    }
+    read()
+    const listener = map.addListener('zoom_changed', read)
+    return () => listener.remove()
+  }, [map, onChange])
+  return null
+}
+
 function PanTo({ target }: { target: { key: string; position: LatLng } | null | undefined }) {
   const map = useMap()
   const positionRef = useRef(target?.position)
@@ -164,9 +187,9 @@ export function MapView({
           disableDefaultUI
           fullscreenControl={false}
           onClick={handleClick}
-          onZoomChanged={onZoomChange ? (e) => onZoomChange(e.detail.zoom) : undefined}
           className="h-full w-full"
         >
+          {onZoomChange && <ZoomTracker onChange={onZoomChange} />}
           <DeckOverlay layers={layers} onObjectClick={markObjectClick} />
           <FitBounds fitKey={fitKey} points={fitPoints} padding={fitPadding} />
           <PanTo target={panTo} />

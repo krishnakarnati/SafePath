@@ -1,5 +1,6 @@
 import type { Business } from '../../api/types'
 import { businessName, categoryLabel, openStatus } from '../../lib/business'
+import { OPEN_BUSINESS_CSS } from '../../lib/businessMarkers'
 import { helpIconUrl, isHelpPlace } from '../../lib/helpIcons'
 import { formatClock } from '../../lib/time'
 
@@ -27,7 +28,8 @@ export function BusinessRow({ business, selected, onClick }: { business: Busines
       ) : (
         <span
           aria-hidden="true"
-          className={`h-2.5 w-2.5 shrink-0 rounded-full ${business.open === true ? 'bg-[#7c5cff] ring-1 ring-white' : 'bg-slate-400/50'}`}
+          className={`h-2.5 w-2.5 shrink-0 rounded-full ${business.open === true ? 'ring-1 ring-white' : 'bg-slate-400/50'}`}
+          style={business.open === true ? { background: OPEN_BUSINESS_CSS } : undefined}
         />
       )}
       <span className="min-w-0 flex-1">

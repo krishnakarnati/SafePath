@@ -7,9 +7,10 @@ import { mockRoute } from '../src/mocks/routes.ts'
 import { mockConfig } from '../src/mocks/data.ts'
 import { validateRouteResponse } from '../src/api/routeValidation.ts'
 import { quickPickTarget, routeTripKey } from '../src/lib/tripStops.ts'
-import type { RouteRequest, RouteResponse } from '../src/api/types.ts'
+import type { Business, RouteRequest, RouteResponse } from '../src/api/types.ts'
 import { journeyMetrics } from '../src/mocks/metrics.ts'
 import { BUSINESS_SEEDS } from '../src/mocks/geodata.ts'
+import { mercatorPx, splitBadges } from '../src/lib/businessMarkers.ts'
 
 const a = { lat: 43.4728, lng: -80.5421 }
 const b = { lat: 43.4643, lng: -80.5204 }
@@ -519,4 +520,48 @@ test('multi-stop mock routes list help places once for the whole trip, in passin
     )
   }
   assert.ok(res.routes.some((r) => r.help_places?.length))
+})
+
+test('crowded open places get one badge each and the rest stay tappable dots', () => {
+  const place = (id: string, lat: number, lng: number) =>
+    ({ id, name: id, category: 'cafe', lat, lng, opening_hours: null, open: true, closes_at: null }) as Business
+  // At zoom 16 one screen pixel is ~1.7 m here: a and b are ~4 px apart, c is far away.
+  const a = place('a', 43.4645, -80.5225)
+  const b = place('b', 43.46455, -80.52245)
+  const c = place('c', 43.47, -80.5)
+  const split = splitBadges([a, b, c], 16)
+  assert.deepEqual(
+    split.badges.map((p) => p.id),
+    ['a', 'c'],
+  )
+  assert.deepEqual(
+    split.dots.map((p) => p.id),
+    ['b'],
+  )
+  // Zoomed in far enough, the same two places no longer collide.
+  assert.equal(splitBadges([a, b], 21).badges.length, 2)
+})
+
+test('badges stacked north–south use the map projection, so they never overlap', () => {
+  const place = (id: string, lat: number, lng: number) =>
+    ({ id, name: id, category: 'cafe', lat, lng, opening_hours: null, open: true, closes_at: null }) as Business
+  const zoom = 16
+  const size = 256 * 2 ** zoom
+  // Latitude whose Web Mercator y is `y` pixels at this zoom (the inverse of mercatorPx).
+  const latAt = (y: number) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / size))) * 180) / Math.PI
+  const [, y] = mercatorPx(-80.5225, 43.4645, zoom)
+  const a = place('a', 43.4645, -80.5225)
+  const below = place('below', latAt(y + 20), -80.5225)
+  assert.ok(Math.abs(mercatorPx(below.lng, below.lat, zoom)[1] - y - 20) < 0.01)
+  const split = splitBadges([a, below], zoom)
+  assert.deepEqual(
+    split.badges.map((p) => p.id),
+    ['a'],
+  )
+  assert.deepEqual(
+    split.dots.map((p) => p.id),
+    ['below'],
+  )
+  // 40 px apart is clear of the 30 px gap: both get badges.
+  assert.equal(splitBadges([a, place('far', latAt(y + 40), -80.5225)], zoom).badges.length, 2)
 })
