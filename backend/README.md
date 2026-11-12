@@ -50,16 +50,11 @@ uv run pytest                   # unit + API tests, and the latency test once da
 
 Fastest = all weights 0; balanced = user weights × 0.4; comfort = user weights.
 
-**Buildings at night** (all three routes): corridors count as locked if it is dark at their actual
-entry or exit time. Searches exclude locked corridors and check each chosen path again. If eight
-attempts do not find a compliant path, an all-outdoor route is tried before allowing unavoidable
-indoor travel. This temporary policy follows the building-hours work in #11.
-
-**Personal places to avoid**: balanced and comfort additionally exclude all street geometry inside
-the configured clearance. Every building-search fallback keeps those exclusions active. Fastest
-ignores the personal list. The spatial index is built at store startup; `/config` exposes the shared
-radius, clearance and list limit. If exclusions disconnect a trip, only fastest is returned with an
-explanation for the missing options, including on the phone's collapsed route sheet.
+**Buildings at night** (all three routes): an indoor corridor (OSM `highway=corridor`, about 7 km)
+counts as locked if it's dark when the walker enters or leaves it, judged by the timing along the
+chosen route. Routes leave locked corridors out and go through a building only when there is no
+way around (e.g. the start or end is inside it), then as little indoors as possible. This is a
+temporary rule until real building hours are known (#11, #30).
 
 Time-dependent factors (open businesses, bar activity, darkness) are judged at the moment the
 walker reaches each street: departure time + walking time. The fastest search's distance field

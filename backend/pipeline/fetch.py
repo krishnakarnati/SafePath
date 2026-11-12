@@ -77,7 +77,11 @@ def overpass(query: str) -> dict:
         r = requests.post(f"{base}/interpreter", data={"data": query},
                           headers={"User-Agent": USER_AGENT}, timeout=300)
         r.raise_for_status()
-        return r.json()
+        data = r.json()
+        if data.get("remark") or data.get("error"):
+            remark = data.get("remark") or data.get("error")
+            raise RuntimeError(f"Overpass returned a non-success response with remark: {remark}")
+        return data
     return _with_overpass_fallback(run)
 
 
@@ -143,6 +147,24 @@ out geom tags;
     print(f"named roads: {len(roads)} ways")
 
 
+def _fetch_arcgis_page(url: str, params: dict) -> dict:
+    last = None
+    for attempt in range(6):
+        try:
+            r = requests.get(url, params=params, headers={"User-Agent": USER_AGENT}, timeout=120)
+            r.raise_for_status()
+            page = r.json()
+            if "error" in page:
+                raise RuntimeError(page["error"])
+            return page
+        except Exception as exc:  # noqa: BLE001 — ArcGIS sometimes returns transient partial data
+            last = exc
+            wait = 5 * 2 ** attempt
+            print(f"  ArcGIS {url} failed ({type(exc).__name__}: {str(exc)[:120]}); retry in {wait}s")
+            time.sleep(wait)
+    raise RuntimeError(f"All ArcGIS attempts failed: {last}")
+
+
 def fetch_kitchener_streetlights():
     minx, miny, maxx, maxy = study_area().bounds
     features = []
@@ -156,12 +178,16 @@ def fetch_kitchener_streetlights():
                 "inSR": 4326, "spatialRel": "esriSpatialRelIntersects",
                 "resultOffset": offset, "resultRecordCount": 2000, "orderByFields": "OBJECTID",
             }
-            r = requests.get(url, params=params, headers={"User-Agent": USER_AGENT}, timeout=120)
-            r.raise_for_status()
-            page = r.json()
-            if "error" in page:
-                raise RuntimeError(f"{layer}: {page['error']}")
-            for f in page.get("features", []):
+            page = _fetch_arcgis_page(url, params)
+            page_features = page.get("features", [])
+            if not page_features:
+                if page.get("exceededTransferLimit"):
+                    raise RuntimeError(
+                        f"{layer}: empty page while exceededTransferLimit is true at offset {offset}; "
+                        "refusing to keep a partial data set."
+                    )
+                break
+            for f in page_features:
                 g = f.get("geometry") or {}
                 if "x" in g:
                     features.append({"source": f"kitchener:{layer}",
@@ -169,7 +195,7 @@ def fetch_kitchener_streetlights():
                                      "lng": g["x"], "lat": g["y"]})
             if not page.get("exceededTransferLimit"):
                 break
-            offset += len(page.get("features", []))
+            offset += len(page_features)
     (RAW_DIR / "kitchener_streetlights.json").write_text(json.dumps(features))
     print(f"kitchener streetlights: {len(features)} poles in study-area bbox")
 

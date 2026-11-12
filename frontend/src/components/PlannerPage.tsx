@@ -8,6 +8,7 @@ import { useDebouncedValue } from '../hooks/useDebouncedValue'
 import { useFetch } from '../hooks/useFetch'
 import { useIsDesktop } from '../hooks/useMediaQuery'
 import type { ThemeState } from '../hooks/useTheme'
+import { BUSINESS_BADGE_ZOOM, splitBadges } from '../lib/businessMarkers'
 import { departureIso, type Departure } from '../lib/departure'
 import { formatLatLng } from '../lib/geo'
 import { useMapsAvailable } from '../lib/mapsAvailable'
@@ -37,7 +38,14 @@ import { storedMapType, storeMapType, type MapType } from '../lib/mapType'
 import { PanelCard } from './layout/PanelCard'
 import { Attribution } from './map/Attribution'
 import { LayerChips } from './map/LayerChips'
-import { avoidPlacesLayer, businessesLayer, helpLayer, lightingLayers, plannerRouteLayers, studyAreaLayer } from './map/layers'
+import {
+  businessDensityLayer,
+  businessesLayer,
+  helpLayer,
+  lightingLayers,
+  plannerRouteLayers,
+  studyAreaLayer,
+} from './map/layers'
 import { LayersMenu, type LayerVisibility } from './map/LayersMenu'
 import { MapControls } from './map/MapControls'
 import { MapTypeToggle } from './map/MapTypeToggle'
@@ -320,26 +328,36 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const shownBusinesses: Business[] =
     (layersVis.businesses ? (businessesLayerData.data?.businesses ?? selectedRoute?.businesses) : selectedRoute?.businesses) ??
     NO_BUSINESSES
+  // Split once per data change, not on every layer rebuild (zoom, theme, selection…).
+  const businessGroups = useMemo(
+    () => ({ open: shownBusinesses.filter((b) => b.open === true), closed: shownBusinesses.filter((b) => b.open !== true) }),
+    [shownBusinesses],
+  )
+  // The glow only ever comes from the layer's own data: never from a route's places while it loads or after an error.
+  const layerBusinesses = (layersVis.businesses && businessesLayerData.data?.businesses) || NO_BUSINESSES
+  const densityOpen = useMemo(() => layerBusinesses.filter((b) => b.open === true), [layerBusinesses])
+  // Badges are laid out per whole zoom level, so they don't flicker while pinch-zooming.
+  const badgeZoom = Math.floor(mapZoom)
+  const badgeSplit = useMemo(
+    () => (badgeZoom >= BUSINESS_BADGE_ZOOM ? splitBadges(businessGroups.open, badgeZoom) : null),
+    [businessGroups.open, badgeZoom],
+  )
   // Police & hospitals: all of them with the layer on, else the ones near the route while that preference is on.
   const helpPreferred = (weights?.police ?? 0) > 0
   const routeHelp = helpPreferred ? selectedRoute?.help_places : undefined
   const shownHelp: Business[] = (layersVis.help ? (helpLayerData.data?.places ?? routeHelp) : routeHelp) ?? NO_BUSINESSES
   const resolvedTheme = theme.resolved
   const selectedPrimary = selectedGroup?.primary ?? selectedKind
+  // Satellite imagery is dark whatever the theme.
+  const overlayTheme = mapType === 'satellite' ? 'dark' : resolvedTheme
   const layers = useMemo(() => {
     const out: (Layer | null)[] = [studyAreaLayer(cfg?.study_area, resolvedTheme)]
     if (avoidPlaces.length) out.push(avoidPlacesLayer(avoidPlaces, avoidPolicy.radius_m))
     if (layersVis.lighting && lighting.data) {
-      out.push(
-        ...lightingLayers(
-          lighting.data.points,
-          lighting.data.radius_m,
-          mapType === 'satellite' ? 'dark' : resolvedTheme,
-          mapZoom,
-          heatmap,
-        ),
-      )
+      out.push(...lightingLayers(lighting.data.points, lighting.data.radius_m, overlayTheme, mapZoom, heatmap))
     }
+    // The glow is for browsing the layer; a route's own places don't need it.
+    out.push(businessDensityLayer(densityOpen, overlayTheme, mapZoom))
     if (routeData) {
       out.push(
         ...plannerRouteLayers({
@@ -352,14 +370,26 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         }),
       )
     }
-    out.push(...businessesLayer(shownBusinesses, onBusinessClick, business?.id ?? null, resolvedTheme))
-    out.push(...helpLayer(shownHelp, onBusinessClick, business?.id ?? null, resolvedTheme))
+    out.push(
+      ...businessesLayer(
+        businessGroups.open,
+        businessGroups.closed,
+        badgeSplit,
+        onBusinessClick,
+        business?.id ?? null,
+        overlayTheme,
+        mapZoom,
+      ),
+    )
+    out.push(...helpLayer(shownHelp, onBusinessClick, business?.id ?? null, overlayTheme))
     return out.filter((l): l is Layer => l !== null)
   }, [
     cfg,
     avoidPlaces,
     avoidPolicy.radius_m,
     layersVis.lighting,
+    densityOpen,
+    overlayTheme,
     lighting.data,
     mapZoom,
     heatmap,
@@ -369,7 +399,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     mapType,
     onSelectRoute,
     onSegmentClick,
-    shownBusinesses,
+    businessGroups,
+    badgeSplit,
     shownHelp,
     onBusinessClick,
     business,
@@ -607,7 +638,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
             zoom={mapZoom}
             businesses={layersVis.businesses}
             help={layersVis.help}
-            theme={mapType === 'satellite' ? 'dark' : resolvedTheme}
+            theme={overlayTheme}
           />
         </div>
         {/* Desktop: clear Google's logo in the corner. */}

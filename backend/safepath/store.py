@@ -81,6 +81,7 @@ class FeatureStore:
     indoor: np.ndarray = field(init=False)
     graph_edge: np.ndarray = field(init=False)      # CSR entry → segment index
     routable_nodes: np.ndarray = field(init=False)
+    indoor: np.ndarray = field(init=False)          # segment is inside a building
     poi_kind: np.ndarray = field(init=False)
     poi_slots: np.ndarray = field(init=False)       # (P, 672) bool
     poi_hours_known: np.ndarray = field(init=False)
@@ -116,6 +117,8 @@ class FeatureStore:
         xy = np.column_stack(_to_utm(self.coords[:, 0], self.coords[:, 1]))
         lines = shapely.linestrings(xy, indices=np.repeat(np.arange(n_seg), np.diff(self.coord_offsets)))
         self.segment_tree = shapely.STRtree(lines)
+
+        self.indoor = np.array([h in INDOOR_HIGHWAYS for h in self.highway], dtype=bool)
 
         self.poi_kind = np.array([p["kind"] for p in self.pois], dtype=object)
         # The build already drops these; doing it again here means a feature store built before an

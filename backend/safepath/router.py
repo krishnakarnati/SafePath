@@ -27,7 +27,6 @@ from .config import (
     DISCLAIMER,
     FACTOR_KEYS,
     LOCKED_INDOOR_FACTOR,
-    MAX_AVOID_PLACES,
     MAX_SNAP_DISTANCE_M,
     REPORT_WEIGHT,
     SERVICE_AREA_NAME,
@@ -197,7 +196,7 @@ def _locked_on_path(store: FeatureStore, hops: np.ndarray, dep: Departure) -> np
 
 def route_around_buildings(store: FeatureStore, source: int, target: int, cost: np.ndarray,
                            locked: np.ndarray, dep: Departure, known_hops: np.ndarray | None = None,
-                           max_passes: int = 8, blocked: np.ndarray | None = None) -> list[int]:
+                           max_passes: int = 8) -> list[int]:
     """Cheapest path that never enters a building after dark.
 
     Locked segments are left out of the graph, and the chosen path is checked against when the
@@ -206,9 +205,6 @@ def route_around_buildings(store: FeatureStore, source: int, target: int, cost: 
     Only when no path avoids them does the route go through, as little indoors as possible (e.g.
     the start is inside a building).
     """
-    # Preserve user exclusions through normal searches, retry exhaustion and indoor fallbacks.
-    if blocked is not None:
-        cost = np.where(blocked, np.inf, cost)
     locked = locked.copy()
     for _ in range(max_passes):
         open_cost = np.where(locked, np.inf, cost)
@@ -527,6 +523,7 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
 
     unavailable = []
     routes = []
+    # Each leg of the route found first (fastest): a known path that bounds the later searches.
     known_hops: dict[int, np.ndarray] = {}
     for kind in KINDS:
         if kind != "fastest" and avoidance_failed:
@@ -542,19 +539,16 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
             path = fast_nodes
             leg_dep = departure_info(leg_when)
             if kind == "fastest":
+                # Walk around buildings that may be locked when the walker gets there.
                 if len(_locked_on_path(store, fastest_hops, leg_dep)):
                     path = route_around_buildings(store, snapped[index], snapped[index + 1], cost,
-                                                 locked_estimate(store, dist, leg_dep), leg_dep)
+                                                  locked_estimate(store, dist, leg_dep), leg_dep)
             elif len(fast_nodes) > 1:
-                penalties = segment_state(store, None, eta_estimate(store, dist), leg_dep).penalties
-                cost = scoring.edge_costs(store.length, penalties, _weights(user_w, kind))
-                # Reuse the building-safe fastest path as a bound when it also respects the list.
-                bound = known_hops.get(index, avoided_legs[index])
-                if blocked[bound].any():
-                    bound = avoided_legs[index]
+                state = segment_state(store, None, eta_estimate(store, dist), leg_dep)
+                cost = scoring.edge_costs(store.length, state.penalties, _weights(user_w, kind))
                 path = route_around_buildings(store, snapped[index], snapped[index + 1], cost,
-                                             locked_estimate(store, dist, leg_dep), leg_dep,
-                                             bound, blocked=blocked)
+                                              locked_estimate(store, dist, leg_dep), leg_dep,
+                                              known_hops.get(index))
             idx = np.array([i for i, _ in _path_segments(store, path)], dtype=int)
             known_hops.setdefault(index, idx)
             length = float(store.length[idx].sum())
