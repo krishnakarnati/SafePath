@@ -39,6 +39,7 @@ import { PanelCard } from './layout/PanelCard'
 import { Attribution } from './map/Attribution'
 import { LayerChips } from './map/LayerChips'
 import {
+  avoidPlacesLayer,
   businessDensityLayer,
   businessesLayer,
   helpLayer,

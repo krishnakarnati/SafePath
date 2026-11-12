@@ -27,6 +27,7 @@ from .config import (
     DISCLAIMER,
     FACTOR_KEYS,
     LOCKED_INDOOR_FACTOR,
+    MAX_AVOID_PLACES,
     MAX_SNAP_DISTANCE_M,
     REPORT_WEIGHT,
     SERVICE_AREA_NAME,
@@ -196,7 +197,7 @@ def _locked_on_path(store: FeatureStore, hops: np.ndarray, dep: Departure) -> np
 
 def route_around_buildings(store: FeatureStore, source: int, target: int, cost: np.ndarray,
                            locked: np.ndarray, dep: Departure, known_hops: np.ndarray | None = None,
-                           max_passes: int = 8) -> list[int]:
+                           max_passes: int = 8, blocked: np.ndarray | None = None) -> list[int]:
     """Cheapest path that never enters a building after dark.
 
     Locked segments are left out of the graph, and the chosen path is checked against when the
@@ -205,6 +206,9 @@ def route_around_buildings(store: FeatureStore, source: int, target: int, cost: 
     Only when no path avoids them does the route go through, as little indoors as possible (e.g.
     the start is inside a building).
     """
+    # Keep personal exclusions hard, including all-outdoor and indoor fallback searches.
+    if blocked is not None:
+        cost = np.where(blocked, np.inf, cost)
     locked = locked.copy()
     for _ in range(max_passes):
         open_cost = np.where(locked, np.inf, cost)
@@ -546,9 +550,12 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
             elif len(fast_nodes) > 1:
                 state = segment_state(store, None, eta_estimate(store, dist), leg_dep)
                 cost = scoring.edge_costs(store.length, state.penalties, _weights(user_w, kind))
+                bound = known_hops.get(index, avoided_legs[index])
+                if blocked[bound].any():
+                    bound = avoided_legs[index]
                 path = route_around_buildings(store, snapped[index], snapped[index + 1], cost,
                                               locked_estimate(store, dist, leg_dep), leg_dep,
-                                              known_hops.get(index))
+                                              bound, blocked=blocked)
             idx = np.array([i for i, _ in _path_segments(store, path)], dtype=int)
             known_hops.setdefault(index, idx)
             length = float(store.length[idx].sum())
