@@ -50,6 +50,12 @@ uv run pytest                   # unit + API tests, and the latency test once da
 
 Fastest = all weights 0; balanced = user weights × 0.4; comfort = user weights.
 
+**Buildings at night** (all three routes): an indoor corridor (OSM `highway=corridor`, about 7 km)
+counts as locked if it's dark when the walker enters or leaves it, judged by the timing along the
+chosen route. Routes leave locked corridors out and go through a building only when there is no
+way around (e.g. the start or end is inside it), then as little indoors as possible. This is a
+temporary rule until real building hours are known (#11, #30).
+
 Time-dependent factors (open businesses, bar activity, darkness) are judged at the moment the
 walker reaches each street: departure time + walking time. The fastest search's distance field
 gives that time for routing; returned routes are re-scored with the exact time along the route.
