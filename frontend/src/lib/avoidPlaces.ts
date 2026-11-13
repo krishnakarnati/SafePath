@@ -11,7 +11,7 @@ export interface AvoidPlace {
   position: LatLng
 }
 
-function safePlaces(raw: unknown): AvoidPlace[] {
+function safePlaces(raw: unknown, policy?: AvoidancePolicy): AvoidPlace[] {
   if (!Array.isArray(raw)) return []
   return raw
     .filter(
@@ -23,7 +23,7 @@ function safePlaces(raw: unknown): AvoidPlace[] {
         Math.abs(p.position.lat) <= 90 &&
         Math.abs(p.position.lng) <= 180,
     )
-    .slice(0, DEFAULT_AVOIDANCE.max_places)
+    .slice(0, policy?.max_places ?? raw.length)
     .map((p) => {
       const userLabel =
         p.labelSource === 'user' &&
@@ -39,20 +39,21 @@ function safePlaces(raw: unknown): AvoidPlace[] {
     })
 }
 
-export function storedAvoidPlaces(): AvoidPlace[] {
+export function storedAvoidPlaces(policy?: AvoidancePolicy): AvoidPlace[] {
   try {
     const raw = readStorage(KEY)
     const places = safePlaces(JSON.parse(raw ?? '[]'))
     // Old versions copied search labels. Remove those unmarked labels without losing coordinates.
     if (raw !== null && raw !== JSON.stringify(places)) storeAvoidPlaces(places)
-    return places
+    // Don't erase entries while /config is loading or when a temporary policy has a lower limit.
+    return policy ? safePlaces(places, policy) : places
   } catch {
     return []
   }
 }
 
-export function storeAvoidPlaces(places: AvoidPlace[]): void {
-  writeStorage(KEY, JSON.stringify(safePlaces(places)))
+export function storeAvoidPlaces(places: AvoidPlace[], policy?: AvoidancePolicy): void {
+  writeStorage(KEY, JSON.stringify(safePlaces(places, policy)))
 }
 
 /** Minimum distance to every line segment, including bends; never just the vertices. */

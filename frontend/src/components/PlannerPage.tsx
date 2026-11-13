@@ -125,7 +125,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     setWeightsState(next)
     storeWeights(next)
   }, [])
-  const [avoidPlaces, setAvoidPlacesState] = useState(storedAvoidPlaces)
+  const [savedAvoidPlaces, setAvoidPlacesState] = useState(() => storedAvoidPlaces())
+  const avoidPlaces = useMemo(() => savedAvoidPlaces.slice(0, avoidPolicy.max_places), [savedAvoidPlaces, avoidPolicy.max_places])
   const [avoidOpen, setAvoidOpen] = useState(false)
   const account = useAccount()
   const syncStatus = useAccountPreferences(supabase, account.user?.id ?? null, weightsOverride, setWeights)
@@ -160,13 +161,16 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const [rated, setRated] = useState<ReadonlySet<string>>(new Set())
   const [sheetSnap, setSheetSnap] = useState<Snap>('peek')
   const [sheetPx, setSheetPx] = useState(0)
-  const setAvoidPlaces = useCallback((next: AvoidPlace[]) => {
-    setAvoidPlacesState(next)
-    storeAvoidPlaces(next)
-    setPanTarget(null)
-    setDetailsOpen(false)
-    setRateOpen(false)
-  }, [])
+  const setAvoidPlaces = useCallback(
+    (next: AvoidPlace[]) => {
+      setAvoidPlacesState(next)
+      storeAvoidPlaces(next, avoidPolicy)
+      setPanTarget(null)
+      setDetailsOpen(false)
+      setRateOpen(false)
+    },
+    [avoidPolicy],
+  )
 
   // A new trip starts on the fastest route again (adjust state during render, no effect needed).
   const tripKey = JSON.stringify(stops.map((s) => s.place?.position ?? null))
@@ -204,7 +208,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const debouncedRouteKey = useDebouncedValue(routeKey, 400)
   const routes = useFetch(debouncedRouteKey, (signal) =>
     debouncedRouteKey
-      ? api.postRoute(JSON.parse(debouncedRouteKey) as RouteRequest, { signal })
+      ? api.postRoute(JSON.parse(debouncedRouteKey) as RouteRequest, avoidPolicy, { signal })
       : Promise.reject(new Error('no request')),
   )
   // Keep the last routes for the same itinerary while settings update. Never

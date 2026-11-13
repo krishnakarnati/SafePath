@@ -61,7 +61,8 @@ test('saved avoidance entries survive reload; malformed data and oversized lists
     dom.window.localStorage.setItem('safepath.avoidPlaces', '{broken')
     assert.deepEqual(storedAvoidPlaces(), [])
     dom.window.localStorage.setItem('safepath.avoidPlaces', JSON.stringify(Array.from({ length: 25 }, () => place)))
-    assert.equal(storedAvoidPlaces().length, 20)
+    assert.equal(storedAvoidPlaces().length, 25, 'startup must preserve entries until the server policy is known')
+    assert.equal(storedAvoidPlaces(DEFAULT_AVOIDANCE).length, DEFAULT_AVOIDANCE.max_places)
     storeAvoidPlaces([])
     assert.deepEqual(storedAvoidPlaces(), [])
   } finally {
@@ -145,4 +146,75 @@ test('clearance and response validation use the supplied server policy', () => {
   assert.throws(() => validateRouteResponse(req, res, policy), /places to avoid/)
   const applied = { ...res, avoidance: { ...policy, places: [a] } }
   assert.equal(validateRouteResponse(req, applied, policy), applied)
+})
+
+test('storage follows server limits above and below 20 without erasing entries on read', () => {
+  const dom = new JSDOM('', { url: 'http://localhost' })
+  Object.assign(globalThis, { window: dom.window })
+  try {
+    const entries = Array.from({ length: 28 }, (_, i) => ({
+      id: String(i),
+      label: `My place ${i}`,
+      labelSource: 'user' as const,
+      position: a,
+    }))
+    const larger = { ...DEFAULT_AVOIDANCE, max_places: 30 }
+    const smaller = { ...DEFAULT_AVOIDANCE, max_places: 5 }
+    storeAvoidPlaces(entries, larger)
+    assert.equal(storedAvoidPlaces().length, 28)
+    assert.equal(storedAvoidPlaces(larger).length, 28)
+    assert.equal(storedAvoidPlaces(smaller).length, 5)
+    assert.equal(JSON.parse(dom.window.localStorage.getItem('safepath.avoidPlaces')!).length, 28)
+    storeAvoidPlaces(entries, smaller)
+    assert.equal(storedAvoidPlaces().length, 5)
+  } finally {
+    dom.window.close()
+    Reflect.deleteProperty(globalThis, 'window')
+  }
+})
+
+test('concurrent route calls validate their caller policy independently of configuration fetches', async () => {
+  const { createServer } = await import('vite')
+  const server = await createServer({
+    server: { middlewareMode: true, hmr: false },
+    appType: 'custom',
+    plugins: [
+      {
+        name: 'avoidance-client-test-env',
+        enforce: 'pre',
+        resolveId(id) {
+          if (id === '../lib/env') return '\0avoidance-client-env'
+        },
+        load(id) {
+          if (id === '\0avoidance-client-env') return `export const env = {apiUrl:'http://test.invalid',useMock:false};`
+        },
+      },
+    ],
+  })
+  const originalFetch = globalThis.fetch
+  const pending: ((response: Response) => void)[] = []
+  const req = { ...request, avoid_places: [a] }
+  const policy1 = { ...DEFAULT_AVOIDANCE }
+  const policy2 = { radius_m: 350, clearance_m: 351, max_places: 30 }
+  const response = mockRoute(req)
+  try {
+    globalThis.fetch = async (url) => {
+      if (String(url).endsWith('/config'))
+        return new Response(JSON.stringify({ avoidance: { radius_m: 900, clearance_m: 901, max_places: 40 } }))
+      return new Promise<Response>((resolve) => pending.push(resolve))
+    }
+    const { api } = await server.ssrLoadModule('/src/api/client.ts')
+    const first = api.postRoute(req, policy1)
+    const second = api.postRoute(req, policy2)
+    await api.getConfig()
+    assert.equal(pending.length, 2)
+    pending[1](new Response(JSON.stringify({ ...response, avoidance: { ...policy2, places: [a] } })))
+    pending[0](new Response(JSON.stringify(response)))
+    const result = await Promise.all([first, second])
+    assert.equal(result[0].avoidance.radius_m, policy1.radius_m)
+    assert.equal(result[1].avoidance.radius_m, policy2.radius_m)
+  } finally {
+    globalThis.fetch = originalFetch
+    await server.close()
+  }
 })

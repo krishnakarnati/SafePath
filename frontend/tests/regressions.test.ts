@@ -352,9 +352,14 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
     await reset()
     const { api } = await server.ssrLoadModule('/src/api/client.ts')
     api.getConfig = async () => mockConfig
-    const pending: { request: RouteRequest; resolve: (r: RouteResponse) => void; reject: (e: Error) => void }[] = []
-    api.postRoute = (req: RouteRequest) =>
-      new Promise<RouteResponse>((resolve, reject) => pending.push({ request: req, resolve, reject }))
+    const pending: {
+      request: RouteRequest
+      policy: AvoidancePolicy
+      resolve: (r: RouteResponse) => void
+      reject: (e: Error) => void
+    }[] = []
+    api.postRoute = (req: RouteRequest, policy: AvoidancePolicy) =>
+      new Promise<RouteResponse>((resolve, reject) => pending.push({ request: req, policy, resolve, reject }))
     const { PlannerPage } = await server.ssrLoadModule('/src/components/PlannerPage.tsx')
     const mountPlanner = async () => {
       await act(async () =>
@@ -548,6 +553,36 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
       assert.equal(sheet.querySelector('[aria-expanded="false"]') !== null, true, 'sheet is at the collapsed peek state')
       assert.match(sheet.querySelector('[role="status"]')!.textContent!, /Balanced and most comfortable routes are unavailable/)
       dom.window.localStorage.removeItem('safepath.avoidPlaces')
+    })
+    await reset()
+    desktop = true
+    await t.test('planner uses a late server limit and passes the policy with each route request', async () => {
+      const originalConfig = api.getConfig
+      const entries = Array.from({ length: 25 }, (_, i) => ({
+        id: String(i),
+        label: `My place ${i}`,
+        labelSource: 'user',
+        position: c,
+      }))
+      dom.window.localStorage.setItem('safepath.avoidPlaces', JSON.stringify(entries))
+      try {
+        for (const max of [30, 5]) {
+          pending.length = 0
+          const policy = { radius_m: 200, clearance_m: 201, max_places: max }
+          api.getConfig = async () => ({ ...mockConfig, avoidance: policy })
+          await mountPlanner()
+          await click('Uptown')
+          await click('UW DC')
+          await flush(450)
+          assert.equal(pending.at(-1)!.request.avoid_places!.length, Math.min(max, entries.length))
+          assert.deepEqual(pending.at(-1)!.policy, policy)
+          assert.equal(JSON.parse(dom.window.localStorage.getItem('safepath.avoidPlaces')!).length, entries.length)
+          await reset()
+        }
+      } finally {
+        api.getConfig = originalConfig
+        dom.window.localStorage.removeItem('safepath.avoidPlaces')
+      }
     })
   } finally {
     await act(async () => root.unmount())
