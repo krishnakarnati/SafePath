@@ -102,7 +102,8 @@ def refresh_reports(force: bool = False):
         return
     try:
         night, day = feedback.report_penalties(
-            state.feedback.segment_reports(), state.store.seg_index, len(state.store.seg_id))
+            state.feedback.segment_reports(), state.store.seg_index, len(state.store.seg_id),
+            segment_mappings=state.feedback.segment_id_mappings())
         state.store.report_penalty_night, state.store.report_penalty_day = night, day
     except Exception:  # noqa: BLE001 — reports are a bonus factor; routing must keep working
         log.exception("could not refresh segment reports")

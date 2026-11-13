@@ -46,6 +46,22 @@ Field survey ───┤                       (Supabase/PostGIS)        ▲
 User feedback ──┘                                                  └── feedback, reports, study
 ```
 
+### Segment identity across network refreshes
+
+Segment IDs are the sorted OSM endpoint-node pair (`<node-a>-<node-b>`), not a position in the
+feature-store array. This keeps IDs stable when graph ordering changes. Because OSM can also split,
+merge or replace nodes, each rebuild compares old and new segment geometry in metres and persists
+historical aliases in `segment_id_mappings` (Supabase) or
+`backend/data/processed/segment_id_mappings.json` (local mode). A high-confidence one-to-one match
+is marked `mapped`; a confidently covered split maps to each child; unchanged IDs are `stable`.
+Nearby but inconclusive candidates are `ambiguous`, and segments with no candidate are `unmatched`.
+Ambiguous/unmatched reports remain stored against their original ID and are not applied to routing;
+the recorded status makes that loss of current applicability explicit rather than silently attaching
+the report to a guess. Mapped reports are applied to current IDs without rewriting their source rows.
+
+User-study responses contain trip IDs and route-metric snapshots, not segment IDs. Refreshes never
+truncate `study_responses`, so the historical choices and metrics remain unchanged.
+
 Data rules that follow from the Google Maps Platform terms: comfort scoring uses only OSM,
 municipal and field-survey data. Google Places content is never stored; it's fetched live when someone
 taps a business. OSM is credited in the app.
@@ -57,6 +73,7 @@ taps a business. OSM is credited in the app.
   refreshes the full dataset weekly (network, roads, POIs, streetlights, and opening hours), rebuilds the
   feature store, loads it into Supabase, and triggers a Render redeploy. Configure the required repository
   secrets `DATABASE_URL` (the Supabase session-pooler connection string) and `RENDER_DEPLOY_HOOK_URL`.
+  Apply all Supabase migrations, including the segment-ID mapping migration, before the next refresh.
   The workflow can also be started manually from GitHub Actions.
 - **Frontend → Vercel**: root directory `frontend/`, env vars from `frontend/.env.example`.
 - **CI**: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs backend lint and tests, then the frontend build.

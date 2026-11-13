@@ -26,3 +26,10 @@ def test_validate_feature_counts_rejects_sharp_drop():
 
     with pytest.raises(RuntimeError, match="segments|pois|lamps"):
         load_postgis.validate_feature_counts(current, new)
+
+
+def test_refresh_replaces_only_feature_tables_and_preserves_references():
+    assert "segments" in load_postgis.FEATURE_TABLES
+    assert "segment_reports" not in load_postgis.FEATURE_TABLES
+    assert "study_responses" not in load_postgis.FEATURE_TABLES
+    assert "segment_id_mappings" not in load_postgis.FEATURE_TABLES

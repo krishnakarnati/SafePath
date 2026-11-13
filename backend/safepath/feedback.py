@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 
 import numpy as np
 
-from .config import DATA_DIR, DATABASE_URL, REPORT_HALF_LIFE_DAYS, REPORT_MIN_SESSIONS
+from .config import DATA_DIR, DATABASE_URL, PROCESSED_DIR, REPORT_HALF_LIFE_DAYS, REPORT_MIN_SESSIONS
 
 TABLES = ("route_feedback", "segment_reports", "study_responses")
 
@@ -36,6 +36,18 @@ class LocalStore:
         if not path.exists():
             return []
         return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+    def segment_id_mappings(self) -> dict[str, list[str]]:
+        path = PROCESSED_DIR / "segment_id_mappings.json"
+        if not path.exists():
+            return {}
+        mappings: dict[str, list[str]] = defaultdict(list)
+        for row in json.loads(path.read_text()):
+            if row["current_segment_id"] is not None:
+                mappings[row["source_segment_id"]].append(row["current_segment_id"])
+            else:
+                mappings.setdefault(row["source_segment_id"], [])
+        return dict(mappings)
 
 
 class PostgresStore:
@@ -64,13 +76,29 @@ class PostgresStore:
             cols = [c.name for c in cur.description]
             return [dict(zip(cols, r)) for r in cur.fetchall()]
 
+    def segment_id_mappings(self) -> dict[str, list[str]]:
+        with self.pool.connection() as conn:
+            rows = conn.execute(
+                "select source_segment_id, current_segment_id from segment_id_mappings "
+                "order by source_segment_id, current_segment_id"
+            ).fetchall()
+        mappings: dict[str, list[str]] = defaultdict(list)
+        for source, target in rows:
+            if target is not None:
+                mappings[source].append(target)
+            else:
+                mappings.setdefault(source, [])
+        return dict(mappings)
+
 
 def open_store():
     return PostgresStore(DATABASE_URL) if DATABASE_URL else LocalStore()
 
 
 def report_penalties(reports: list[dict], seg_index: dict[str, int], n_segments: int,
-                     now: datetime | None = None) -> tuple[np.ndarray, np.ndarray]:
+                     now: datetime | None = None,
+                     segment_mappings: dict[str, list[str]] | None = None
+                     ) -> tuple[np.ndarray, np.ndarray]:
     """Night and day penalty arrays from shared segment reports.
 
     A segment is affected only once at least ``REPORT_MIN_SESSIONS`` independent sessions have
@@ -82,9 +110,14 @@ def report_penalties(reports: list[dict], seg_index: dict[str, int], n_segments:
         created = r["created_at"]
         if isinstance(created, str):
             created = datetime.fromisoformat(created)
-        key = (r["segment_id"], bool(r["is_night"]))
-        prev = latest[key].get(r["session_id"])
-        latest[key][r["session_id"]] = max(created, prev) if prev else created
+        source_id = r["segment_id"]
+        targets = (segment_mappings or {}).get(source_id)
+        if targets is None:
+            targets = [source_id] if source_id in seg_index else []
+        for target in targets:
+            key = (target, bool(r["is_night"]))
+            prev = latest[key].get(r["session_id"])
+            latest[key][r["session_id"]] = max(created, prev) if prev else created
 
     night, day = np.zeros(n_segments), np.zeros(n_segments)
     for (seg, is_night), sessions in latest.items():
