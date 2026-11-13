@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { Bounds, LatLng, Weights } from '../../api/types'
+import { FACTOR_KEYS } from '../../api/types'
 import { buddyGateway, type BuddyGateway, type BuddyProfile, type BuddySession } from '../../buddy/client'
 import type { PlaceValue } from '../../lib/places'
 import { formatClock, torontoInputValues, torontoWallTimeToDate } from '../../lib/time'
@@ -10,7 +11,8 @@ interface Props {
   origin: PlaceValue | null
   destination: PlaceValue | null
   departure: string | null
-  weights: Weights
+  weights: Weights | null
+  biasCenter: LatLng
   avoidPlaces: LatLng[]
   bounds: Bounds | null
   onClose: () => void
@@ -20,11 +22,23 @@ const FIELD_INPUT = 'h-11 w-full bg-transparent px-2 text-[15px] text-fg placeho
 const metres = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)} km` : `${Math.round(n)} m`)
 const minutes = (n: number) => `${Math.ceil(n / 60)} min`
 
+function similarPreferences(preferences: Partial<Weights>, weights: Weights | null): boolean {
+  if (!weights) return false
+  const differences = FACTOR_KEYS.map((key) => {
+    const value = preferences[key]
+    return typeof value === 'number' ? Math.abs(value - weights[key]) : Infinity
+  })
+  // Require at least 80% similarity across all factors and no disagreement larger than one step.
+  const similarity = 1 - differences.reduce((sum, value) => sum + value, 0) / (3 * FACTOR_KEYS.length)
+  return similarity >= 0.8 && differences.every((difference) => difference <= 1)
+}
+
 export function BuddyPanel({
   origin,
   destination,
   departure,
   weights,
+  biasCenter,
   avoidPlaces,
   bounds,
   onClose,
@@ -62,6 +76,10 @@ export function BuddyPanel({
 
   async function search() {
     const when = torontoWallTimeToDate(date, time)
+    if (!weights) {
+      setError('SafePath preferences are still loading. Please try again in a moment.')
+      return
+    }
     if (!start || !end || !when || Number.isNaN(when.getTime())) {
       setError('Choose a start, destination and departure time.')
       return
@@ -91,7 +109,7 @@ export function BuddyPanel({
     }
   }
   const initialSearch = useEffectEvent(() => {
-    if (start && end) void search()
+    if (start && end && weights) void search()
   })
 
   useEffect(() => {
@@ -151,7 +169,7 @@ export function BuddyPanel({
           invalidate()
           update(p)
         }}
-        biasCenter={{ lat: 43.4643, lng: -80.5204 }}
+        biasCenter={biasCenter}
         bounds={bounds}
         inputClassName={FIELD_INPUT}
       />
@@ -213,7 +231,7 @@ export function BuddyPanel({
               />
             </label>
           </div>
-          <button className={`${btnSecondary} w-full`} type="submit" disabled={busy}>
+          <button className={`${btnSecondary} w-full`} type="submit" disabled={busy || !weights}>
             {busy ? 'Calculating…' : 'Find walking buddies'}
           </button>
         </form>
@@ -223,7 +241,7 @@ export function BuddyPanel({
           </p>
         )}
         <div aria-live="polite" className="space-y-3">
-          {shown.map((p, index) => (
+          {shown.map((p) => (
             <article key={p.id} className="space-y-2 rounded-xl border border-line p-3">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
@@ -231,7 +249,7 @@ export function BuddyPanel({
                     <h3 className="min-w-0 truncate font-medium" title={p.name}>
                       {p.name}
                     </h3>
-                    {index < 3 && (
+                    {similarPreferences(p.preferences, weights) && (
                       <span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-medium text-accent">
                         Similar preferences
                       </span>

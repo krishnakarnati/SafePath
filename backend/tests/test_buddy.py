@@ -39,16 +39,17 @@ def act(service, result, profile, action):
 
 
 def test_real_routes_overlap_direction_and_time(service, monkeypatch):
-    original, calls = router.plan, []
+    original, calls = router.route_around_buildings, []
 
     def tracked(*args, **kwargs):
         calls.append(args)
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(router, 'plan', tracked)
+    monkeypatch.setattr(router, 'route_around_buildings', tracked)
+    monkeypatch.setattr(router, 'plan', lambda *args, **kwargs: pytest.fail('Buddy matching must not build three alternatives'))
     result = service.search(trip())
     cards = {p['id']: p for p in result['profiles']}
-    assert len(calls) >= 4
+    assert calls
     assert cards['one']['metrics']['shared_distance_m'] == 200
     assert cards['one']['metrics']['shared_walk_percent'] == 100
     assert cards['one']['metrics']['detour_s'] == 0
@@ -166,3 +167,29 @@ def test_actual_detours_and_avoidance_are_not_cosmetic(service, monkeypatch):
     blocked = Search(**{**trip().model_dump(), 'avoid_places': [{'lat': C[0], 'lng': C[1]}]})
     result = service.search(blocked)
     assert all(p['metrics'] is None for p in result['profiles'])
+
+
+def test_peer_and_leg_cache_reused_without_freezing_time_weights_or_exclusions(service, monkeypatch):
+    from safepath import buddy_routing
+
+    from .conftest import C
+    original, calls = buddy_routing.csgraph.dijkstra, []
+
+    def tracked(*args, **kwargs):
+        calls.append(kwargs)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(buddy_routing.csgraph, 'dijkstra', tracked)
+    service.search(trip())
+    cold = len(calls)
+    assert cold > 0
+    service.search(trip())
+    assert len(calls) == cold
+    service.search(trip(departure_time=WHEN + timedelta(minutes=1)))
+    assert len(calls) > cold
+    walker = service.walker
+    plain = walker.walk(A, B, WHEN, ZERO, [])
+    lit = walker.walk(A, B, WHEN, {'lighting': 3}, [])
+    excluded = walker.walk(A, B, WHEN, {'lighting': 3}, [C])
+    assert plain['distance_m'] == excluded['distance_m'] == 200
+    assert lit['distance_m'] == 700

@@ -432,12 +432,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       : null
   const panTo = routeData ? null : panTarget
   const fitPadding: google.maps.Padding = desktop
-    ? {
-        top: 48,
-        bottom: 48,
-        left: directionsOpen ? PANEL_W + PANEL_GAP * 3 : 48,
-        right: 80,
-      }
+    ? { top: 48, bottom: 48, left: directionsOpen ? PANEL_W + PANEL_GAP * 3 : 48, right: 80 }
     : { top: phoneCardBottom + 12, bottom: 24, left: 24, right: 64 }
 
   const attribution = useMemo(() => [...(cfg?.attribution ?? []), ...(routeData?.attribution ?? [])], [cfg, routeData])
@@ -743,7 +738,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           origin={origin}
           destination={destination}
           departure={depIso}
-          weights={weights ?? { lighting: 2, businesses: 1, police: 0, bars: 1 }}
+          weights={weights}
+          biasCenter={cfg?.center ?? FALLBACK_CENTER}
           avoidPlaces={avoidPlaces.map((p) => p.position)}
           bounds={bounds ?? null}
           onClose={() => {

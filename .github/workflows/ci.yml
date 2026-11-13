@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, mvp-build, krishna-dev]
   pull_request:
 
 jobs:

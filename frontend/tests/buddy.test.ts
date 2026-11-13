@@ -199,25 +199,26 @@ test('buddy menu and consent/session interactions', async (t) => {
       destination: { position: { lat: 43.4643, lng: -80.5204 }, label: 'Uptown Waterloo', source: 'preset' } as PlaceValue,
       departure: null,
       weights: { lighting: 2, businesses: 1, police: 0, bars: 1 },
+      biasCenter: { lat: 43.451, lng: -80.4925 },
       avoidPlaces: [],
       bounds: null,
       onClose() {},
       gateway,
     }
-    await t.test('similar-preference badges always appear on only the top three displayed profiles', async () => {
+    await t.test('preference badges use individual preferences regardless of rank and update with user settings', async () => {
       const badgeGateway = {
         ...gateway,
         async profiles() {
           return {
             profiles: [
               ...profiles,
-              { ...profiles[0], id: 'third', name: 'Sofia Martinez' },
-              { ...profiles[0], id: 'fourth', name: 'Noah Brooks' },
+              { ...profiles[0], id: 'third', name: 'Sofia Martinez', preferences: { ...props.weights, bars: 3 } },
+              { ...profiles[0], id: 'fourth', name: 'Noah Brooks', preferences: props.weights },
             ],
           }
         },
       }
-      const mount = async (weights: typeof props.weights) => {
+      const mount = async (weights: typeof props.weights | null) => {
         await act(async () =>
           root.render(
             React.createElement(BuddyPanel, { ...props, origin: null, destination: null, weights, gateway: badgeGateway }),
@@ -230,15 +231,18 @@ test('buddy menu and consent/session interactions', async (t) => {
       await mount(props.weights)
       const badge = card('Maya Chen').querySelector('h3')!.parentElement!
       assert.match(badge.textContent!, /Maya ChenSimilar preferences/)
-      assert.match(card('Owen Patel').textContent!, /Similar preferences/)
-      assert.match(card('Sofia Martinez').textContent!, /Similar preferences/)
-      assert.doesNotMatch(card('Noah Brooks').textContent!, /Similar preferences/)
+      assert.doesNotMatch(card('Owen Patel').textContent!, /Similar preferences/)
+      assert.doesNotMatch(card('Sofia Martinez').textContent!, /Similar preferences/)
+      assert.match(card('Noah Brooks').textContent!, /Similar preferences/)
       assert.doesNotMatch(document.body.textContent!, /lighting|businesses|police|bars|\d\/3/)
       await mount({ lighting: 0, businesses: 3, police: 3, bars: 3 })
-      assert.match(card('Maya Chen').textContent!, /Similar preferences/)
+      assert.doesNotMatch(card('Maya Chen').textContent!, /Similar preferences/)
       assert.match(card('Owen Patel').textContent!, /Similar preferences/)
-      assert.match(card('Sofia Martinez').textContent!, /Similar preferences/)
+      assert.doesNotMatch(card('Sofia Martinez').textContent!, /Similar preferences/)
       assert.doesNotMatch(card('Noah Brooks').textContent!, /Similar preferences/)
+      await mount(null)
+      assert.doesNotMatch(document.body.textContent!, /Similar preferences/)
+      assert.equal(button('Find walking buddies').disabled, true)
       await reset()
     })
     await t.test('missing main locations stay empty, with exactly two location boxes and no dropdowns or demo copy', async () => {
@@ -268,7 +272,8 @@ test('buddy menu and consent/session interactions', async (t) => {
           __buddyPlaces: {
             AutocompleteSessionToken: class {},
             AutocompleteSuggestion: {
-              async fetchAutocompleteSuggestions() {
+              async fetchAutocompleteSuggestions(request: { origin: { lat: number; lng: number } }) {
+                assert.deepEqual(request.origin, props.biasCenter)
                 return {
                   suggestions: [
                     {

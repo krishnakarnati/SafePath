@@ -16,7 +16,8 @@ from pydantic import AwareDatetime, BaseModel, Field
 
 from . import router
 from .buddy_profiles import BuddyCandidate, BuddyProvider, DemoProfiles
-from .config import DEFAULT_WEIGHTS, MAX_AVOID_PLACES, MAX_SNAP_DISTANCE_M
+from .buddy_routing import BuddyWalker
+from .config import DEFAULT_WEIGHTS, MAX_AVOID_PLACES
 
 
 class Point(BaseModel):
@@ -87,22 +88,10 @@ class BuddyService:
         # Inject a future authenticated profile provider without changing the matcher.
         self.provider = provider or DemoProfiles(PROFILES if profiles is None else profiles)
         self.meetings = MEETINGS if meetings is None else meetings
+        self.walker = BuddyWalker(store)
 
     def walk(self, start, end, when, weights, avoid):
-        try:
-            src, start_distance = self.store.snap(*start)
-            dst, end_distance = self.store.snap(*end)
-        except ValueError as exc:
-            raise router.OutsideStudyArea('This place is outside the walking network.') from exc
-        if max(start_distance, end_distance) > MAX_SNAP_DISTANCE_M:
-            raise router.OutsideStudyArea('This place is outside the walking network.')
-        if src == dst:
-            return dict(distance_m=0, duration_s=0, geometry=[[float(self.store.node_lng[src]), float(self.store.node_lat[src])]], segments=[])
-        result = router.plan(self.store, start, end, when, weights, avoid_places=avoid)
-        route = next((r for r in result['routes'] if r['kind'] == 'comfort'), None)
-        if route is None:
-            raise router.OutsideStudyArea('No shared route respects the excluded places.')
-        return route
+        return self.walker.walk(start, end, when, weights, avoid)
 
     def calculate(self, trip, profile: BuddyCandidate, baseline):
         start, end = (trip.origin.lat, trip.origin.lng), (trip.destination.lat, trip.destination.lng)
