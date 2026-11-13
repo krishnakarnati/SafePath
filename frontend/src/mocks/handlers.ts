@@ -1,5 +1,7 @@
 /** Mock implementations of every endpoint in docs/API.md, used when VITE_USE_MOCK=true. */
 import type {
+  AskRequest,
+  AskResponse,
   BusinessesLayerResponse,
   ConfigResponse,
   CreatedResponse,
@@ -15,6 +17,7 @@ import type {
 } from '../api/types'
 import { uuid } from '../lib/session'
 import { toTorontoIso } from '../lib/time'
+import { MOCK_HEARD, mockAsk } from './ask'
 import { businessesAt, helpPlacesAt, mockConfig, mockLighting, mockStudyTrips } from './data'
 import { BUSINESS_SEEDS } from './geodata'
 import { mockRoute } from './routes'
@@ -29,6 +32,7 @@ function created(kind: string, body: unknown): CreatedResponse {
 export const mockApi = {
   config: (): ConfigResponse => clone(mockConfig),
   route: (req: RouteRequest): RouteResponse => mockRoute(req),
+  ask: (body: AskRequest): AskResponse => mockAsk('text' in body ? body.text : MOCK_HEARD),
   lighting: (): LightingLayerResponse => clone(mockLighting()),
   businesses: (time: string | null): BusinessesLayerResponse => {
     const at = time ? new Date(time) : new Date()

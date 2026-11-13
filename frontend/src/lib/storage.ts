@@ -1,7 +1,7 @@
 /**
  * Tiny localStorage wrapper. Storage can be unavailable (private mode, blocked site data), so every
  * access is guarded. Only per-device conveniences live here: the anonymous session id, the theme,
- * the map type, streetlight style, comfort weights and the user's places-to-avoid list.
+ * the map type, streetlight style, comfort weights, the user's places-to-avoid list and home.
  * Avoidance entries contain only a label and coordinates, never the full Places response.
  */
 export function readStorage(key: string): string | null {

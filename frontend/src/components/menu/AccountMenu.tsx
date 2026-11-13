@@ -66,18 +66,23 @@ function Avatar({ user, size }: { user: AccountUser; size: number }) {
 
 /**
  * Round account button for the top-right of the map: the Google profile picture when signed in,
- * a grey person icon when not. Opens sign-in, or the account details with sign-out and delete.
+ * a grey person icon when not. Opens sign-in, or the account details with sign-out and delete, and
+ * home (kept on this device, signed in or not).
  */
 export function AccountMenu({
   account,
   syncStatus,
   onDelete,
+  onHome,
+  homeSet = false,
 }: {
   account: Account
   syncStatus: SyncStatus
   onDelete: () => void
+  onHome?: () => void
+  homeSet?: boolean
 }) {
-  if (!account.available) return null
+  if (!account.available && !onHome) return null
   const user = account.ready ? account.user : null
   const label = user ? `Account: ${user.name ?? user.email ?? 'signed in'}` : 'Sign in'
 
@@ -107,20 +112,39 @@ export function AccountMenu({
         </button>
       )}
     >
-      {(close) =>
-        !user ? (
+      {(close) => {
+        const homeItem = onHome && (
           <button
             type="button"
-            className="flex min-h-11 w-full items-center justify-center gap-2.5 whitespace-nowrap rounded-xl bg-surface px-3 text-[14px] font-medium text-fg transition-colors duration-150 hover:bg-surface-2 disabled:cursor-wait disabled:opacity-60"
-            onClick={account.signIn}
-            disabled={!account.ready}
-            aria-busy={!account.ready}
-            aria-label={account.error ? `Sign in with Google. ${account.error}` : undefined}
-            title={account.error ?? undefined}
+            className={menuItem}
+            onClick={() => {
+              close()
+              onHome()
+            }}
           >
-            <GoogleMark />
-            Sign in with Google
+            <Icon name="home" size={18} className="shrink-0 text-muted" />
+            <span className="flex-1">Home</span>
+            <span className="text-[13px] text-muted">{homeSet ? 'Saved' : 'Not set'}</span>
           </button>
+        )
+        return !user ? (
+          <div className="space-y-1">
+            {account.available && (
+              <button
+                type="button"
+                className="flex min-h-11 w-full items-center justify-center gap-2.5 whitespace-nowrap rounded-xl bg-surface px-3 text-[14px] font-medium text-fg transition-colors duration-150 hover:bg-surface-2 disabled:cursor-wait disabled:opacity-60"
+                onClick={account.signIn}
+                disabled={!account.ready}
+                aria-busy={!account.ready}
+                aria-label={account.error ? `Sign in with Google. ${account.error}` : undefined}
+                title={account.error ?? undefined}
+              >
+                <GoogleMark />
+                Sign in with Google
+              </button>
+            )}
+            {homeItem && <div className={account.available ? 'border-t border-line pt-1' : ''}>{homeItem}</div>}
+          </div>
         ) : (
           <div>
             <div className="flex items-center gap-3 px-3 pt-2 pb-2">
@@ -136,6 +160,7 @@ export function AccountMenu({
               </p>
             )}
             <div className="border-t border-line pt-1">
+              {homeItem}
               <button
                 type="button"
                 className={menuItem}
@@ -159,7 +184,7 @@ export function AccountMenu({
             </div>
           </div>
         )
-      }
+      }}
     </Popover>
   )
 }

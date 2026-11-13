@@ -1,6 +1,6 @@
 import type { LatLng } from '../api/types'
 
-export type PlaceSource = 'search' | 'preset' | 'map' | 'gps'
+export type PlaceSource = 'search' | 'preset' | 'map' | 'gps' | 'home'
 
 /** A chosen origin/destination. Held in memory only (never persisted). */
 export interface PlaceValue {

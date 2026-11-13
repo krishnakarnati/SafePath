@@ -1,4 +1,5 @@
-import type { Factor, FactorKey, Weights } from '../../api/types'
+import type { Factor, Weights } from '../../api/types'
+import { FACTOR_TEXT, LEVELS } from '../../lib/factors'
 import { btnPrimary, btnText } from '../ui/buttons'
 import { Dialog } from '../ui/Dialog'
 
@@ -12,15 +13,6 @@ interface PreferencesDialogProps {
   avoidCount?: number
   isNight?: boolean
 }
-
-const FRIENDLY: Record<FactorKey, { label: string; hint: string }> = {
-  lighting: { label: 'Well-lit streets', hint: 'Stay near streetlights after dark.' },
-  businesses: { label: 'Open shops & cafés', hint: 'Pass places that are open when you walk.' },
-  police: { label: 'Near police or hospital', hint: 'Stay within a short walk of one.' },
-  bars: { label: 'Avoid late-night bar areas', hint: 'Skip blocks with busy bars at night.' },
-}
-
-const LEVELS = ['Off', 'A little', 'Some', 'A lot']
 
 /** How much each comfort factor matters: four steps (0–3) per factor. */
 export function PreferencesDialog({
@@ -43,7 +35,7 @@ export function PreferencesDialog({
     >
       <div className="space-y-5">
         {factors.map((f) => {
-          const friendly = FRIENDLY[f.key] ?? { label: f.label, hint: f.description }
+          const friendly = FACTOR_TEXT[f.key] ?? { label: f.label, hint: f.description }
           const steps = Array.from({ length: f.max - f.min + 1 }, (_, i) => f.min + i)
           return (
             <fieldset key={f.key}>

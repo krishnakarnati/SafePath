@@ -32,6 +32,8 @@ and we never store your trips or location history.</p>
   <li><strong>Places to avoid</strong>: coordinates and names you type (or a generic label) are saved in this browser. Names from Google search results are not saved. Their coordinates
     are sent with route requests to keep balanced and most comfortable routes at least 200 metres away. This list is not
     saved to your account and is not retained by the route server.</li>
+  <li><strong>Home</strong> (if you save one): only its coordinates are kept, in this browser. Names and addresses from
+    Google search results are not saved.</li>
   <li><strong>Route ratings</strong> you choose to send include your rating, any comment, the anonymous ID and a summary
     of the route (for example its length and how much of it is near streetlights), without its start, stops or end.</li>
   <li><strong>Street reports</strong> you choose to send include the street segment, what you noticed, when, any comment
@@ -41,6 +43,19 @@ and we never store your trips or location history.</p>
     preferred and why.</li>
 </ul>
 <p>Please don’t include names or other personal details in comments.</p>
+
+<h2>Saying where you’re going (optional)</h2>
+<p>If you tap the microphone, SafePath records what you say until you pause (at most 15 seconds). The recording is sent
+through our route server to Google’s Gemini API, which writes down what you said and turns it into trip settings:
+places, a time and comfort preferences. Our server doesn’t save or log the recording or what you said. It keeps your
+anonymous ID in memory for up to a day, only to limit how many requests one device can make. If you say “home”, only
+that word is sent, never where your home is. The places you name are then looked up with Google Maps (see below). The
+microphone is used only while the app shows it is listening. Please don’t include names or other personal details.</p>
+<!-- TODO before publishing: real users need the Gemini API paid tier. On the free tier Google may use recordings to
+     improve its products and human reviewers may listen to them, and its terms say not to send personal information.
+     The Gemini API terms also require users to be 18 or older: check this with the team and UW ethics. -->
+<p class="todo">Google processes the recording under the <a href="https://ai.google.dev/gemini-api/terms" rel="noopener">Gemini
+API terms</a> <strong>[confirm the paid tier: Google doesn’t use recordings to improve its products]</strong>.</p>
 
 <h2>If you sign in (optional)</h2>
 <p>You can sign in with Google to keep your comfort preferences on every device. Sign-in is handled by Supabase, our

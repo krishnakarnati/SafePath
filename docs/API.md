@@ -34,7 +34,8 @@ Segment cost: `length × (1 + Σ w_i · p_i(e,t)) × m_u(e)`; `m_u` is 1 in Phas
   "center": { "lat": 43.4643, "lng": -80.5204 },
   "disclaimer": "SafePath estimates how comfortable a walk is likely to feel. It does not guarantee safety.",
   "attribution": ["© OpenStreetMap contributors", "Streetlights: City of Kitchener Open Data"],
-  "help_near_m": 250
+  "help_near_m": 250,
+  "ask": { "enabled": true, "max_seconds": 15 }
 }
 ```
 
@@ -181,6 +182,53 @@ also has `passes_at` (when the walker passes it), and `open`/`closes_at` are jud
 a route's `businesses` lists only places open when you pass them. Only OSM and field-survey data —
 no Google Places content is ever returned by this API. The frontend fetches Places details live
 when a user taps a business (search by name near `lat/lng`).
+
+## `POST /ask`
+
+A spoken request ("Get me home, avoid the bar strip") that Gemini hears and reads into planner fields
+(#16). Available when `/config` says `ask.enabled` (the server has `GEMINI_API_KEY`). The app records
+up to `max_seconds`, stopping after a pause.
+
+```json
+{ "audio": "<base64>", "audio_type": "audio/webm;codecs=opus", "session_id": "anon-uuid" }
+```
+
+`audio_type` is what `MediaRecorder` reports: WebM, OGG, MP4/M4A (Safari), AAC, MP3 or WAV, at most
+1 MB. Instead of `audio`, `text` (1–200 characters) can be sent, e.g. for tests. Response:
+
+```json
+{
+  "heard": "Get me home, avoid the bar strip",
+  "intent": "walk",
+  "emergency": false,
+  "origin": null,
+  "destination": { "kind": "home" },
+  "stops": [],
+  "departure": null,
+  "weights": { "bars": 3 },
+  "route": null
+}
+```
+
+- `heard`: what the person said, as Gemini heard it (at most 200 characters; `""` if no one spoke). The
+  app shows it so people can tell when they were misheard.
+- `intent`: `walk`; `other` (not about a walk, every other field empty); or `unclear` (about a walk, but
+  nothing usable).
+- `emergency`: the person says they are in danger right now. The app then shows "call 911" first,
+  whatever the intent.
+- Places are `{ "kind": "current_location" }`, `{ "kind": "home" }` or `{ "kind": "place", "query": "..." }`,
+  or `null` when not named. The app looks up `query` with Google Places; home lives only on the device,
+  so the server never sees where it is. At most 5 `stops`.
+- `departure`: `{ "mode": "now" }`, `{ "mode": "at", "date": "2026-11-13", "time": "23:00" }` (Toronto wall
+  time, within the next 7 days) or `null`.
+- `weights`: only the factors the request asks about, 0–3. The app applies them to this trip only.
+- `route`: `fastest`, `balanced`, `comfort` or `null`.
+
+The model fills a fixed JSON schema and the server checks every field; apart from `heard`, the app
+never shows model text. Recordings and text are never stored or logged. A request in an unsupported
+format, too large or not base64 is refused (`422`) before Gemini and without counting toward the limits. Limits: 20 requests per `session_id` per hour and
+`ASK_PER_DAY` (default 500) in all per day, reset at midnight and on restart → `429`. Not configured →
+`503`; Gemini unavailable or no usable reply → `502`. Each error has a `detail` to show as is.
 
 ## `GET /layers/lighting`
 

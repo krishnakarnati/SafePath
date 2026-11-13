@@ -4,6 +4,8 @@
  */
 import { env } from '../lib/env'
 import type {
+  AskRequest,
+  AskResponse,
   AvoidancePolicy,
   BusinessesLayerResponse,
   ConfigResponse,
@@ -118,6 +120,14 @@ export const api = {
       () => http<RouteResponse>('POST', '/route', req, opts),
       opts,
     ).then((response) => validateRouteResponse(req, response, policy)),
+
+  /** A spoken request read into planner fields. */
+  postAsk: (body: AskRequest, opts?: RequestOptions) =>
+    call(
+      (m) => m.ask(body),
+      () => http<AskResponse>('POST', '/ask', body, opts),
+      opts,
+    ),
 
   getLightingLayer: (opts?: RequestOptions) =>
     call(

@@ -1,7 +1,18 @@
 import type { Layer } from '@deck.gl/core'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
-import type { Business, ConfigResponse, LatLng, LngLat, RouteKind, RouteRequest, Segment, Weights } from '../api/types'
+import type {
+  AskResponse,
+  Business,
+  ConfigResponse,
+  FactorKey,
+  LatLng,
+  LngLat,
+  RouteKind,
+  RouteRequest,
+  Segment,
+  Weights,
+} from '../api/types'
 import { useAccount } from '../hooks/useAccount'
 import { useAccountPreferences } from '../hooks/useAccountPreferences'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
@@ -12,6 +23,9 @@ import { BUSINESS_BADGE_ZOOM, splitBadges } from '../lib/businessMarkers'
 import { departureIso, type Departure } from '../lib/departure'
 import { formatLatLng } from '../lib/geo'
 import { useMapsAvailable } from '../lib/mapsAvailable'
+import { askedRoute, quotedList, tripFromAsk, type FoundPlaces } from '../lib/ask'
+import { storedHome, storeHome } from '../lib/home'
+import { voiceAvailable } from '../lib/recorder'
 import { MAX_TRIP_STOPS, type PlaceValue, type Preset, type TripStop } from '../lib/places'
 import { avoidancePolicy } from '../lib/avoidancePolicy'
 import { storedAvoidPlaces, storeAvoidPlaces, type AvoidPlace } from '../lib/avoidPlaces'
@@ -21,6 +35,8 @@ import { uuid } from '../lib/session'
 import { addStop, moveStop, quickPickTarget, removeStop, routeTripKey, selectedPlaces } from '../lib/tripStops'
 import { groupOf, groupRoutes, type RouteGroup } from '../lib/routeGroups'
 import { formatClock } from '../lib/time'
+import { AskDialog } from './ask/AskDialog'
+import { HomeDialog } from './ask/Home'
 import { BusinessPanel } from './business/BusinessPanel'
 import { DirectionsFields, type Field } from './directions/DirectionsFields'
 import { DisclaimerLine } from './directions/DisclaimerLine'
@@ -28,6 +44,7 @@ import { AvoidPlacesDialog } from './directions/AvoidPlacesDialog'
 import { PreferencesDialog } from './directions/PreferencesDialog'
 import { RouteDetailsView } from './directions/RouteDetailsView'
 import { RouteList, RouteSummary } from './directions/RouteList'
+import { TripChanges } from './directions/TripChanges'
 import { TripOptions } from './directions/TripOptions'
 import { RateRouteDialog } from './feedback/RateRouteDialog'
 import { ReportSegmentDialog } from './feedback/ReportSegmentDialog'
@@ -128,6 +145,17 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const [savedAvoidPlaces, setAvoidPlacesState] = useState(() => storedAvoidPlaces())
   const avoidPlaces = useMemo(() => savedAvoidPlaces.slice(0, avoidPolicy.max_places), [savedAvoidPlaces, avoidPolicy.max_places])
   const [avoidOpen, setAvoidOpen] = useState(false)
+  // A spoken request changes preferences for this trip only, on top of the saved ones, and can ask for a route.
+  const [tripChanges, setTripChanges] = useState<Partial<Weights>>({})
+  const [askedKind, setAskedKind] = useState<RouteKind | null>(null)
+  const [askOpen, setAskOpen] = useState(false)
+  const [askNotice, setAskNotice] = useState<string | null>(null)
+  const [home, setHomeState] = useState(storedHome)
+  const [homeOpen, setHomeOpen] = useState(false)
+  const setHome = useCallback((next: LatLng | null) => {
+    setHomeState(next)
+    storeHome(next)
+  }, [])
   const account = useAccount()
   const syncStatus = useAccountPreferences(supabase, account.user?.id ?? null, weightsOverride, setWeights)
   const [deleteOpen, setDeleteOpen] = useState(false)
@@ -172,12 +200,13 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     [avoidPolicy],
   )
 
-  // A new trip starts on the fastest route again (adjust state during render, no effect needed).
+  // A new trip starts on the fastest route again, or on the one a spoken request asked for
+  // (adjust state during render, no effect needed).
   const tripKey = JSON.stringify(stops.map((s) => s.place?.position ?? null))
   const [prevTripKey, setPrevTripKey] = useState(tripKey)
   if (tripKey !== prevTripKey) {
     setPrevTripKey(tripKey)
-    setSelectedKind('fastest')
+    setSelectedKind(askedKind ?? 'fastest')
     setDetailsOpen(false)
     setBusiness(null)
     setSegment(null)
@@ -185,9 +214,12 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   }
 
   const defaults = defaultWeights(cfg)
-  const weights = weightsOverride ?? defaults
+  const savedWeights = weightsOverride ?? defaults
+  const weights = savedWeights && { ...savedWeights, ...tripChanges }
   const preferencesChanged = Boolean(
-    avoidPlaces.length || (weightsOverride && defaults && cfg?.factors.some((f) => weightsOverride[f.key] !== defaults[f.key])),
+    avoidPlaces.length ||
+    Object.keys(tripChanges).length ||
+    (weightsOverride && defaults && cfg?.factors.some((f) => weightsOverride[f.key] !== defaults[f.key])),
   )
   const depIso = departureIso(departure)
   const places = selectedPlaces(stops)
@@ -299,8 +331,36 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     }
   }
 
+  /** Fills in the trip from a spoken request. Its route stays selected (e.g. once "Your location" arrives) until Back. */
+  const applyAsk = (answer: AskResponse, found: FoundPlaces) => {
+    const next = tripFromAsk(stops, found, uuid)
+    const kind = askedRoute(answer)
+    if (kind) {
+      setAskedKind(kind)
+      setSelectedKind(kind)
+    }
+    setStops(next.stops)
+    if (answer.departure) setDeparture(answer.departure)
+    setTripChanges((prev) => ({ ...prev, ...answer.weights }))
+    setAskNotice(
+      next.missing.length
+        ? `Couldn’t find ${quotedList(next.missing)} on the map. Choose ${next.missing.length > 1 ? 'them' : 'it'} above.`
+        : null,
+    )
+    setDirectionsOpen(true)
+    setSheetSnap('peek')
+    setPanTarget(null)
+    setPickMode(null)
+    setFocusStop(null)
+    if (next.locateOrigin) locateAsOrigin()
+    else if (!next.stops[0].place) ensureOrigin()
+  }
+
   const back = () => {
     setDirectionsOpen(false)
+    setTripChanges({})
+    setAskedKind(null)
+    setAskNotice(null)
     setDetailsOpen(false)
     setStops([
       { id: 'start', place: null },
@@ -439,6 +499,10 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const ratedKey = routeData && selectedGroup ? `${routeData.request_id}:${selectedGroup.primary}` : ''
 
   // --- Panel pieces ---
+  const askEnabled = Boolean(cfg?.ask?.enabled)
+  // The account button also holds home, so it shows when either is on.
+  const accountShown = account.available || askEnabled
+  const openAsk = askEnabled && voiceAvailable() ? () => setAskOpen(true) : undefined
   const menu = (
     <AppMenu
       theme={theme.preference}
@@ -510,6 +574,27 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       preferencesChanged={preferencesChanged}
     />
   )
+  const tripChangeChips = (
+    <TripChanges
+      changes={tripChanges}
+      onRemove={(key: FactorKey) =>
+        setTripChanges((prev) => {
+          const next = { ...prev }
+          delete next[key]
+          return next
+        })
+      }
+    />
+  )
+  const askNoticeLine = askNotice && (
+    <p role="status" className="flex items-start gap-2 pt-3 text-sm text-muted">
+      <Icon name="info" size={16} className="mt-0.5 shrink-0" />
+      <span className="flex-1">{askNotice}</span>
+      <button type="button" className="-mt-1 shrink-0 px-1 font-medium text-accent-strong" onClick={() => setAskNotice(null)}>
+        OK
+      </button>
+    </p>
+  )
 
   const avoidanceNotice = routeData?.unavailable_routes?.length ? (
     <p role="status" className="py-2 text-sm text-muted">
@@ -579,7 +664,10 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         <RouteSummary group={selectedGroup} onExpand={() => setSheetSnap('half')} />
       </>
     ) : (
-      routeBody
+      <>
+        {askNoticeLine}
+        {routeBody}
+      </>
     )
 
   // --- Map & overlays ---
@@ -623,7 +711,15 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   )
 
   const mapTypeToggle = <MapTypeToggle value={mapType} onChange={changeMapType} />
-  const accountMenu = <AccountMenu account={account} syncStatus={syncStatus} onDelete={() => setDeleteOpen(true)} />
+  const accountMenu = (
+    <AccountMenu
+      account={account}
+      syncStatus={syncStatus}
+      onDelete={() => setDeleteOpen(true)}
+      onHome={askEnabled ? () => setHomeOpen(true) : undefined}
+      homeSet={home !== null}
+    />
+  )
 
   const mapOverlays = (
     <>
@@ -663,7 +759,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       {desktop && (pickNotice || lightingNotice || helpNotice) && (
         <div
           className="pointer-events-none absolute top-4 flex flex-col items-center gap-2"
-          style={{ left: leftInset, right: account.available ? 72 : 16 }}
+          style={{ left: leftInset, right: accountShown ? 72 : 16 }}
         >
           {pickNotice}
           {lightingNotice}
@@ -750,8 +846,13 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           open={prefsOpen}
           onClose={() => setPrefsOpen(false)}
           factors={cfg.factors}
-          weights={weights}
-          onChange={setWeights}
+          weights={savedWeights ?? weights}
+          onChange={(next) => {
+            setWeights(next)
+            setTripChanges((prev) =>
+              Object.fromEntries(Object.entries(prev).filter(([k]) => next[k as FactorKey] === savedWeights?.[k as FactorKey])),
+            )
+          }}
           onAvoidPlaces={() => {
             setPrefsOpen(false)
             setAvoidOpen(true)
@@ -759,6 +860,28 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           avoidCount={avoidPlaces.length}
           isNight={routeData?.is_night}
         />
+      )}
+      {cfg?.ask?.enabled && (
+        <>
+          <AskDialog
+            open={askOpen}
+            onClose={() => setAskOpen(false)}
+            maxSeconds={cfg.ask.max_seconds}
+            home={home}
+            onHome={setHome}
+            center={cfg.center}
+            bounds={cfg.bounds}
+            onApply={applyAsk}
+          />
+          <HomeDialog
+            open={homeOpen}
+            onClose={() => setHomeOpen(false)}
+            home={home}
+            onChange={setHome}
+            center={cfg.center}
+            bounds={cfg.bounds}
+          />
+        </>
       )}
       <AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} disclaimer={cfg?.disclaimer} attribution={attribution} />
       {account.available && (
@@ -789,6 +912,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
                 biasCenter={cfg?.center ?? FALLBACK_CENTER}
                 bounds={bounds ?? null}
                 menu={menu}
+                onAsk={openAsk}
               />
               {config.error && (
                 <PanelCard className="p-4">
@@ -802,15 +926,19 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
                 {fields}
                 {missingPicks}
                 <div className="mt-1">{tripOptions}</div>
+                {tripChangeChips}
               </div>
-              <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-4">{routeBody}</div>
+              <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-4">
+                {askNoticeLine}
+                {routeBody}
+              </div>
             </PanelCard>
           )}
         </div>
         {!directionsOpen && (
           <div
             className="pointer-events-none absolute flex h-12 items-center"
-            style={{ left: PANEL_W + PANEL_GAP * 2, right: PANEL_GAP + (account.available ? 56 : 0), top: PANEL_GAP }}
+            style={{ left: PANEL_W + PANEL_GAP * 2, right: PANEL_GAP + (accountShown ? 56 : 0), top: PANEL_GAP }}
           >
             <QuickPicks onPick={pickPreset} />
           </div>
@@ -840,6 +968,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
                 biasCenter={cfg?.center ?? FALLBACK_CENTER}
                 bounds={bounds ?? null}
                 menu={menu}
+                onAsk={openAsk}
               />
               <QuickPicks onPick={pickPreset} />
             </>
@@ -870,8 +999,14 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       </div>
       {sheetVisible && (
         <BottomSheet snap={sheetSnap} onSnapChange={setSheetSnap} peek={peek} onHeightChange={setSheetPx} label="Route options">
-          <div className="pb-1">{tripOptions}</div>
-          <div className="border-t border-line">{routeBody}</div>
+          <div className="pb-1">
+            {tripOptions}
+            {tripChangeChips}
+          </div>
+          <div className="border-t border-line">
+            {askNoticeLine}
+            {routeBody}
+          </div>
         </BottomSheet>
       )}
       {business && (
