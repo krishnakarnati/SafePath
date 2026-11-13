@@ -18,6 +18,8 @@ from . import opening_hours as oh
 from . import scoring
 from .config import (
     ATTRIBUTION,
+    AVOID_CLEARANCE_M,
+    AVOID_RADIUS_M,
     BALANCED_SCALE,
     CITY_LAT,
     CITY_LNG,
@@ -25,6 +27,7 @@ from .config import (
     DISCLAIMER,
     FACTOR_KEYS,
     LOCKED_INDOOR_FACTOR,
+    MAX_AVOID_PLACES,
     MAX_SNAP_DISTANCE_M,
     REPORT_WEIGHT,
     SERVICE_AREA_NAME,
@@ -32,7 +35,7 @@ from .config import (
     WALK_SPEED_MPS,
 )
 from .config import THRESHOLDS as T
-from .store import FeatureStore
+from .store import FeatureStore, project_points
 
 KINDS = ("fastest", "balanced", "comfort")
 _LOCATION = LocationInfo("Waterloo", "Canada", "America/Toronto", CITY_LAT, CITY_LNG)
@@ -194,7 +197,7 @@ def _locked_on_path(store: FeatureStore, hops: np.ndarray, dep: Departure) -> np
 
 def route_around_buildings(store: FeatureStore, source: int, target: int, cost: np.ndarray,
                            locked: np.ndarray, dep: Departure, known_hops: np.ndarray | None = None,
-                           max_passes: int = 8) -> list[int]:
+                           max_passes: int = 8, blocked: np.ndarray | None = None) -> list[int]:
     """Cheapest path that never enters a building after dark.
 
     Locked segments are left out of the graph, and the chosen path is checked against when the
@@ -203,6 +206,9 @@ def route_around_buildings(store: FeatureStore, source: int, target: int, cost: 
     Only when no path avoids them does the route go through, as little indoors as possible (e.g.
     the start is inside a building).
     """
+    # Keep personal exclusions hard, including all-outdoor and indoor fallback searches.
+    if blocked is not None:
+        cost = np.where(blocked, np.inf, cost)
     locked = locked.copy()
     for _ in range(max_passes):
         open_cost = np.where(locked, np.inf, cost)
@@ -460,10 +466,14 @@ class RouteCache:
 
 def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[float, float],
          departure: datetime | None, weights: dict[str, float],
-         waypoints: list[tuple[float, float]] | None = None) -> dict:
+         waypoints: list[tuple[float, float]] | None = None,
+         avoid_places: list[tuple[float, float]] | None = None) -> dict:
     t0 = time.perf_counter()
     when = local_time(departure)
     waypoints = waypoints or []
+    avoid_places = avoid_places or []
+    if len(avoid_places) > MAX_AVOID_PLACES:
+        raise ValueError(f"A maximum of {MAX_AVOID_PLACES} places can be avoided.")
     if len(waypoints) > 5:
         raise ValueError("A trip supports at most 5 intermediate stops.")
     points = [origin, *waypoints, destination]
@@ -494,10 +504,36 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
         hops = np.array([i for i, _ in _path_segments(store, fast_nodes)], dtype=int)
         fast_legs.append((fast_nodes, dist, hops))
 
+    # Exclude complete street geometries, not merely their nodes or midpoints.
+    # A one-metre margin covers projection/coordinate rounding at the 200 m boundary.
+    blocked, avoid_xy = store.avoided_segments(avoid_places, AVOID_CLEARANCE_M)
+    avoided_legs = []
+    avoidance_failed = False
+    if avoid_places:
+        # Include original locations as well as snapped nodes and duplicate stops.
+        endpoints = np.vstack([store.node_xy[snapped], project_points(points)])
+        avoidance_failed = bool(np.any(np.linalg.norm(endpoints[:, None] - avoid_xy[None, :], axis=2) <= AVOID_CLEARANCE_M))
+    for start, end, (_fast_nodes, _, hops) in zip(snapped, snapped[1:], fast_legs):
+        if avoidance_failed:
+            break
+        try:
+            if blocked[hops].any():
+                path, _ = shortest_path(store, start, end, np.where(blocked, np.inf, store.length))
+                hops = np.array([i for i, _ in _path_segments(store, path)], dtype=int)
+            avoided_legs.append(hops)
+        except OutsideStudyArea:
+            avoidance_failed = True
+            break
+
+    unavailable = []
     routes = []
     # Each leg of the route found first (fastest): a known path that bounds the later searches.
     known_hops: dict[int, np.ndarray] = {}
     for kind in KINDS:
+        if kind != "fastest" and avoidance_failed:
+            unavailable.append({"kind": kind, "reason": f"No walking route can keep {AVOID_RADIUS_M:g} m from all your avoided places. "
+                                "A start, destination or stop may be inside an avoided area. Edit your places to avoid or choose different stops."})
+            continue
         nodes = [src]
         elapsed, total_cost = 0.0, 0.0
         legs = []
@@ -514,9 +550,12 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
             elif len(fast_nodes) > 1:
                 state = segment_state(store, None, eta_estimate(store, dist), leg_dep)
                 cost = scoring.edge_costs(store.length, state.penalties, _weights(user_w, kind))
+                bound = known_hops.get(index, avoided_legs[index])
+                if blocked[bound].any():
+                    bound = avoided_legs[index]
                 path = route_around_buildings(store, snapped[index], snapped[index + 1], cost,
                                               locked_estimate(store, dist, leg_dep), leg_dep,
-                                              known_hops.get(index))
+                                              bound, blocked=blocked)
             idx = np.array([i for i, _ in _path_segments(store, path)], dtype=int)
             known_hops.setdefault(index, idx)
             length = float(store.length[idx].sum())
@@ -561,6 +600,8 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
                           for n in snapped[1:-1]],
         },
         "routes": routes,
+        "unavailable_routes": unavailable,
+        "avoidance": {"radius_m": AVOID_RADIUS_M, "clearance_m": AVOID_CLEARANCE_M, "places": [{"lat": lat, "lng": lng} for lat, lng in avoid_places]},
         "compute_ms": round((time.perf_counter() - t0) * 1000),
         "disclaimer": DISCLAIMER,
         "attribution": ATTRIBUTION,

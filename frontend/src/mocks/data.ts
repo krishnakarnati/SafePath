@@ -1,5 +1,6 @@
 /** Static mock fixtures: /config, /layers/*, /study/trips. */
 import type { Bounds, Business, ConfigResponse, LightingLayerResponse, LngLat, StudyTrip } from '../api/types'
+import { DEFAULT_AVOIDANCE } from '../lib/avoidancePolicy'
 import { haversineM, toLatLng } from '../lib/geo'
 import { torontoWeekdayMinutes } from '../lib/time'
 import { ALL_LEGS, BUSINESS_SEEDS, HELP_SEEDS, STUDY_AREA } from './geodata'
@@ -15,6 +16,7 @@ export const SERVICE_BOUNDS: Bounds = { south: 43.33, west: -80.63, north: 43.53
 export const LIT_RADIUS_M = 25
 
 export const mockConfig: ConfigResponse = {
+  avoidance: DEFAULT_AVOIDANCE,
   factors: [
     {
       key: 'lighting',

@@ -8,6 +8,8 @@ interface PreferencesDialogProps {
   factors: Factor[]
   weights: Weights
   onChange: (w: Weights) => void
+  onAvoidPlaces?: () => void
+  avoidCount?: number
   isNight?: boolean
 }
 
@@ -21,7 +23,16 @@ const FRIENDLY: Record<FactorKey, { label: string; hint: string }> = {
 const LEVELS = ['Off', 'A little', 'Some', 'A lot']
 
 /** How much each comfort factor matters: four steps (0–3) per factor. */
-export function PreferencesDialog({ open, onClose, factors, weights, onChange, isNight }: PreferencesDialogProps) {
+export function PreferencesDialog({
+  open,
+  onClose,
+  factors,
+  weights,
+  onChange,
+  isNight,
+  onAvoidPlaces,
+  avoidCount = 0,
+}: PreferencesDialogProps) {
   const isDefault = factors.every((f) => weights[f.key] === f.default_weight)
   return (
     <Dialog
@@ -67,6 +78,11 @@ export function PreferencesDialog({ open, onClose, factors, weights, onChange, i
             </fieldset>
           )
         })}
+        {onAvoidPlaces && (
+          <button type="button" className={btnText} onClick={onAvoidPlaces}>
+            Places to avoid ({avoidCount})
+          </button>
+        )}
         <p className="text-[13px] text-muted">Your choices stay on this device.</p>
         <div className="flex items-center justify-between">
           <button

@@ -352,9 +352,14 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
     await reset()
     const { api } = await server.ssrLoadModule('/src/api/client.ts')
     api.getConfig = async () => mockConfig
-    const pending: { request: RouteRequest; resolve: (r: RouteResponse) => void; reject: (e: Error) => void }[] = []
-    api.postRoute = (req: RouteRequest) =>
-      new Promise<RouteResponse>((resolve, reject) => pending.push({ request: req, resolve, reject }))
+    const pending: {
+      request: RouteRequest
+      policy: AvoidancePolicy
+      resolve: (r: RouteResponse) => void
+      reject: (e: Error) => void
+    }[] = []
+    api.postRoute = (req: RouteRequest, policy: AvoidancePolicy) =>
+      new Promise<RouteResponse>((resolve, reject) => pending.push({ request: req, policy, resolve, reject }))
     const { PlannerPage } = await server.ssrLoadModule('/src/components/PlannerPage.tsx')
     const mountPlanner = async () => {
       await act(async () =>
@@ -470,6 +475,114 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
       await act(async () => option.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true })))
       assert.equal(map().getAttribute('data-pan-position'), JSON.stringify(c))
       assert.equal(map().getAttribute('data-fit-key'), '')
+    })
+    await reset()
+    desktop = true
+    pending.length = 0
+    await t.test('places to avoid can be searched inside the dialog, saved, sent and removed', async () => {
+      await mountPlanner()
+      await click('Menu')
+      await click('Places to avoid')
+      const search = input('Search for a place to avoid')
+      await act(async () => search.focus())
+      await type(search, 'new')
+      await flush(300)
+      const option = document.querySelector('[role="option"]')!
+      assert.equal(Boolean(option.closest('dialog')), true, 'suggestions must stay inside the native modal top layer')
+      await act(async () => option.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true })))
+      const name = [...document.querySelectorAll('input')].find((el) => el.placeholder === 'A name for this place')!
+      assert.equal(name.value, '', 'search result names must never populate the saved label')
+      await type(name, 'x'.repeat(151))
+      await click('Add place to avoid')
+      assert.match(document.querySelector('[role="alert"]')!.textContent!, /150/)
+      assert.equal(dom.window.localStorage.getItem('safepath.avoidPlaces'), null)
+      await type(name, 'Avoided cafe')
+      await click('Add place to avoid')
+      assert.equal(JSON.parse(dom.window.localStorage.getItem('safepath.avoidPlaces')!)[0].label, 'Avoided cafe')
+      await click('Done')
+      await click('Uptown')
+      await click('UW DC')
+      await flush(450)
+      assert.deepEqual(pending.at(-1)!.request.avoid_places, [c])
+      await settle()
+      const original = pending.at(-1)!.request
+      await click('Preferences')
+      await click('Places to avoid (1)')
+      await click('Remove Avoided cafe from places to avoid')
+      await click('Done')
+      await flush(450)
+      assert.deepEqual(pending.at(-1)!.request.avoid_places, [])
+      assert.deepEqual(pending.at(-1)!.request.origin, original.origin)
+      assert.deepEqual(pending.at(-1)!.request.destination, original.destination)
+      assert.equal(map().getAttribute('data-pan-key'), '')
+      await settle()
+      assert.deepEqual(JSON.parse(dom.window.localStorage.getItem('safepath.avoidPlaces')!), [])
+    })
+    await reset()
+    desktop = false
+    pending.length = 0
+    await t.test('phone peek explains why comfort routes are unavailable and generic labels are safe', async () => {
+      await mountPlanner()
+      await click('Menu')
+      await click('Places to avoid')
+      const field = input('Search for a place to avoid')
+      await act(async () => field.focus())
+      await type(field, 'new')
+      await flush(300)
+      await act(async () =>
+        document.querySelector('[role="option"]')!.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true })),
+      )
+      await click('Add place to avoid')
+      const saved = JSON.parse(dom.window.localStorage.getItem('safepath.avoidPlaces')!)
+      assert.equal(saved[0].label, 'Avoided place')
+      assert.equal(saved[0].labelSource, 'generic')
+      assert.ok(!JSON.stringify(saved).includes('New place'))
+      await click('Done')
+      await click('Uptown')
+      await click('UW DC')
+      await flush(450)
+      const last = pending.at(-1)!
+      const response = mockRoute(last.request)
+      response.routes = response.routes.filter((r) => r.kind === 'fastest').map((r) => ({ ...r, same_as: [] }))
+      response.unavailable_routes = [
+        { kind: 'comfort', reason: 'No route keeps the required clearance.' },
+        { kind: 'balanced', reason: 'No route keeps the required clearance.' },
+      ]
+      await act(async () => last.resolve(response))
+      const sheet = document.querySelector('section[aria-label="Route options"]')!
+      assert.equal(sheet.querySelector('[aria-expanded="false"]') !== null, true, 'sheet is at the collapsed peek state')
+      assert.match(sheet.querySelector('[role="status"]')!.textContent!, /Balanced and most comfortable routes are unavailable/)
+      dom.window.localStorage.removeItem('safepath.avoidPlaces')
+    })
+    await reset()
+    desktop = true
+    await t.test('planner uses a late server limit and passes the policy with each route request', async () => {
+      const originalConfig = api.getConfig
+      const entries = Array.from({ length: 25 }, (_, i) => ({
+        id: String(i),
+        label: `My place ${i}`,
+        labelSource: 'user',
+        position: c,
+      }))
+      dom.window.localStorage.setItem('safepath.avoidPlaces', JSON.stringify(entries))
+      try {
+        for (const max of [30, 5]) {
+          pending.length = 0
+          const policy = { radius_m: 200, clearance_m: 201, max_places: max }
+          api.getConfig = async () => ({ ...mockConfig, avoidance: policy })
+          await mountPlanner()
+          await click('Uptown')
+          await click('UW DC')
+          await flush(450)
+          assert.equal(pending.at(-1)!.request.avoid_places!.length, Math.min(max, entries.length))
+          assert.deepEqual(pending.at(-1)!.policy, policy)
+          assert.equal(JSON.parse(dom.window.localStorage.getItem('safepath.avoidPlaces')!).length, entries.length)
+          await reset()
+        }
+      } finally {
+        api.getConfig = originalConfig
+        dom.window.localStorage.removeItem('safepath.avoidPlaces')
+      }
     })
   } finally {
     await act(async () => root.unmount())

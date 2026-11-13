@@ -494,3 +494,21 @@ export function studyRouteLayers(opts: {
     }),
   ]
 }
+
+/** Saved personal exclusion buffers; route geometry is checked independently by the backend. */
+export function avoidPlacesLayer(places: { position: { lat: number; lng: number } }[], radiusM: number): Layer {
+  return new ScatterplotLayer({
+    id: 'personal-avoid-areas',
+    data: places,
+    getPosition: (p) => [p.position.lng, p.position.lat],
+    getRadius: radiusM,
+    radiusUnits: 'meters',
+    getFillColor: [220, 38, 38, 28],
+    getLineColor: [220, 38, 38, 180],
+    stroked: true,
+    filled: true,
+    lineWidthUnits: 'pixels',
+    getLineWidth: 1.5,
+    pickable: false,
+  })
+}

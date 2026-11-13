@@ -72,7 +72,14 @@ export interface Bounds {
   east: number
 }
 
+export interface AvoidancePolicy {
+  radius_m: number
+  clearance_m: number
+  max_places: number
+}
+
 export interface ConfigResponse {
+  avoidance?: AvoidancePolicy
   factors: Factor[]
   report_categories: ReportCategory[]
   /** The whole Kitchener–Waterloo–Cambridge service area. */
@@ -99,6 +106,8 @@ export interface RouteRequest {
   origin: LatLng
   destination: LatLng
   waypoints?: LatLng[]
+  /** Personal places excluded by 200 m from balanced and comfort; fastest ignores them. */
+  avoid_places?: LatLng[]
   /** null = leave now */
   departure_time: IsoDateTime | null
   /** Missing weights use defaults. */
@@ -190,8 +199,10 @@ export interface RouteResponse {
   is_night: boolean
   sun: SunTimes
   snapped: { origin: LatLng; destination: LatLng; waypoints?: LatLng[] }
-  /** Always ordered fastest, balanced, comfort. */
+  /** Ordered fastest, balanced, comfort; unavailable constrained options are omitted. */
   routes: Route[]
+  unavailable_routes?: { kind: RouteKind; reason: string }[]
+  avoidance?: { radius_m: number; clearance_m?: number; places: LatLng[] }
   compute_ms: number
   disclaimer: string
   attribution: string[]

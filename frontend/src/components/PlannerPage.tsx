@@ -13,6 +13,8 @@ import { departureIso, type Departure } from '../lib/departure'
 import { formatLatLng } from '../lib/geo'
 import { useMapsAvailable } from '../lib/mapsAvailable'
 import { MAX_TRIP_STOPS, type PlaceValue, type Preset, type TripStop } from '../lib/places'
+import { avoidancePolicy } from '../lib/avoidancePolicy'
+import { storedAvoidPlaces, storeAvoidPlaces, type AvoidPlace } from '../lib/avoidPlaces'
 import { storedWeights, storeWeights } from '../lib/preferences'
 import { supabase } from '../lib/supabase'
 import { uuid } from '../lib/session'
@@ -22,6 +24,7 @@ import { formatClock } from '../lib/time'
 import { BusinessPanel } from './business/BusinessPanel'
 import { DirectionsFields, type Field } from './directions/DirectionsFields'
 import { DisclaimerLine } from './directions/DisclaimerLine'
+import { AvoidPlacesDialog } from './directions/AvoidPlacesDialog'
 import { PreferencesDialog } from './directions/PreferencesDialog'
 import { RouteDetailsView } from './directions/RouteDetailsView'
 import { RouteList, RouteSummary } from './directions/RouteList'
@@ -36,6 +39,7 @@ import { PanelCard } from './layout/PanelCard'
 import { Attribution } from './map/Attribution'
 import { LayerChips } from './map/LayerChips'
 import {
+  avoidPlacesLayer,
   businessDensityLayer,
   businessesLayer,
   helpLayer,
@@ -78,6 +82,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const vh = useViewportHeight()
   const config = useFetch('config', (signal) => api.getConfig({ signal }))
   const cfg = config.data
+  const avoidPolicy = avoidancePolicy(cfg?.avoidance)
   const [panTarget, setPanTarget] = useState<{ key: string; position: LatLng } | null>(null)
   const phoneCard = useRef<HTMLDivElement>(null)
   const [phoneCardBottom, setPhoneCardBottom] = useState(0)
@@ -120,6 +125,9 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     setWeightsState(next)
     storeWeights(next)
   }, [])
+  const [savedAvoidPlaces, setAvoidPlacesState] = useState(() => storedAvoidPlaces())
+  const avoidPlaces = useMemo(() => savedAvoidPlaces.slice(0, avoidPolicy.max_places), [savedAvoidPlaces, avoidPolicy.max_places])
+  const [avoidOpen, setAvoidOpen] = useState(false)
   const account = useAccount()
   const syncStatus = useAccountPreferences(supabase, account.user?.id ?? null, weightsOverride, setWeights)
   const [deleteOpen, setDeleteOpen] = useState(false)
@@ -153,6 +161,16 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const [rated, setRated] = useState<ReadonlySet<string>>(new Set())
   const [sheetSnap, setSheetSnap] = useState<Snap>('peek')
   const [sheetPx, setSheetPx] = useState(0)
+  const setAvoidPlaces = useCallback(
+    (next: AvoidPlace[]) => {
+      setAvoidPlacesState(next)
+      storeAvoidPlaces(next, avoidPolicy)
+      setPanTarget(null)
+      setDetailsOpen(false)
+      setRateOpen(false)
+    },
+    [avoidPolicy],
+  )
 
   // A new trip starts on the fastest route again (adjust state during render, no effect needed).
   const tripKey = JSON.stringify(stops.map((s) => s.place?.position ?? null))
@@ -169,7 +187,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const defaults = defaultWeights(cfg)
   const weights = weightsOverride ?? defaults
   const preferencesChanged = Boolean(
-    weightsOverride && defaults && cfg?.factors.some((f) => weightsOverride[f.key] !== defaults[f.key]),
+    avoidPlaces.length || (weightsOverride && defaults && cfg?.factors.some((f) => weightsOverride[f.key] !== defaults[f.key])),
   )
   const depIso = departureIso(departure)
   const places = selectedPlaces(stops)
@@ -181,6 +199,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           origin: origin.position,
           destination: destination.position,
           waypoints: places.slice(1, -1).map((p) => p.position),
+          avoid_places: avoidPlaces.map((p) => p.position),
           departure_time: depIso,
           weights,
         }
@@ -189,7 +208,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const debouncedRouteKey = useDebouncedValue(routeKey, 400)
   const routes = useFetch(debouncedRouteKey, (signal) =>
     debouncedRouteKey
-      ? api.postRoute(JSON.parse(debouncedRouteKey) as RouteRequest, { signal })
+      ? api.postRoute(JSON.parse(debouncedRouteKey) as RouteRequest, avoidPolicy, { signal })
       : Promise.reject(new Error('no request')),
   )
   // Keep the last routes for the same itinerary while settings update. Never
@@ -338,6 +357,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const overlayTheme = mapType === 'satellite' ? 'dark' : resolvedTheme
   const layers = useMemo(() => {
     const out: (Layer | null)[] = [studyAreaLayer(cfg?.study_area, resolvedTheme)]
+    if (avoidPlaces.length) out.push(avoidPlacesLayer(avoidPlaces, avoidPolicy.radius_m))
     if (layersVis.lighting && lighting.data) {
       out.push(...lightingLayers(lighting.data.points, lighting.data.radius_m, overlayTheme, mapZoom, heatmap))
     }
@@ -370,6 +390,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     return out.filter((l): l is Layer => l !== null)
   }, [
     cfg,
+    avoidPlaces,
+    avoidPolicy.radius_m,
     layersVis.lighting,
     densityOpen,
     overlayTheme,
@@ -417,7 +439,14 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const ratedKey = routeData && selectedGroup ? `${routeData.request_id}:${selectedGroup.primary}` : ''
 
   // --- Panel pieces ---
-  const menu = <AppMenu theme={theme.preference} onTheme={theme.set} onAbout={() => setAboutOpen(true)} />
+  const menu = (
+    <AppMenu
+      theme={theme.preference}
+      onTheme={theme.set}
+      onAbout={() => setAboutOpen(true)}
+      onAvoidPlaces={() => setAvoidOpen(true)}
+    />
+  )
 
   const fields = (
     <DirectionsFields
@@ -482,6 +511,11 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     />
   )
 
+  const avoidanceNotice = routeData?.unavailable_routes?.length ? (
+    <p role="status" className="py-2 text-sm text-muted">
+      Balanced and most comfortable routes are unavailable. {routeData.unavailable_routes[0].reason}
+    </p>
+  ) : null
   let routeBody: ReactNode
   if (config.error) {
     routeBody = <ErrorBox title="Couldn't load SafePath settings." message={config.error.message} onRetry={config.reload} />
@@ -522,6 +556,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   } else {
     routeBody = (
       <>
+        {avoidanceNotice}
         <RouteList
           groups={groups}
           selected={selectedGroup}
@@ -539,7 +574,10 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
 
   const peek =
     routeData && selectedGroup && !routes.error ? (
-      <RouteSummary group={selectedGroup} onExpand={() => setSheetSnap('half')} />
+      <>
+        {avoidanceNotice}
+        <RouteSummary group={selectedGroup} onExpand={() => setSheetSnap('half')} />
+      </>
     ) : (
       routeBody
     )
@@ -685,6 +723,15 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
 
   const dialogs = (
     <>
+      <AvoidPlacesDialog
+        open={avoidOpen}
+        onClose={() => setAvoidOpen(false)}
+        places={avoidPlaces}
+        onChange={setAvoidPlaces}
+        center={cfg?.center ?? FALLBACK_CENTER}
+        bounds={cfg?.bounds ?? null}
+        policy={avoidPolicy}
+      />
       {routeData && selectedGroup && (
         <RateRouteDialog
           open={rateOpen && !routesPending}
@@ -705,6 +752,11 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           factors={cfg.factors}
           weights={weights}
           onChange={setWeights}
+          onAvoidPlaces={() => {
+            setPrefsOpen(false)
+            setAvoidOpen(true)
+          }}
+          avoidCount={avoidPlaces.length}
           isNight={routeData?.is_night}
         />
       )}

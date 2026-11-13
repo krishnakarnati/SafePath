@@ -4,6 +4,7 @@
  */
 import { env } from '../lib/env'
 import type {
+  AvoidancePolicy,
   BusinessesLayerResponse,
   ConfigResponse,
   CreatedResponse,
@@ -111,12 +112,12 @@ export const api = {
       opts,
     ),
 
-  postRoute: (req: RouteRequest, opts?: RequestOptions) =>
+  postRoute: (req: RouteRequest, policy: AvoidancePolicy, opts?: RequestOptions) =>
     call(
       (m) => m.route(req),
       () => http<RouteResponse>('POST', '/route', req, opts),
       opts,
-    ).then((response) => validateRouteResponse(req, response)),
+    ).then((response) => validateRouteResponse(req, response, policy)),
 
   getLightingLayer: (opts?: RequestOptions) =>
     call(

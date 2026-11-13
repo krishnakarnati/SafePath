@@ -70,6 +70,12 @@ REPORT_WEIGHT = 0.5
 REPORT_MIN_SESSIONS = 3        # independent reports before a segment is affected
 REPORT_HALF_LIFE_DAYS = 30
 
+# Shared personal-avoidance contract, exposed through /config.
+AVOID_RADIUS_M = 200.0
+AVOID_MARGIN_M = 1.0
+AVOID_CLEARANCE_M = AVOID_RADIUS_M + AVOID_MARGIN_M
+MAX_AVOID_PLACES = 20
+
 # Indoor corridors (OSM highway=corridor) count as locked while it's dark, until real building
 # hours are known (#11, #30): night routes leave them out. Only when there is no way around (e.g. the
 # start is inside a building) does a route go through, with locked corridors costing this many times

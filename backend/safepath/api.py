@@ -22,12 +22,15 @@ from pydantic import BaseModel, Field
 from . import feedback, router
 from .config import (
     ATTRIBUTION,
+    AVOID_CLEARANCE_M,
+    AVOID_RADIUS_M,
     CITY_LAT,
     CITY_LNG,
     CORS_ORIGINS,
     DISCLAIMER,
     FACTOR_KEYS,
     FACTORS,
+    MAX_AVOID_PLACES,
     REPORT_CATEGORIES,
     STUDY_TRIPS_PATH,
     THRESHOLDS,
@@ -56,6 +59,7 @@ class RouteRequest(BaseModel):
     origin: LatLng
     destination: LatLng
     waypoints: list[LatLng] = Field(default_factory=list, max_length=5)
+    avoid_places: list[LatLng] = Field(default_factory=list, max_length=MAX_AVOID_PLACES)
     departure_time: datetime | None = None
     weights: Weights = Weights()
 
@@ -136,6 +140,7 @@ def health():
 def get_config():
     return {
         "factors": [f.__dict__ for f in FACTORS],
+        "avoidance": {"radius_m": AVOID_RADIUS_M, "clearance_m": AVOID_CLEARANCE_M, "max_places": MAX_AVOID_PLACES},
         "report_categories": [{"key": k, "label": label} for k, label in REPORT_CATEGORIES],
         "study_area": state.store.study_area,
         "bounds": state.store.bounds,
@@ -153,7 +158,8 @@ def post_route(req: RouteRequest):
     try:
         result = router.plan(state.store, (req.origin.lat, req.origin.lng),
                              (req.destination.lat, req.destination.lng), req.departure_time, weights,
-                             [(p.lat, p.lng) for p in req.waypoints])
+                             [(p.lat, p.lng) for p in req.waypoints],
+                             [(p.lat, p.lng) for p in req.avoid_places])
     except router.OutsideStudyArea as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     state.cache.put(result["request_id"], {

@@ -55,6 +55,7 @@ export function PlaceSearch({
   const [error, setError] = useState<string | null>(null)
   const tokenRef = useRef<google.maps.places.AutocompleteSessionToken | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null)
   const selection = useRef(0)
   const pendingSelection = useRef<number | null>(null)
   const [listPosition, setListPosition] = useState<CSSProperties>({ left: 8, top: 0, width: 280, maxHeight: 320 })
@@ -152,6 +153,7 @@ export function PlaceSearch({
   // Render outside scrollable stop rows so suggestions are never clipped.
   useLayoutEffect(() => {
     if (!showList) return
+    setPortalTarget(inputRef.current?.closest('dialog') ?? null)
     const position = () => {
       const rect = inputRef.current?.getBoundingClientRect()
       if (!rect) return
@@ -271,7 +273,7 @@ export function PlaceSearch({
               Search by Google
             </div>
           </div>,
-          document.body,
+          portalTarget ?? document.body,
         )}
       {error && <p className="mt-1 px-1 text-[13px] text-danger">{error}</p>}
     </div>

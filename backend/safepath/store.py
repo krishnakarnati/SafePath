@@ -34,6 +34,14 @@ from .config import (
 _to_utm = Transformer.from_crs(4326, UTM_EPSG, always_xy=True).transform
 
 
+def project_points(places: list[tuple[float, float]]) -> np.ndarray:
+    """Latitude/longitude points in the same metre-based coordinates as the walk graph."""
+    if not places:
+        return np.empty((0, 2))
+    x, y = _to_utm([p[1] for p in places], [p[0] for p in places])
+    return np.column_stack([x, y])
+
+
 def unusable_help(pois: list[dict], study_area: dict) -> np.ndarray:
     """Police/hospital POIs to ignore: listed in HELP_EXCLUDE or outside the service area."""
     lnglat = np.array([[p["lng"], p["lat"]] for p in pois]).reshape(-1, 2)
@@ -69,6 +77,7 @@ class FeatureStore:
     node_xy: np.ndarray = field(init=False)
     node_tree: cKDTree = field(init=False)
     graph: sparse.csr_matrix = field(init=False)
+    segment_tree: shapely.STRtree = field(init=False)
     graph_edge: np.ndarray = field(init=False)      # CSR entry → segment index
     routable_nodes: np.ndarray = field(init=False)
     indoor: np.ndarray = field(init=False)          # segment is inside a building
@@ -102,8 +111,11 @@ class FeatureStore:
         main = np.argmax(np.bincount(labels))
         self.routable_nodes = np.flatnonzero(labels == main)
         self.node_tree = cKDTree(self.node_xy[self.routable_nodes])
-
         self.indoor = np.array([h in INDOOR_HIGHWAYS for h in self.highway], dtype=bool)
+        # Build once before requests can access the store, avoiding concurrent first-use builds.
+        xy = np.column_stack(_to_utm(self.coords[:, 0], self.coords[:, 1]))
+        lines = shapely.linestrings(xy, indices=np.repeat(np.arange(n_seg), np.diff(self.coord_offsets)))
+        self.segment_tree = shapely.STRtree(lines)
 
         self.poi_kind = np.array([p["kind"] for p in self.pois], dtype=object)
         # The build already drops these; doing it again here means a feature store built before an
@@ -126,6 +138,16 @@ class FeatureStore:
             self.seg_poi = sparse.csr_matrix((n_seg, len(self.pois)))
         self.report_penalty_night = np.zeros(n_seg)
         self.report_penalty_day = np.zeros(n_seg)
+
+    def avoided_segments(self, places: list[tuple[float, float]], radius_m: float) -> tuple[np.ndarray, np.ndarray]:
+        """Return the excluded streets and the projected points for endpoint checks."""
+        blocked = np.zeros(len(self.length), dtype=bool)
+        xy = project_points(places)
+        xy = xy[np.isfinite(xy).all(axis=1)]
+        if len(xy):
+            matches = self.segment_tree.query(shapely.points(xy), predicate="dwithin", distance=radius_m)
+            blocked[matches[1]] = True
+        return blocked, xy
 
     def _help_dist(self) -> np.ndarray:
         """Distance from each segment's midpoint to the nearest usable police station / hospital."""
