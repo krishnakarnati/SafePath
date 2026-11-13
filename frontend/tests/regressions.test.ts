@@ -377,6 +377,79 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
       const last = pending.at(-1)!
       await act(async () => last.resolve(mockRoute(last.request)))
     }
+    await t.test('buddy matching shows shared walking percentage and never changes planner routes or the map', async () => {
+      const { buddyGateway } = await server.ssrLoadModule('/src/buddy/client.ts')
+      const original = { ...buddyGateway }
+      const profile = {
+        id: 'fictional',
+        name: 'Fictional Student',
+        description: 'Demo student',
+        start_area: 'Campus',
+        destination_area: 'Uptown',
+        departure_offset_min: 0,
+        preferences: {},
+        status: 'incoming',
+        metrics: { score: 80, shared_distance_m: 1200, shared_walk_percent: 75, detour_s: 0, wait_s: 0 },
+      }
+      const shared = {
+        meeting: { name: 'Public square', ...a },
+        departure_time: '2026-11-13T18:00:00-05:00',
+        geometry: [
+          [a.lng, a.lat],
+          [b.lng, b.lat],
+        ],
+        approach: [[a.lng, a.lat]],
+        finish: [[b.lng, b.lat]],
+        shared_distance_m: 1200,
+        shared_walk_percent: 75,
+        detour_s: 0,
+        wait_s: 0,
+      }
+      const session = { token: 'demo', profiles: [profile], shared: null }
+      buddyGateway.profiles = async () => ({ profiles: [{ ...profile, metrics: null }] })
+      buddyGateway.search = async (trip: RouteRequest) => {
+        assert.deepEqual(trip.origin, a)
+        assert.deepEqual(trip.destination, b)
+        return structuredClone(session)
+      }
+      buddyGateway.action = async (_token: string, _id: string, action: string) => ({
+        ...session,
+        profiles: [{ ...profile, status: action === 'accept' ? 'matched' : 'ended' }],
+        shared: action === 'accept' ? shared : null,
+      })
+      try {
+        await mountPlanner()
+        await click('Uptown')
+        await click('UW DC')
+        await flush(450)
+        await settle()
+        const fit = map().getAttribute('data-fit-key')
+        const layerCount = Number(map().getAttribute('data-layer-count'))
+        await click('Sign in')
+        await click('Buddy Matching')
+        await flush()
+        assert.ok(document.querySelector('[aria-label="Buddy Matching"]'))
+        assert.equal(document.querySelector('[role="dialog"][aria-label="Account"]'), null)
+        assert.equal(input('Start').value, 'UW Davis Centre')
+        assert.equal(map().getAttribute('data-fit-key'), fit)
+        assert.equal(Number(map().getAttribute('data-layer-count')), layerCount)
+        await click('Accept')
+        assert.equal(map().getAttribute('data-fit-key'), fit)
+        assert.equal(Number(map().getAttribute('data-layer-count')), layerCount)
+        assert.match(document.body.textContent!, /75% of your walk shared/)
+        assert.doesNotMatch(document.body.textContent!, /View shared route|Green:|Blue:/)
+        await click('End session')
+        assert.equal(map().getAttribute('data-fit-key'), fit)
+        assert.equal(Number(map().getAttribute('data-layer-count')), layerCount)
+        await click('Close Buddy Matching')
+        assert.equal(document.querySelector('[aria-label="Buddy Matching"]'), null)
+        assert.equal(input('Start').value, 'UW Davis Centre')
+      } finally {
+        Object.assign(buddyGateway, original)
+      }
+    })
+    await reset()
+    pending.length = 0
     await t.test('quick picks target the edited row and disappear on blur; GPS clears focus', async () => {
       await mountPlanner()
       await click('Uptown')

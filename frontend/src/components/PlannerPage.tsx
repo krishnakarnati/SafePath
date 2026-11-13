@@ -1,6 +1,7 @@
 import type { Layer } from '@deck.gl/core'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
+import { BuddyPanel } from './buddy/BuddyPanel'
 import type { Business, ConfigResponse, LatLng, LngLat, RouteKind, RouteRequest, Segment, Weights } from '../api/types'
 import { useAccount } from '../hooks/useAccount'
 import { useAccountPreferences } from '../hooks/useAccountPreferences'
@@ -79,6 +80,7 @@ const presetPlace = (p: Preset): PlaceValue => ({ position: p.position, label: p
 export function PlannerPage({ theme }: { theme: ThemeState }) {
   const mapsAvailable = useMapsAvailable()
   const desktop = useIsDesktop()
+  const [buddyOpen, setBuddyOpen] = useState(false)
   const vh = useViewportHeight()
   const config = useFetch('config', (signal) => api.getConfig({ signal }))
   const cfg = config.data
@@ -623,7 +625,14 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   )
 
   const mapTypeToggle = <MapTypeToggle value={mapType} onChange={changeMapType} />
-  const accountMenu = <AccountMenu account={account} syncStatus={syncStatus} onDelete={() => setDeleteOpen(true)} />
+  const accountMenu = (
+    <AccountMenu
+      account={account}
+      syncStatus={syncStatus}
+      onDelete={() => setDeleteOpen(true)}
+      onBuddy={() => setBuddyOpen(true)}
+    />
+  )
 
   const mapOverlays = (
     <>
@@ -723,6 +732,21 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
 
   const dialogs = (
     <>
+      {buddyOpen && (
+        <BuddyPanel
+          key={JSON.stringify([weights, avoidPlaces])}
+          origin={origin}
+          destination={destination}
+          departure={depIso}
+          weights={weights}
+          biasCenter={cfg?.center ?? FALLBACK_CENTER}
+          avoidPlaces={avoidPlaces.map((p) => p.position)}
+          bounds={bounds ?? null}
+          onClose={() => {
+            setBuddyOpen(false)
+          }}
+        />
+      )}
       <AvoidPlacesDialog
         open={avoidOpen}
         onClose={() => setAvoidOpen(false)}
@@ -810,7 +834,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         {!directionsOpen && (
           <div
             className="pointer-events-none absolute flex h-12 items-center"
-            style={{ left: PANEL_W + PANEL_GAP * 2, right: PANEL_GAP + (account.available ? 56 : 0), top: PANEL_GAP }}
+            style={{ left: PANEL_W + PANEL_GAP * 2, right: PANEL_GAP + 56, top: PANEL_GAP }}
           >
             <QuickPicks onPick={pickPreset} />
           </div>
