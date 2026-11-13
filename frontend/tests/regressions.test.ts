@@ -11,6 +11,7 @@ import type { Business, RouteRequest, RouteResponse } from '../src/api/types.ts'
 import { journeyMetrics } from '../src/mocks/metrics.ts'
 import { BUSINESS_SEEDS } from '../src/mocks/geodata.ts'
 import { mercatorPx, splitBadges } from '../src/lib/businessMarkers.ts'
+import { groupRoutes, tradeOff } from '../src/lib/routeGroups.ts'
 
 const a = { lat: 43.4728, lng: -80.5421 }
 const b = { lat: 43.4643, lng: -80.5204 }
@@ -624,7 +625,7 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
       await act(async () => last.resolve(response))
       const sheet = document.querySelector('section[aria-label="Route options"]')!
       assert.equal(sheet.querySelector('[aria-expanded="false"]') !== null, true, 'sheet is at the collapsed peek state')
-      assert.match(sheet.querySelector('[role="status"]')!.textContent!, /Balanced and most comfortable routes are unavailable/)
+      assert.match(sheet.querySelector('[role="status"]')!.textContent!, /Only the fastest route is available/)
       dom.window.localStorage.removeItem('safepath.avoidPlaces')
     })
     await reset()
@@ -750,4 +751,97 @@ test('badges stacked north–south use the map projection, so they never overlap
   )
   // 40 px apart is clear of the 30 px gap: both get badges.
   assert.equal(splitBadges([a, place('far', latAt(y + 40), -80.5225)], zoom).badges.length, 2)
+})
+
+test('fastest and most comfortable are the main options; a distinct balanced route waits under More options', () => {
+  const [fastest, balanced, comfort] = mockRoute({ origin: a, destination: c }).routes
+  const route = (base: typeof fastest, kind: typeof fastest.kind, same_as: (typeof fastest.kind)[]) => ({
+    ...base,
+    kind,
+    same_as,
+  })
+  // Explicit numbers, so the test doesn't depend on how different the mock's three walks happen to be.
+  const walk = { duration_s: 600, lit_share: 0.3, open_businesses: 4, bar_area_share: 0 }
+  const fast = { ...route(fastest, 'fastest', []), ...walk }
+  const cosy = { ...route(comfort, 'comfort', []), ...walk, duration_s: 840, lit_share: 0.7 }
+  const middle = { ...route(balanced, 'balanced', []), ...walk, duration_s: 720, lit_share: 0.5 }
+  const three = groupRoutes([fast, middle, cosy])
+  assert.deepEqual(
+    three.map((g) => [g.name, g.secondary]),
+    [
+      ['Fastest', false],
+      ['Balanced', true],
+      ['Most comfortable', false],
+    ],
+  )
+  // A different path that walks almost the same as a main option isn't offered at all.
+  const lookalike = { ...middle, duration_s: 820, lit_share: 0.68, open_businesses: 5 }
+  assert.deepEqual(
+    groupRoutes([fast, lookalike, cosy]).map((g) => g.name),
+    ['Fastest', 'Most comfortable'],
+  )
+  // Balanced sharing a path with a main option just disappears into it, without renaming it.
+  const merged = groupRoutes([
+    route(fastest, 'fastest', ['balanced']),
+    route(fastest, 'balanced', ['fastest']),
+    route(comfort, 'comfort', []),
+  ])
+  assert.deepEqual(
+    merged.map((g) => [g.name, g.primary, g.secondary]),
+    [
+      ['Fastest', 'fastest', false],
+      ['Most comfortable', 'comfort', false],
+    ],
+  )
+  // Balanced sharing Most comfortable's path: the row is selected and rated as Most comfortable.
+  const withComfort = groupRoutes([fast, route(comfort, 'balanced', ['comfort']), route(comfort, 'comfort', ['balanced'])])
+  assert.deepEqual(
+    withComfort.map((g) => [g.name, g.primary]),
+    [
+      ['Fastest', 'fastest'],
+      ['Most comfortable', 'comfort'],
+    ],
+  )
+  const one = groupRoutes([
+    route(fastest, 'fastest', ['balanced', 'comfort']),
+    route(fastest, 'balanced', ['fastest', 'comfort']),
+    route(fastest, 'comfort', ['fastest', 'balanced']),
+  ])
+  assert.equal(one.length, 1)
+  assert.equal(one[0].name, 'Fastest · Most comfortable')
+  assert.equal(one[0].highlight, 'Shortest, and the most comfortable for your settings')
+})
+
+test('the comfort option states its trade-off against the fastest route in one line', () => {
+  const [base] = mockRoute({ origin: a, destination: c }).routes
+  const fastest = {
+    ...base,
+    kind: 'fastest' as const,
+    same_as: [],
+    duration_s: 600,
+    lit_share: 0.45,
+    open_businesses: 2,
+    bar_area_share: 0,
+    comfort_score: 50,
+  }
+  const comfort = { ...fastest, kind: 'comfort' as const, duration_s: 780, lit_share: 0.85, open_businesses: 7 }
+  const g = { kinds: ['comfort' as const], route: comfort }
+  // After dark lighting leads; by day the open places do.
+  assert.equal(tradeOff(g, fastest, true), '85% near streetlights vs 45% · +3 min')
+  assert.equal(tradeOff(g, fastest, false), 'Passes 5 more open places · +3 min')
+  // The extra time matches the rows' own rounded minutes (1949 s → 32 min, 2091 s → 35 min).
+  assert.match(
+    tradeOff({ ...g, route: { ...comfort, duration_s: 2091 } }, { ...fastest, duration_s: 1949 }, true)!,
+    / · \+3 min$/,
+  )
+  // Under a minute extra reads as the same time.
+  assert.equal(
+    tradeOff({ ...g, route: { ...comfort, duration_s: 620 } }, fastest, true),
+    '85% near streetlights vs 45% · same time',
+  )
+  // Nothing single stands out: the overall score, or a plain "no better".
+  const flat = { ...fastest, kind: 'comfort' as const, duration_s: 700 }
+  assert.equal(tradeOff({ ...g, route: { ...flat, comfort_score: 58 } }, fastest, true), 'Comfort score 58 vs 50 · +2 min')
+  assert.equal(tradeOff({ ...g, route: flat }, fastest, true), 'About as comfortable as the fastest · +2 min')
+  assert.equal(tradeOff({ kinds: ['fastest'], route: fastest }, fastest, true), null)
 })
