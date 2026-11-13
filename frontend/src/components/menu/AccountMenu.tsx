@@ -72,12 +72,14 @@ export function AccountMenu({
   account,
   syncStatus,
   onDelete,
+  onBuddy,
 }: {
   account: Account
   syncStatus: SyncStatus
   onDelete: () => void
+  onBuddy?: () => void
 }) {
-  if (!account.available) return null
+  if (!account.available && !onBuddy) return null
   const user = account.ready ? account.user : null
   const label = user ? `Account: ${user.name ?? user.email ?? 'signed in'}` : 'Sign in'
 
@@ -109,18 +111,32 @@ export function AccountMenu({
     >
       {(close) =>
         !user ? (
-          <button
-            type="button"
-            className="flex min-h-11 w-full items-center justify-center gap-2.5 whitespace-nowrap rounded-xl bg-surface px-3 text-[14px] font-medium text-fg transition-colors duration-150 hover:bg-surface-2 disabled:cursor-wait disabled:opacity-60"
-            onClick={account.signIn}
-            disabled={!account.ready}
-            aria-busy={!account.ready}
-            aria-label={account.error ? `Sign in with Google. ${account.error}` : undefined}
-            title={account.error ?? undefined}
-          >
-            <GoogleMark />
-            Sign in with Google
-          </button>
+          <div>
+            <button
+              type="button"
+              className="flex min-h-11 w-full items-center justify-center gap-2.5 whitespace-nowrap rounded-xl bg-surface px-3 text-[14px] font-medium text-fg transition-colors duration-150 hover:bg-surface-2 disabled:cursor-wait disabled:opacity-60"
+              onClick={account.signIn}
+              disabled={!account.available || !account.ready}
+              aria-busy={!account.ready}
+              aria-label={account.error ? `Sign in with Google. ${account.error}` : undefined}
+              title={account.error ?? (!account.available ? 'Google sign-in is not configured on this installation.' : undefined)}
+            >
+              <GoogleMark />
+              Sign in with Google
+            </button>
+            {onBuddy && (
+              <button
+                type="button"
+                className={menuItem}
+                onClick={() => {
+                  close()
+                  onBuddy()
+                }}
+              >
+                Buddy Matching
+              </button>
+            )}
+          </div>
         ) : (
           <div>
             <div className="flex items-center gap-3 px-3 pt-2 pb-2">
@@ -136,6 +152,18 @@ export function AccountMenu({
               </p>
             )}
             <div className="border-t border-line pt-1">
+              {onBuddy && (
+                <button
+                  type="button"
+                  className={menuItem}
+                  onClick={() => {
+                    close()
+                    onBuddy()
+                  }}
+                >
+                  Buddy Matching
+                </button>
+              )}
               <button
                 type="button"
                 className={menuItem}
