@@ -85,7 +85,7 @@ export function AccountMenu({
     <Popover
       label="Account"
       placement="bottom-end"
-      className="w-72"
+      className={user ? 'w-72' : 'w-56 max-w-[calc(100vw-1.5rem)]'}
       trigger={({ open, toggle, controls }) => (
         <button
           type="button"
@@ -108,35 +108,19 @@ export function AccountMenu({
       )}
     >
       {(close) =>
-        !account.ready ? (
-          <p className="px-3 py-2 text-[14px] text-muted">Checking your account…</p>
-        ) : !user ? (
-          <div className="space-y-2 p-1">
-            <p className="px-2 pt-1 text-[15px] font-semibold text-fg">Sign in to SafePath</p>
-            <p className="px-2 text-[13px] text-muted">
-              Optional. Keeps your comfort preferences on every device. Everything else works without an account.
-            </p>
-            <button
-              type="button"
-              className="flex min-h-11 w-full items-center justify-center gap-3 rounded-full border border-line bg-surface px-4 text-[15px] font-medium text-fg transition-colors duration-150 hover:bg-surface-2"
-              onClick={account.signIn}
-            >
-              <GoogleMark />
-              Sign in with Google
-            </button>
-            {account.error && (
-              <p role="alert" className="px-2 text-[13px] text-danger">
-                {account.error}
-              </p>
-            )}
-            <p className="px-2 pb-1 text-[12px] text-muted">
-              See our{' '}
-              <a href="/privacy.html" target="_blank" rel="noopener" className="underline">
-                privacy policy
-              </a>
-              .
-            </p>
-          </div>
+        !user ? (
+          <button
+            type="button"
+            className="flex min-h-11 w-full items-center justify-center gap-2.5 whitespace-nowrap rounded-xl bg-surface px-3 text-[14px] font-medium text-fg transition-colors duration-150 hover:bg-surface-2 disabled:cursor-wait disabled:opacity-60"
+            onClick={account.signIn}
+            disabled={!account.ready}
+            aria-busy={!account.ready}
+            aria-label={account.error ? `Sign in with Google. ${account.error}` : undefined}
+            title={account.error ?? undefined}
+          >
+            <GoogleMark />
+            Sign in with Google
+          </button>
         ) : (
           <div>
             <div className="flex items-center gap-3 px-3 pt-2 pb-2">
