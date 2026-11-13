@@ -98,6 +98,3 @@ request outcomes, cancellation and stale searches after trip edits. Compact-walk
 results with the main comfort planner during day/night and around building locks, and verify
 cache reuse, expiry, invalidation and bounds. UI tests verify preference-dependent badges even
 for lower-ranked profiles, changed user preferences and a server-provided autocomplete center.
-
-CI runs for pull requests and pushes to `main`, `mvp-build` and `krishna-dev`. Local changes must
-be committed and pushed before GitHub can run those checks on the new commit.
