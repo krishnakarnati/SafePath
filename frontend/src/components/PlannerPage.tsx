@@ -644,8 +644,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         style={{ left: desktop ? PANEL_GAP : 8, bottom: 6 + aboveSheet }}
       >
         <div className="flex items-end gap-2">
-          {desktop && mapTypeToggle}
           {desktop && layersMenu}
+          {desktop && mapTypeToggle}
           <LayerChips
             lighting={layersVis.lighting}
             heatmap={heatmap}
