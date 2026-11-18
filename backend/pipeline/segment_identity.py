@@ -17,6 +17,11 @@ class SegmentMapping:
     coverage: float
 
 
+def persisted_mappings(mappings: list[SegmentMapping]) -> list[SegmentMapping]:
+    """Drop identity rows; callers fall back to the segment ID itself."""
+    return [mapping for mapping in mappings if mapping.status != "stable"]
+
+
 def map_segments(
     old_segments: list[tuple[str, LineString]],
     new_segments: list[tuple[str, LineString]],
@@ -24,8 +29,9 @@ def map_segments(
 ) -> list[SegmentMapping]:
     """Map previous segments to current segments; geometries must use a metric CRS.
 
-    A single target requires at least 80% coverage in both directions. A split is accepted
-    only when multiple well-covered targets jointly cover at least 80% of the old segment.
+    A one-to-one target must cover at least 80% of the old segment; the target may be longer.
+    A split is accepted only when multiple well-covered targets jointly cover at least 80% of
+    the old segment.
     Nearby but inconclusive candidates are recorded as ambiguous, never guessed.
     """
     if not new_segments:
@@ -55,7 +61,7 @@ def map_segments(
             new_length = max(float(new_geom.length), 1e-9)
             old_coverage = float(old_geom.intersection(new_geom.buffer(tolerance_m)).length / old_length)
             new_coverage = float(new_geom.intersection(old_geom.buffer(tolerance_m)).length / new_length)
-            if old_coverage > 0.01 and new_coverage > 0.01:
+            if old_coverage > 0.01:
                 candidates.append((index, min(old_coverage, new_coverage), old_coverage, new_coverage))
 
         if not candidates:
@@ -65,9 +71,10 @@ def map_segments(
         # Union avoids counting overlapping target segments twice when measuring a split.
         covered = shapely.union_all([geometries[i].buffer(tolerance_m) for i, *_ in candidates])
         total_coverage = min(1.0, float(old_geom.intersection(covered).length / old_length))
-        if (len(candidates) == 1 and candidates[0][2] >= 0.8 and candidates[0][3] >= 0.8):
-            i = candidates[0][0]
-            results.append(SegmentMapping(old_id, ids[i], "mapped", candidates[0][1]))
+        high_coverage = [candidate for candidate in candidates if candidate[2] >= 0.8]
+        if len(high_coverage) == 1:
+            i = high_coverage[0][0]
+            results.append(SegmentMapping(old_id, ids[i], "mapped", high_coverage[0][2]))
         elif len(candidates) > 1:
             intervals = []
             for i, *_ in candidates:
@@ -117,6 +124,9 @@ def compose_mappings(
         composed[(mapping.source_segment_id, mapping.current_segment_id)] = mapping
 
     for source_id, prior_target, prior_status, prior_coverage in previous:
+        if source_id in by_source and any(m.status == "stable" for m in by_source[source_id]):
+            composed[(source_id, source_id)] = SegmentMapping(source_id, source_id, "stable", 1.0)
+            continue
         if prior_target is None:
             composed[(source_id, None)] = SegmentMapping(source_id, None, prior_status, prior_coverage)
             continue

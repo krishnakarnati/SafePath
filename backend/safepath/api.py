@@ -89,6 +89,7 @@ class StudyResponse(BaseModel):
 class State:
     store: FeatureStore
     feedback: feedback.LocalStore | feedback.PostgresStore
+    segment_id_mappings: dict[str, list[str]] = {}
     cache = router.RouteCache()
     reports_loaded_at = 0.0
     lighting_payload: dict | None = None
@@ -103,7 +104,7 @@ def refresh_reports(force: bool = False):
     try:
         night, day = feedback.report_penalties(
             state.feedback.segment_reports(), state.store.seg_index, len(state.store.seg_id),
-            segment_mappings=state.feedback.segment_id_mappings())
+            segment_mappings=state.segment_id_mappings)
         state.store.report_penalty_night, state.store.report_penalty_day = night, day
     except Exception:  # noqa: BLE001 — reports are a bonus factor; routing must keep working
         log.exception("could not refresh segment reports")
@@ -115,6 +116,7 @@ async def lifespan(_: FastAPI):
     state.store = load()
     state.lighting_payload = None
     state.feedback = feedback.open_store()
+    state.segment_id_mappings = state.feedback.segment_id_mappings()
     refresh_reports(force=True)
     log.info("feature store loaded: %s", state.store.meta["counts"])
     yield

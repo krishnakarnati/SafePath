@@ -26,7 +26,7 @@ from scipy.spatial import cKDTree
 from shapely import STRtree
 from shapely.geometry import shape
 
-from pipeline.segment_identity import compose_mappings, map_segments
+from pipeline.segment_identity import compose_mappings, map_segments, persisted_mappings
 from safepath import opening_hours as oh
 from safepath.config import (
     BAR_AMENITIES,
@@ -342,7 +342,7 @@ def main():
     }
     with gzip.open(FEATURE_STORE_PATH, "wb") as f:
         f.write(orjson.dumps(doc))
-    mappings_path.write_bytes(orjson.dumps([mapping.__dict__ for mapping in mappings]))
+    mappings_path.write_bytes(orjson.dumps([mapping.__dict__ for mapping in persisted_mappings(mappings)]))
     size = (FEATURE_STORE_PATH.stat().st_size + FEATURE_ARRAYS_PATH.stat().st_size) / 1e6
     print(f"wrote {FEATURE_ARRAYS_PATH.name} + {FEATURE_STORE_PATH.name} ({size:.1f} MB)")
     print(f"  {meta['lit_length_share']:.1%} of network length is within {T.lit_radius_m:.0f} m of a light pole")

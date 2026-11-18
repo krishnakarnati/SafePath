@@ -77,11 +77,16 @@ class PostgresStore:
             return [dict(zip(cols, r)) for r in cur.fetchall()]
 
     def segment_id_mappings(self) -> dict[str, list[str]]:
+        import psycopg
+
         with self.pool.connection() as conn:
-            rows = conn.execute(
-                "select source_segment_id, current_segment_id from segment_id_mappings "
-                "order by source_segment_id, current_segment_id"
-            ).fetchall()
+            try:
+                rows = conn.execute(
+                    "select source_segment_id, current_segment_id from segment_id_mappings "
+                    "order by source_segment_id, current_segment_id"
+                ).fetchall()
+            except psycopg.errors.UndefinedTable:
+                return {}
         mappings: dict[str, list[str]] = defaultdict(list)
         for source, target in rows:
             if target is not None:

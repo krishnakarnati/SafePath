@@ -1,8 +1,13 @@
+from contextlib import nullcontext
+from types import SimpleNamespace
+
+import psycopg
 import pytest
 
 pytest.importorskip("osmnx")
 
 from pipeline import fetch, load_postgis
+from safepath.feedback import PostgresStore
 
 
 def test_overpass_rejects_timeout_remarks(monkeypatch):
@@ -33,3 +38,14 @@ def test_refresh_replaces_only_feature_tables_and_preserves_references():
     assert "segment_reports" not in load_postgis.FEATURE_TABLES
     assert "study_responses" not in load_postgis.FEATURE_TABLES
     assert "segment_id_mappings" not in load_postgis.FEATURE_TABLES
+
+
+def test_missing_mapping_table_returns_empty_aliases():
+    class MissingTableConnection:
+        def execute(self, *_args, **_kwargs):
+            raise psycopg.errors.UndefinedTable("segment_id_mappings does not exist")
+
+    store = PostgresStore.__new__(PostgresStore)
+    store.pool = SimpleNamespace(connection=lambda: nullcontext(MissingTableConnection()))
+
+    assert store.segment_id_mappings() == {}

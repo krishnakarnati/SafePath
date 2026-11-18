@@ -14,7 +14,7 @@ import shapely
 from psycopg.types.json import Jsonb
 
 from pipeline.build import to_utm_xy
-from pipeline.segment_identity import compose_mappings, map_segments
+from pipeline.segment_identity import compose_mappings, map_segments, persisted_mappings
 from safepath.store import load_from_file
 
 FEATURE_TABLES = ["segment_pois", "segments", "walk_nodes", "pois", "streetlights"]
@@ -96,7 +96,7 @@ def main():
         cur.execute("delete from segment_id_mappings")
         with cur.copy("copy segment_id_mappings "
                       "(source_segment_id, current_segment_id, status, coverage) from stdin") as cp:
-            for mapping in mappings:
+            for mapping in persisted_mappings(mappings):
                 cp.write_row((mapping.source_segment_id, mapping.current_segment_id,
                               mapping.status, mapping.coverage))
 

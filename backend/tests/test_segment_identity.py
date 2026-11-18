@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 
 from shapely.geometry import LineString
 
-from pipeline.segment_identity import SegmentMapping, compose_mappings, map_segments
+from pipeline.segment_identity import SegmentMapping, compose_mappings, map_segments, persisted_mappings
 from safepath.feedback import report_penalties
 
 
@@ -46,6 +46,18 @@ def test_partial_overlap_is_marked_ambiguous():
     assert mappings[0].current_segment_id is None
 
 
+def test_old_segment_maps_to_longer_merged_segment_by_old_coverage():
+    mappings = map_segments(
+        [("old-short", LineString([(0, 0), (100, 0)]))],
+        [("merged-long", LineString([(-50, 0), (150, 0)]))],
+    )
+
+    assert len(mappings) == 1
+    assert mappings[0].current_segment_id == "merged-long"
+    assert mappings[0].status == "mapped"
+    assert mappings[0].coverage >= 0.8
+
+
 def test_historical_aliases_compose_across_refreshes():
     previous = [("old", "middle", "mapped", 0.95)]
     current = [
@@ -61,6 +73,26 @@ def test_historical_aliases_compose_across_refreshes():
         ("old", "new-a", "split"),
         ("old", "new-b", "split"),
     }
+
+
+def test_ambiguous_alias_recovers_when_original_id_returns():
+    previous = [("old", None, "ambiguous", 0.6)]
+    current = [SegmentMapping("old", "old", "stable", 1.0)]
+
+    mappings = compose_mappings(previous, current)
+
+    assert [(m.source_segment_id, m.current_segment_id, m.status) for m in mappings] == [
+        ("old", "old", "stable")
+    ]
+
+
+def test_stable_ids_are_omitted_from_persisted_mapping_rows():
+    mappings = [
+        SegmentMapping("same", "same", "stable", 1.0),
+        SegmentMapping("old", "new", "mapped", 0.9),
+    ]
+
+    assert persisted_mappings(mappings) == [mappings[1]]
 
 
 def test_reports_follow_mapped_ids_after_refresh_and_unmatched_stays_inactive():
