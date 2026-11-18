@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Bounds, LatLng } from '../../api/types'
 import { formatLatLng } from '../../lib/geo'
 import { useMapsAvailable } from '../../lib/mapsAvailable'
@@ -12,6 +12,17 @@ export function HomeForm({ onSave, center, bounds }: { onSave: (home: LatLng) =>
   const maps = useMapsAvailable()
   const [locating, setLocating] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Closing the dialog cancels: a location or search result that arrives afterwards is ignored.
+  const live = useRef(true)
+  useEffect(() => {
+    live.current = true
+    return () => {
+      live.current = false
+    }
+  }, [])
+  const save = (home: LatLng) => {
+    if (live.current) onSave(home)
+  }
   const locate = () => {
     if (!('geolocation' in navigator)) {
       setError('Location is not available in this browser.')
@@ -21,10 +32,12 @@ export function HomeForm({ onSave, center, bounds }: { onSave: (home: LatLng) =>
     setError(null)
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        if (!live.current) return
         setLocating(false)
-        onSave({ lat: pos.coords.latitude, lng: pos.coords.longitude })
+        save({ lat: pos.coords.latitude, lng: pos.coords.longitude })
       },
       (err) => {
+        if (!live.current) return
         setLocating(false)
         setError(err.code === err.PERMISSION_DENIED ? 'Location permission was denied.' : "Couldn't get your location.")
       },
@@ -38,7 +51,7 @@ export function HomeForm({ onSave, center, bounds }: { onSave: (home: LatLng) =>
           label="Search for your home"
           placeholder="Search for your home"
           value={null}
-          onChange={(p) => p && onSave(p.position)}
+          onChange={(p) => p && save(p.position)}
           biasCenter={center}
           bounds={bounds}
         />

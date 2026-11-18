@@ -59,38 +59,52 @@ export function startRecording({
           reject(aborted())
           return
         }
-        const type = TYPES.find((t) => MediaRecorder.isTypeSupported(t))
-        const recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined)
-        const chunks: Blob[] = []
-        const context = new AudioContext()
-        const analyser = context.createAnalyser()
-        analyser.fftSize = 1024
-        context.createMediaStreamSource(stream).connect(analyser)
-        const samples = new Float32Array(analyser.fftSize)
-        const paused = pauseDetector(pauseMs)
-        const started = performance.now()
-        const timer = window.setInterval(() => {
-          analyser.getFloatTimeDomainData(samples)
-          const level = Math.sqrt(samples.reduce((sum, v) => sum + v * v, 0) / samples.length)
-          onLevel?.(level)
-          const now = performance.now()
-          if (paused(level, now) || now - started >= maxMs) finish()
-        }, 100)
-        recorder.ondataavailable = (e) => {
-          if (e.data.size) chunks.push(e.data)
-        }
-        recorder.onstop = () => {
+        let timer: number | undefined
+        let context: AudioContext | undefined
+        // Turns the microphone off, however the recording ends.
+        const release = () => {
           window.clearInterval(timer)
           stream.getTracks().forEach((t) => t.stop())
-          void context.close()
-          if (cancelled) reject(aborted())
-          else resolve(new Blob(chunks, { type: recorder.mimeType || type || 'audio/webm' }))
+          void context?.close().catch(() => {})
         }
-        finish = () => {
-          if (recorder.state !== 'inactive') recorder.stop()
+        try {
+          const type = TYPES.find((t) => MediaRecorder.isTypeSupported(t))
+          const recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined)
+          const chunks: Blob[] = []
+          context = new AudioContext()
+          const analyser = context.createAnalyser()
+          analyser.fftSize = 1024
+          context.createMediaStreamSource(stream).connect(analyser)
+          const samples = new Float32Array(analyser.fftSize)
+          const paused = pauseDetector(pauseMs)
+          const started = performance.now()
+          timer = window.setInterval(() => {
+            analyser.getFloatTimeDomainData(samples)
+            const level = Math.sqrt(samples.reduce((sum, v) => sum + v * v, 0) / samples.length)
+            onLevel?.(level)
+            const now = performance.now()
+            if (paused(level, now) || now - started >= maxMs) finish()
+          }, 100)
+          recorder.ondataavailable = (e) => {
+            if (e.data.size) chunks.push(e.data)
+          }
+          recorder.onstop = () => {
+            release()
+            if (cancelled) reject(aborted())
+            else resolve(new Blob(chunks, { type: recorder.mimeType || type || 'audio/webm' }))
+          }
+          void context.resume().catch(() => {})
+          recorder.start()
+          finish = () => {
+            if (recorder.state !== 'inactive') recorder.stop()
+          }
+        } catch (err) {
+          // The microphone was granted but recording couldn't start: don't leave it on.
+          release()
+          finish = () => {}
+          reject(err)
+          return
         }
-        void context.resume()
-        recorder.start()
         onStart?.()
         if (stopEarly) finish()
       }, reject)

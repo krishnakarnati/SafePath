@@ -1,4 +1,4 @@
-import type { Factor, Weights } from '../../api/types'
+import type { Factor, FactorKey, Weights } from '../../api/types'
 import { FACTOR_TEXT, LEVELS } from '../../lib/factors'
 import { btnPrimary, btnText } from '../ui/buttons'
 import { Dialog } from '../ui/Dialog'
@@ -8,7 +8,8 @@ interface PreferencesDialogProps {
   onClose: () => void
   factors: Factor[]
   weights: Weights
-  onChange: (w: Weights) => void
+  /** `chosen`: the factors the person set, even to the value they already had (all of them on Reset). */
+  onChange: (w: Weights, chosen: FactorKey[]) => void
   onAvoidPlaces?: () => void
   avoidCount?: number
   isNight?: boolean
@@ -58,7 +59,7 @@ export function PreferencesDialog({
                     type="button"
                     role="radio"
                     aria-checked={weights[f.key] === v}
-                    onClick={() => onChange({ ...weights, [f.key]: v })}
+                    onClick={() => onChange({ ...weights, [f.key]: v }, [f.key])}
                     className={`min-h-10 rounded-full px-1 text-[14px] font-medium transition-colors duration-150 ${
                       weights[f.key] === v ? 'bg-surface text-fg shadow-panel' : 'text-muted hover:text-fg'
                     }`}
@@ -81,7 +82,12 @@ export function PreferencesDialog({
             type="button"
             className={`${btnText} -ml-3`}
             disabled={isDefault}
-            onClick={() => onChange(Object.fromEntries(factors.map((f) => [f.key, f.default_weight])) as Weights)}
+            onClick={() =>
+              onChange(
+                Object.fromEntries(factors.map((f) => [f.key, f.default_weight])) as Weights,
+                factors.map((f) => f.key),
+              )
+            }
           >
             Reset
           </button>

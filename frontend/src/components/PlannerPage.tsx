@@ -847,11 +847,10 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           onClose={() => setPrefsOpen(false)}
           factors={cfg.factors}
           weights={savedWeights ?? weights}
-          onChange={(next) => {
+          onChange={(next, chosen) => {
             setWeights(next)
-            setTripChanges((prev) =>
-              Object.fromEntries(Object.entries(prev).filter(([k]) => next[k as FactorKey] === savedWeights?.[k as FactorKey])),
-            )
+            // A setting chosen here replaces the spoken one for this trip, even when it's the saved value.
+            setTripChanges((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => !chosen.includes(k as FactorKey))))
           }}
           onAvoidPlaces={() => {
             setPrefsOpen(false)

@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { JSDOM } from 'jsdom'
-import type { AskResponse } from '../src/api/types.ts'
+import React, { act } from 'react'
+import { createServer } from 'vite'
+import type { AskResponse, FactorKey, Weights } from '../src/api/types.ts'
 import { askedRoute, findPlaces, homePlace, needsHome, plausibleMatch, quotedList, tripFromAsk } from '../src/lib/ask.ts'
 import { storedHome, storeHome } from '../src/lib/home.ts'
 import type { PlaceValue, TripStop } from '../src/lib/places.ts'
-import { pauseDetector, toBase64 } from '../src/lib/recorder.ts'
+import { pauseDetector, startRecording, toBase64 } from '../src/lib/recorder.ts'
 import { MOCK_HEARD, mockAsk } from '../src/mocks/ask.ts'
+import { mockConfig } from '../src/mocks/data.ts'
 
 const HOME = { lat: 43.47, lng: -80.53 }
 const DC: PlaceValue = { position: { lat: 43.4728, lng: -80.5421 }, label: 'Davis Centre', source: 'search' }
@@ -30,6 +33,20 @@ const trip = (...places: (PlaceValue | null)[]): TripStop[] =>
 let ids = 0
 const newId = () => `new${++ids}`
 const searchMap = (known: Record<string, PlaceValue>) => async (query: string) => known[query] ?? null
+
+/** Sets globals for one test; returns a function that puts the old ones back. */
+function stubGlobals(values: Record<string, unknown>) {
+  const old = Object.keys(values).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const)
+  for (const [key, value] of Object.entries(values)) {
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value })
+  }
+  return () => {
+    for (const [key, descriptor] of old) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+      else Reflect.deleteProperty(globalThis, key)
+    }
+  }
+}
 
 test('home is looked up on this device, and asked for when none is saved', async () => {
   const getHome = answer({ destination: { kind: 'home' } })
@@ -150,6 +167,137 @@ test('recording stops once a pause follows speech, not during the quiet before i
   assert.equal(paused(0.08, 5500), false, 'speaking again restarts the pause')
   assert.equal(paused(0.005, 6900), false)
   assert.equal(paused(0.005, 7000), true)
+})
+
+test('the microphone is turned off when recording can’t start after permission', async () => {
+  for (const failing of ['MediaRecorder', 'AudioContext', 'start'] as const) {
+    const fail = () => {
+      throw new DOMException(`${failing} failed`, 'NotSupportedError')
+    }
+    const micOff: string[] = []
+    const timers = new Set<ReturnType<typeof setInterval>>()
+    let contextsClosed = 0
+    const restore = stubGlobals({
+      window: {
+        setInterval: (fn: () => void, ms: number) => {
+          const id = setInterval(fn, ms)
+          timers.add(id)
+          return id
+        },
+        clearInterval: (id: ReturnType<typeof setInterval>) => {
+          clearInterval(id)
+          timers.delete(id)
+        },
+      },
+      navigator: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop: () => micOff.push('track') }] }) } },
+      MediaRecorder: class {
+        static isTypeSupported = () => true
+        state = 'inactive'
+        mimeType = 'audio/webm'
+        constructor() {
+          if (failing === 'MediaRecorder') fail()
+        }
+        start() {
+          if (failing === 'start') fail()
+        }
+        stop() {}
+      },
+      AudioContext: class {
+        constructor() {
+          if (failing === 'AudioContext') fail()
+        }
+        createAnalyser = () => ({ fftSize: 0, getFloatTimeDomainData() {} })
+        createMediaStreamSource = () => ({ connect() {} })
+        resume = async () => {}
+        close = async () => {
+          contextsClosed++
+        }
+      },
+    })
+    try {
+      const rec = startRecording({ maxMs: 15000, onStart: () => assert.fail('recording never started') })
+      await assert.rejects(rec.done, { name: 'NotSupportedError', message: `${failing} failed` })
+      assert.deepEqual(micOff, ['track'], `${failing}: the microphone is released`)
+      assert.equal(timers.size, 0, `${failing}: no level timer left running`)
+      assert.equal(contextsClosed, failing === 'start' ? 1 : 0, `${failing}: the audio context is closed`)
+      rec.cancel()
+      rec.stop()
+    } finally {
+      restore()
+    }
+  }
+})
+
+test('closing Home before the location arrives saves nothing; Preferences replace spoken settings', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost' })
+  const located: ((pos: GeolocationPosition) => void)[] = []
+  Object.defineProperty(dom.window.navigator, 'geolocation', {
+    value: { getCurrentPosition: (ok: (pos: GeolocationPosition) => void) => located.push(ok) },
+  })
+  dom.window.HTMLDialogElement.prototype.showModal = function () {
+    this.open = true
+  }
+  dom.window.HTMLDialogElement.prototype.close = function () {
+    this.open = false
+  }
+  const restore = stubGlobals({
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })
+  const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' })
+  const { createRoot } = await import('react-dom/client')
+  const root = createRoot(dom.window.document.getElementById('root')!)
+  const buttons = (text: string, within: ParentNode = dom.window.document) =>
+    [...within.querySelectorAll('button')].filter((b) => b.textContent?.trim() === text)
+  const at = (lat: number, lng: number) => ({ coords: { latitude: lat, longitude: lng } }) as GeolocationPosition
+  try {
+    const { HomeDialog } = await server.ssrLoadModule('/src/components/ask/Home.tsx')
+    const saved: unknown[] = []
+    const home = (open: boolean) =>
+      act(async () =>
+        root.render(
+          React.createElement(HomeDialog, { open, onClose() {}, home: null, onChange: (h: unknown) => saved.push(h), center: HOME, bounds: null }),
+        ),
+      )
+    await home(true)
+    await act(async () => buttons("I'm at home now")[0].click())
+    await home(false)
+    await act(async () => located[0](at(43.1, -80.1)))
+    assert.deepEqual(saved, [], 'cancelled before the location arrived')
+    await home(true)
+    await act(async () => buttons("I'm at home now")[0].click())
+    await act(async () => located[1](at(HOME.lat, HOME.lng)))
+    assert.deepEqual(saved, [HOME])
+
+    const { PreferencesDialog } = await server.ssrLoadModule('/src/components/directions/PreferencesDialog.tsx')
+    const changes: [Weights, FactorKey[]][] = []
+    const savedWeights: Weights = { lighting: 2, businesses: 1, police: 0, bars: 2 }
+    await act(async () =>
+      root.render(
+        React.createElement(PreferencesDialog, {
+          open: true,
+          onClose() {},
+          factors: mockConfig.factors,
+          weights: savedWeights,
+          onChange: (w: Weights, chosen: FactorKey[]) => changes.push([w, chosen]),
+        }),
+      ),
+    )
+    const bars = dom.window.document.querySelector('[role=radiogroup][aria-label="Avoid late-night bar areas"]')!
+    const some = buttons('Some', bars)[0]
+    assert.equal(some.getAttribute('aria-checked'), 'true', 'the saved value is already selected')
+    await act(async () => some.click())
+    assert.deepEqual(changes.at(-1), [savedWeights, ['bars']], 'choosing the saved value still counts as a choice')
+    await act(async () => buttons('Reset')[0].click())
+    assert.deepEqual(changes.at(-1)![1], ['lighting', 'businesses', 'police', 'bars'])
+  } finally {
+    await act(async () => root.unmount())
+    await server.close()
+    dom.window.close()
+    restore()
+  }
 })
 
 test('a recording is sent as plain base64, whatever its size', async () => {
