@@ -20,6 +20,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
 from . import ask, feedback, router
+from .buddy import BuddyService
+from .buddy import create_router as create_buddy_router
 from .config import (
     ASK_MAX_AUDIO_BYTES,
     ASK_MAX_CHARS,
@@ -133,6 +135,7 @@ def refresh_reports(force: bool = False):
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     state.store = load()
+    state.buddies = BuddyService(state.store)
     state.lighting_payload = None
     state.feedback = feedback.open_store()
     refresh_reports(force=True)
@@ -141,6 +144,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="SafePath API", version="0.1.0", lifespan=lifespan)
+app.include_router(create_buddy_router(lambda: state.buddies, refresh_reports))
 app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_methods=["GET", "POST"],
                    allow_headers=["*"])
 app.add_middleware(GZipMiddleware, minimum_size=2000)
