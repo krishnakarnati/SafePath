@@ -10,12 +10,12 @@ The same API serves the web app now and the mobile app later.
 
 ## Factors
 
-| key          | label                      | weight range | default | penalty `p_i(e,t)` (0 = comfortable, 1 = not)                    |
-|--------------|----------------------------|--------------|---------|------------------------------------------------------------------|
-| `lighting`   | Street lighting            | 0–3          | 2       | share of the segment *outside* the lit radius of every light pole; night only |
-| `businesses` | Open businesses            | 0–3          | 1       | 1 with no open businesses nearby, 0 at ≥ 2 open per 100 m        |
-| `police`     | Near police / hospital     | 0–3          | 0       | 0 within 250 m of a police station or hospital, 1 beyond 1 km   |
-| `bars`       | Avoid late-night bar areas | 0–3          | 1       | share of active bars nearby (late nights, weekends weigh more)   |
+| key          | label                      | weight range | default | penalty `p_i(e,t)` (0 = comfortable, 1 = not)                                 |
+| ------------ | -------------------------- | ------------ | ------- | ----------------------------------------------------------------------------- |
+| `lighting`   | Street lighting            | 0–3          | 2       | share of the segment _outside_ the lit radius of every light pole; night only |
+| `businesses` | Open businesses            | 0–3          | 1       | 1 with no open businesses nearby, 0 at ≥ 2 open per 100 m                     |
+| `police`     | Near police / hospital     | 0–3          | 0       | 0 within 250 m of a police station or hospital, 1 beyond 1 km                 |
+| `bars`       | Avoid late-night bar areas | 0–3          | 1       | share of active bars nearby (late nights, weekends weigh more)                |
 
 Segment cost: `length × (1 + Σ w_i · p_i(e,t)) × m_u(e)`; `m_u` is 1 in Phase 1.
 
@@ -37,7 +37,7 @@ Segment cost: `length × (1 + Σ w_i · p_i(e,t)) × m_u(e)`; `m_u` is 1 in Phas
 }
 ```
 
-Report categories (environment/experience, never *who* is there):
+Report categories (environment/experience, never _who_ is there):
 `poor_lighting`, `few_people`, `harassment_experienced`, `sidewalk_problem`, `winter_conditions`, `other`.
 
 ## `POST /route`
@@ -151,7 +151,7 @@ say "same as fastest".
 - `score` is the segment comfort score 0–1 (1 = most comfortable) used to colour the map.
 - `lit_fraction` is the share of the segment within `radius_m` (see `/layers/lighting`) of a mapped light pole.
   `lighting` summarises it: `lit` (≥ 0.7), `partial` (≥ 0.2) or `none` (no mapped poles nearby —
-  *not* a claim that it's dark; most poles in Waterloo and Cambridge aren't mapped). During daytime
+  _not_ a claim that it's dark; most poles in Waterloo and Cambridge aren't mapped). During daytime
   the values still describe the infrastructure.
 - `lit_share` is the length-weighted share of the route within reach of a light pole.
 
@@ -197,7 +197,13 @@ metres around it (the same radius routing uses). Places without poles get no spe
 ## `POST /feedback/route`
 
 ```json
-{ "request_id": "b2f1…", "route_kind": "comfort", "rating": 4, "comment": "optional", "session_id": "anon-uuid" }
+{
+  "request_id": "b2f1…",
+  "route_kind": "comfort",
+  "rating": 4,
+  "comment": "optional",
+  "session_id": "anon-uuid"
+}
 ```
 
 → `201 { "ok": true, "id": "…" }`. `rating` is 1–5.
@@ -215,7 +221,10 @@ metres around it (the same radius routing uses). Places without poles get no spe
 ```
 
 → `201 { "ok": true, "id": "…" }`. Shared reports affect routing only after several independent
-reports, decay over time, and are never shown individually.
+reports, decay over time, and are never shown individually. Segment IDs are sorted OSM endpoint-node
+pairs. Network refreshes preserve historical report IDs and resolve them through the persisted
+segment mapping; split matches apply to each mapped segment, while ambiguous or unmatched reports
+remain stored but do not affect the current route graph.
 
 ## User study
 

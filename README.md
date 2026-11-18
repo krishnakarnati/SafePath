@@ -1,6 +1,6 @@
 # SafePath
 
-SafePath recommends the most *comfortable* walking route, not just the fastest one: well-lit
+SafePath recommends the most _comfortable_ walking route, not just the fastest one: well-lit
 streets, open businesses and active sidewalks, weighted by what each person cares about.
 Walking routes cover all of Waterloo Region: Kitchener, Waterloo and Cambridge. It's a Google × University of Waterloo Futures Lab project.
 
@@ -8,13 +8,13 @@ Walking routes cover all of Waterloo Region: Kitchener, Waterloo and Cambridge. 
 
 ## Repository
 
-| path | what | stack |
-|------|------|-------|
-| [`frontend/`](frontend/) | web app (mobile-responsive) | React + TypeScript, Tailwind, Google Maps JS (`@vis.gl/react-google-maps`), deck.gl |
-| [`backend/`](backend/) | comfort router, routing/feedback/data API, data pipeline | Python, FastAPI, SciPy (csgraph), OSMnx |
-| [`supabase/`](supabase/) | database schema | Supabase (PostgreSQL + PostGIS) |
-| [`docs/API.md`](docs/API.md) | API contract shared by web and (later) mobile | |
-| [`prototype/`](prototype/) | the earlier Leaflet demo with mock data (kept for reference) | vanilla JS |
+| path                         | what                                                         | stack                                                                               |
+| ---------------------------- | ------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
+| [`frontend/`](frontend/)     | web app (mobile-responsive)                                  | React + TypeScript, Tailwind, Google Maps JS (`@vis.gl/react-google-maps`), deck.gl |
+| [`backend/`](backend/)       | comfort router, routing/feedback/data API, data pipeline     | Python, FastAPI, SciPy (csgraph), OSMnx                                             |
+| [`supabase/`](supabase/)     | database schema                                              | Supabase (PostgreSQL + PostGIS)                                                     |
+| [`docs/API.md`](docs/API.md) | API contract shared by web and (later) mobile                |                                                                                     |
+| [`prototype/`](prototype/)   | the earlier Leaflet demo with mock data (kept for reference) | vanilla JS                                                                          |
 
 ## Quick start
 
@@ -53,9 +53,12 @@ feature-store array. This keeps IDs stable when graph ordering changes. Because 
 merge or replace nodes, each rebuild compares old and new segment geometry in metres and persists
 historical aliases in `segment_id_mappings` (Supabase) or
 `backend/data/processed/segment_id_mappings.json` (local mode). A high-confidence one-to-one match
-is marked `mapped`; a confidently covered split maps to each child; unchanged IDs are `stable`.
+is marked `mapped` when the rebuilt geometry covers at least 80% of the old segment, including
+when a merge produces a longer segment; a confidently covered split maps to each child. Unchanged
+IDs are not stored as aliases and resolve directly to themselves.
 Nearby but inconclusive candidates are `ambiguous`, and segments with no candidate are `unmatched`.
-Ambiguous/unmatched reports remain stored against their original ID and are not applied to routing;
+If an ambiguous or unmatched ID later returns, it resolves to itself again. Otherwise such reports
+remain stored against their original ID and are not applied to routing;
 the recorded status makes that loss of current applicability explicit rather than silently attaching
 the report to a guess. Mapped reports are applied to current IDs without rewriting their source rows.
 
