@@ -66,20 +66,25 @@ function Avatar({ user, size }: { user: AccountUser; size: number }) {
 
 /**
  * Round account button for the top-right of the map: the Google profile picture when signed in,
- * a grey person icon when not. Opens sign-in, or the account details with sign-out and delete.
+ * a grey person icon when not. Opens sign-in, or the account details with sign-out and delete, plus
+ * Buddy Matching and home (kept on this device), signed in or not.
  */
 export function AccountMenu({
   account,
   syncStatus,
   onDelete,
   onBuddy,
+  onHome,
+  homeSet = false,
 }: {
   account: Account
   syncStatus: SyncStatus
   onDelete: () => void
   onBuddy?: () => void
+  onHome?: () => void
+  homeSet?: boolean
 }) {
-  if (!account.available && !onBuddy) return null
+  if (!account.available && !onBuddy && !onHome) return null
   const user = account.ready ? account.user : null
   const label = user ? `Account: ${user.name ?? user.email ?? 'signed in'}` : 'Sign in'
 
@@ -109,9 +114,35 @@ export function AccountMenu({
         </button>
       )}
     >
-      {(close) =>
-        !user ? (
-          <div>
+      {(close) => {
+        const buddyItem = onBuddy && (
+          <button
+            type="button"
+            className={menuItem}
+            onClick={() => {
+              close()
+              onBuddy()
+            }}
+          >
+            Buddy Matching
+          </button>
+        )
+        const homeItem = onHome && (
+          <button
+            type="button"
+            className={menuItem}
+            onClick={() => {
+              close()
+              onHome()
+            }}
+          >
+            <Icon name="home" size={18} className="shrink-0 text-muted" />
+            <span className="flex-1">Home</span>
+            <span className="text-[13px] text-muted">{homeSet ? 'Saved' : 'Not set'}</span>
+          </button>
+        )
+        return !user ? (
+          <div className="space-y-1">
             <button
               type="button"
               className="flex min-h-11 w-full items-center justify-center gap-2.5 whitespace-nowrap rounded-xl bg-surface px-3 text-[14px] font-medium text-fg transition-colors duration-150 hover:bg-surface-2 disabled:cursor-wait disabled:opacity-60"
@@ -124,17 +155,11 @@ export function AccountMenu({
               <GoogleMark />
               Sign in with Google
             </button>
-            {onBuddy && (
-              <button
-                type="button"
-                className={menuItem}
-                onClick={() => {
-                  close()
-                  onBuddy()
-                }}
-              >
-                Buddy Matching
-              </button>
+            {(buddyItem || homeItem) && (
+              <div className="border-t border-line pt-1">
+                {buddyItem}
+                {homeItem}
+              </div>
             )}
           </div>
         ) : (
@@ -152,18 +177,8 @@ export function AccountMenu({
               </p>
             )}
             <div className="border-t border-line pt-1">
-              {onBuddy && (
-                <button
-                  type="button"
-                  className={menuItem}
-                  onClick={() => {
-                    close()
-                    onBuddy()
-                  }}
-                >
-                  Buddy Matching
-                </button>
-              )}
+              {buddyItem}
+              {homeItem}
               <button
                 type="button"
                 className={menuItem}
@@ -187,7 +202,7 @@ export function AccountMenu({
             </div>
           </div>
         )
-      }
+      }}
     </Popover>
   )
 }
