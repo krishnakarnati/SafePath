@@ -59,8 +59,8 @@ def map_segments(
         for index in nearby.tolist():
             new_geom = geometries[index]
             new_length = max(float(new_geom.length), 1e-9)
-            old_coverage = float(old_geom.intersection(new_geom).length / old_length)
-            new_coverage = float(new_geom.intersection(old_geom).length / new_length)
+            old_coverage = float(old_geom.intersection(new_geom.buffer(tolerance_m)).length / old_length)
+            new_coverage = float(new_geom.intersection(old_geom.buffer(tolerance_m)).length / new_length)
             if old_coverage > 0.01 and (new_coverage >= 0.7 or old_coverage >= 0.8):
                 candidates.append((index, min(old_coverage, new_coverage), old_coverage, new_coverage))
 

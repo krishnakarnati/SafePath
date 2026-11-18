@@ -126,9 +126,9 @@ def test_split_ignores_cross_streets_at_intersections():
     new = [
         ("A-C", LineString([(0, 0), (50, 0)])),
         ("C-B", LineString([(50, 0), (100, 0)])),
-        ("cross-left", LineString([(-10, 0), (10, 0)])),
+        ("cross-left", LineString([(0, -10), (0, 10)])),
         ("cross-mid", LineString([(50, -10), (50, 10)])),
-        ("cross-right", LineString([(90, 0), (110, 0)])),
+        ("cross-right", LineString([(100, -10), (100, 10)])),
     ]
 
     mappings = map_segments(old, new)
@@ -155,3 +155,14 @@ def test_returning_segment_id_wins_over_stale_mapping():
     )
 
     assert night[0] > 0
+
+
+def test_slightly_redrawn_segment_is_mapped():
+    mappings = map_segments(
+        [("redrawn", LineString([(0, 0), (100, 0)]))],
+        [("replacement", LineString([(0, 0.0000001), (100, 0.0000001)]))],
+    )
+
+    assert len(mappings) == 1
+    assert mappings[0].current_segment_id == "replacement"
+    assert mappings[0].status == "mapped"
