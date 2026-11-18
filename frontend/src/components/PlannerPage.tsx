@@ -868,6 +868,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
             // A setting chosen here replaces the spoken one for this trip, even when it's the saved value.
             setTripChanges((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => !chosen.includes(k as FactorKey))))
           }}
+          tripChanged={Object.keys(tripChanges).length > 0}
           onAvoidPlaces={() => {
             setPrefsOpen(false)
             setAvoidOpen(true)

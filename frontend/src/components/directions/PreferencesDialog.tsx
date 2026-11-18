@@ -10,6 +10,8 @@ interface PreferencesDialogProps {
   weights: Weights
   /** `chosen`: the factors the person set, even to the value they already had (all of them on Reset). */
   onChange: (w: Weights, chosen: FactorKey[]) => void
+  /** A spoken request changed some factors for this trip only; Reset clears those too. */
+  tripChanged?: boolean
   onAvoidPlaces?: () => void
   avoidCount?: number
   isNight?: boolean
@@ -22,11 +24,12 @@ export function PreferencesDialog({
   factors,
   weights,
   onChange,
+  tripChanged = false,
   isNight,
   onAvoidPlaces,
   avoidCount = 0,
 }: PreferencesDialogProps) {
-  const isDefault = factors.every((f) => weights[f.key] === f.default_weight)
+  const canReset = tripChanged || factors.some((f) => weights[f.key] !== f.default_weight)
   return (
     <Dialog
       open={open}
@@ -81,7 +84,7 @@ export function PreferencesDialog({
           <button
             type="button"
             className={`${btnText} -ml-3`}
-            disabled={isDefault}
+            disabled={!canReset}
             onClick={() =>
               onChange(
                 Object.fromEntries(factors.map((f) => [f.key, f.default_weight])) as Weights,
