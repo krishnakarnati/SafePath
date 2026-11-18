@@ -18,19 +18,24 @@ from . import opening_hours as oh
 from . import scoring
 from .config import (
     ATTRIBUTION,
+    AVOID_CLEARANCE_M,
+    AVOID_RADIUS_M,
     BALANCED_SCALE,
     CITY_LAT,
     CITY_LNG,
     DEFAULT_WEIGHTS,
     DISCLAIMER,
     FACTOR_KEYS,
+    LOCKED_INDOOR_FACTOR,
+    MAX_AVOID_PLACES,
     MAX_SNAP_DISTANCE_M,
     REPORT_WEIGHT,
     SERVICE_AREA_NAME,
     TZ,
     WALK_SPEED_MPS,
 )
-from .store import FeatureStore
+from .config import THRESHOLDS as T
+from .store import FeatureStore, project_points
 
 KINDS = ("fastest", "balanced", "comfort")
 _LOCATION = LocationInfo("Waterloo", "Canada", "America/Toronto", CITY_LAT, CITY_LNG)
@@ -160,6 +165,78 @@ def eta_estimate(store: FeatureStore, dist_from_start: np.ndarray) -> np.ndarray
     return np.where(np.isfinite(eta), eta, 0.0)
 
 
+# Buildings at night. Temporary rule (#11): every building counts as locked while it's dark, until
+# real building hours are known (#30); then these should ask whether each building is open at the
+# moment the walker enters and leaves it instead.
+
+def _dark_inside(store: FeatureStore, rows: np.ndarray, enter_s: np.ndarray, dep: Departure) -> np.ndarray:
+    """Is it dark when the walker enters or leaves each of these indoor segments?"""
+    leave_s = enter_s + store.length[rows] / WALK_SPEED_MPS
+    return moments(dep, enter_s)[1] | moments(dep, leave_s)[1]
+
+
+def locked_estimate(store: FeatureStore, dist_from_start: np.ndarray, dep: Departure) -> np.ndarray:
+    """Indoor segments that are dark when reached the direct way (a first guess before routing)."""
+    rows = np.flatnonzero(store.indoor)
+    near_end = np.minimum(dist_from_start[store.seg_u[rows]], dist_from_start[store.seg_v[rows]])
+    enter_s = np.where(np.isfinite(near_end), near_end / WALK_SPEED_MPS, 0.0)
+    locked = np.zeros(len(store.length), dtype=bool)
+    locked[rows] = _dark_inside(store, rows, enter_s, dep)
+    return locked
+
+
+def _locked_on_path(store: FeatureStore, hops: np.ndarray, dep: Departure) -> np.ndarray:
+    """Indoor segments of this path that are dark when the walker actually enters or leaves them."""
+    inside = store.indoor[hops]
+    if not inside.any():
+        return hops[:0]
+    enter_s = (np.cumsum(store.length[hops]) - store.length[hops]) / WALK_SPEED_MPS
+    rows = hops[inside]
+    return rows[_dark_inside(store, rows, enter_s[inside], dep)]
+
+
+def route_around_buildings(store: FeatureStore, source: int, target: int, cost: np.ndarray,
+                           locked: np.ndarray, dep: Departure, known_hops: np.ndarray | None = None,
+                           max_passes: int = 8, blocked: np.ndarray | None = None) -> list[int]:
+    """Cheapest path that never enters a building after dark.
+
+    Locked segments are left out of the graph, and the chosen path is checked against when the
+    walker really gets to each building; any it reaches in the dark is locked too and the search
+    runs again. If that keeps finding new ones, the route keeps out of every building instead.
+    Only when no path avoids them does the route go through, as little indoors as possible (e.g.
+    the start is inside a building).
+    """
+    # Keep personal exclusions hard, including all-outdoor and indoor fallback searches.
+    if blocked is not None:
+        cost = np.where(blocked, np.inf, cost)
+    locked = locked.copy()
+    for _ in range(max_passes):
+        open_cost = np.where(locked, np.inf, cost)
+        limit = float(open_cost[known_hops].sum()) * (1 + 1e-9) + 1e-6 if known_hops is not None else np.inf
+        try:
+            path, _ = shortest_path(store, source, target, open_cost, limit)
+        except OutsideStudyArea:
+            if np.isfinite(limit):  # the known path is within the limit, so search without one
+                known_hops = None
+                continue
+            break  # no way around the buildings locked so far
+        hops = np.array([i for i, _ in _path_segments(store, path)], dtype=int)
+        late = _locked_on_path(store, hops, dep)
+        late = late[~locked[late]]
+        if not len(late):
+            return path
+        locked[late] = True
+    else:
+        # Out of passes, which doesn't mean there's no way around: try one that stays outdoors.
+        try:
+            path, _ = shortest_path(store, source, target, np.where(store.indoor, np.inf, cost))
+            return path
+        except OutsideStudyArea:
+            locked = store.indoor  # which buildings are open is unclear, so count them all
+    path, _ = shortest_path(store, source, target, np.where(locked, cost * LOCKED_INDOOR_FACTOR, cost))
+    return path
+
+
 def _weights(user: dict[str, float], kind: str) -> dict[str, float]:
     if kind == "fastest":
         return {}
@@ -281,10 +358,43 @@ def build_route(store: FeatureStore, kind: str, nodes: list[int], dep: Departure
         "main_streets": _main_streets([store.name[i] for i in idx], lengths),
         "segments": segments,
         "businesses": businesses,
+        "help_places": _help_along(store, idx, geometry, dep),
         "_nodes": nodes,
         "_dark": bool(state.night.any()),
         "_low_streets": _low_comfort_streets(store, idx, scores, lengths),
     }
+
+
+def _help_along(store: FeatureStore, idx: np.ndarray, geometry: list[list[float]], dep: Departure) -> list[dict]:
+    """Police stations and hospitals within ``help_near_m`` of the route, in the order you pass them."""
+    help_idx = np.flatnonzero(store.poi_kind == "help")
+    # No point on a segment is further than half its length from its midpoint, so this skips most routes.
+    if not len(help_idx) or len(geometry) < 2 or (store.help_dist[idx] - store.length[idx] / 2).min() > T.help_near_m:
+        return []
+    g = np.asarray(geometry)
+    kx = 111_320 * np.cos(np.radians(g[0, 1]))  # local metres; fine at street scale
+    xy = g * [kx, 110_540]
+    a, ab = xy[:-1], np.diff(xy, axis=0)
+    seg_len = np.hypot(ab[:, 0], ab[:, 1])
+    along = np.concatenate([[0.0], np.cumsum(seg_len)[:-1]])
+    found = []
+    for j in help_idx:
+        p = store.pois[j]
+        q = np.array([p["lng"] * kx, p["lat"] * 110_540])
+        t = np.clip(((q - a) * ab).sum(1) / np.maximum(seg_len ** 2, 1e-9), 0.0, 1.0)
+        d = np.hypot(*(a + ab * t[:, None] - q).T)
+        n = int(d.argmin())
+        if d[n] <= T.help_near_m:
+            found.append((along[n] + t[n] * seg_len[n], float(d[n]), int(j)))
+    out = []
+    for at_m, dist, j in sorted(found):
+        when = at_elapsed(dep.when, at_m / WALK_SPEED_MPS)
+        slot = oh.slot_of(when)
+        item = _business_json(store, j, slot, bool(store.poi_hours_known[j] and store.poi_slots[j, slot]))
+        item["passes_at"] = when.isoformat(timespec="minutes")
+        item["distance_m"] = round(dist)
+        out.append(item)
+    return out
 
 
 def _low_comfort_streets(store, idx, scores, lengths) -> dict[str, float]:
@@ -356,10 +466,14 @@ class RouteCache:
 
 def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[float, float],
          departure: datetime | None, weights: dict[str, float],
-         waypoints: list[tuple[float, float]] | None = None) -> dict:
+         waypoints: list[tuple[float, float]] | None = None,
+         avoid_places: list[tuple[float, float]] | None = None) -> dict:
     t0 = time.perf_counter()
     when = local_time(departure)
     waypoints = waypoints or []
+    avoid_places = avoid_places or []
+    if len(avoid_places) > MAX_AVOID_PLACES:
+        raise ValueError(f"A maximum of {MAX_AVOID_PLACES} places can be avoided.")
     if len(waypoints) > 5:
         raise ValueError("A trip supports at most 5 intermediate stops.")
     points = [origin, *waypoints, destination]
@@ -390,8 +504,36 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
         hops = np.array([i for i, _ in _path_segments(store, fast_nodes)], dtype=int)
         fast_legs.append((fast_nodes, dist, hops))
 
+    # Exclude complete street geometries, not merely their nodes or midpoints.
+    # A one-metre margin covers projection/coordinate rounding at the 200 m boundary.
+    blocked, avoid_xy = store.avoided_segments(avoid_places, AVOID_CLEARANCE_M)
+    avoided_legs = []
+    avoidance_failed = False
+    if avoid_places:
+        # Include original locations as well as snapped nodes and duplicate stops.
+        endpoints = np.vstack([store.node_xy[snapped], project_points(points)])
+        avoidance_failed = bool(np.any(np.linalg.norm(endpoints[:, None] - avoid_xy[None, :], axis=2) <= AVOID_CLEARANCE_M))
+    for start, end, (_fast_nodes, _, hops) in zip(snapped, snapped[1:], fast_legs):
+        if avoidance_failed:
+            break
+        try:
+            if blocked[hops].any():
+                path, _ = shortest_path(store, start, end, np.where(blocked, np.inf, store.length))
+                hops = np.array([i for i, _ in _path_segments(store, path)], dtype=int)
+            avoided_legs.append(hops)
+        except OutsideStudyArea:
+            avoidance_failed = True
+            break
+
+    unavailable = []
     routes = []
+    # Each leg of the route found first (fastest): a known path that bounds the later searches.
+    known_hops: dict[int, np.ndarray] = {}
     for kind in KINDS:
+        if kind != "fastest" and avoidance_failed:
+            unavailable.append({"kind": kind, "reason": f"No walking route can keep {AVOID_RADIUS_M:g} m from all your avoided places. "
+                                "A start, destination or stop may be inside an avoided area. Edit your places to avoid or choose different stops."})
+            continue
         nodes = [src]
         elapsed, total_cost = 0.0, 0.0
         legs = []
@@ -399,12 +541,23 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
             leg_when = at_elapsed(when, elapsed)
             cost = store.length
             path = fast_nodes
-            if kind != "fastest" and len(fast_nodes) > 1:
-                penalties = segment_state(store, None, eta_estimate(store, dist), departure_info(leg_when)).penalties
-                cost = scoring.edge_costs(store.length, penalties, _weights(user_w, kind))
-                limit = float(cost[fastest_hops].sum()) * (1 + 1e-9) + 1e-6
-                path, _ = shortest_path(store, snapped[index], snapped[index + 1], cost, limit)
+            leg_dep = departure_info(leg_when)
+            if kind == "fastest":
+                # Walk around buildings that may be locked when the walker gets there.
+                if len(_locked_on_path(store, fastest_hops, leg_dep)):
+                    path = route_around_buildings(store, snapped[index], snapped[index + 1], cost,
+                                                  locked_estimate(store, dist, leg_dep), leg_dep)
+            elif len(fast_nodes) > 1:
+                state = segment_state(store, None, eta_estimate(store, dist), leg_dep)
+                cost = scoring.edge_costs(store.length, state.penalties, _weights(user_w, kind))
+                bound = known_hops.get(index, avoided_legs[index])
+                if blocked[bound].any():
+                    bound = avoided_legs[index]
+                path = route_around_buildings(store, snapped[index], snapped[index + 1], cost,
+                                              locked_estimate(store, dist, leg_dep), leg_dep,
+                                              bound, blocked=blocked)
             idx = np.array([i for i, _ in _path_segments(store, path)], dtype=int)
+            known_hops.setdefault(index, idx)
             length = float(store.length[idx].sum())
             duration = length / WALK_SPEED_MPS
             total_cost += float(cost[idx].sum())
@@ -447,10 +600,19 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
                           for n in snapped[1:-1]],
         },
         "routes": routes,
+        "unavailable_routes": unavailable,
+        "avoidance": {"radius_m": AVOID_RADIUS_M, "clearance_m": AVOID_CLEARANCE_M, "places": [{"lat": lat, "lng": lng} for lat, lng in avoid_places]},
         "compute_ms": round((time.perf_counter() - t0) * 1000),
         "disclaimer": DISCLAIMER,
         "attribution": ATTRIBUTION,
     }
+
+
+def help_places(store: FeatureStore, when: datetime) -> list[dict]:
+    """Police stations and hospitals, with ``open`` from OSM hours (usually unknown) at ``when``."""
+    slot = oh.slot_of(when)
+    return [_business_json(store, int(j), slot, bool(store.poi_hours_known[j] and store.poi_slots[j, slot]))
+            for j in np.flatnonzero(store.poi_kind == "help")]
 
 
 def businesses_at(store: FeatureStore, when: datetime) -> list[dict]:

@@ -12,6 +12,8 @@ const CATEGORY_LABEL: Record<string, string> = {
   pharmacy: 'Pharmacy',
   cinema: 'Cinema',
   fuel: 'Gas station',
+  police: 'Police station',
+  hospital: 'Hospital',
   // OSM shop values whose raw form reads oddly to people
   alcohol: 'Liquor store',
   beauty: 'Beauty salon',

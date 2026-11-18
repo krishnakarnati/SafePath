@@ -7,9 +7,10 @@ import { mockRoute } from '../src/mocks/routes.ts'
 import { mockConfig } from '../src/mocks/data.ts'
 import { validateRouteResponse } from '../src/api/routeValidation.ts'
 import { quickPickTarget, routeTripKey } from '../src/lib/tripStops.ts'
-import type { RouteRequest, RouteResponse } from '../src/api/types.ts'
+import type { Business, RouteRequest, RouteResponse } from '../src/api/types.ts'
 import { journeyMetrics } from '../src/mocks/metrics.ts'
 import { BUSINESS_SEEDS } from '../src/mocks/geodata.ts'
+import { mercatorPx, splitBadges } from '../src/lib/businessMarkers.ts'
 
 const a = { lat: 43.4728, lng: -80.5421 }
 const b = { lat: 43.4643, lng: -80.5204 }
@@ -351,9 +352,14 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
     await reset()
     const { api } = await server.ssrLoadModule('/src/api/client.ts')
     api.getConfig = async () => mockConfig
-    const pending: { request: RouteRequest; resolve: (r: RouteResponse) => void; reject: (e: Error) => void }[] = []
-    api.postRoute = (req: RouteRequest) =>
-      new Promise<RouteResponse>((resolve, reject) => pending.push({ request: req, resolve, reject }))
+    const pending: {
+      request: RouteRequest
+      policy: AvoidancePolicy
+      resolve: (r: RouteResponse) => void
+      reject: (e: Error) => void
+    }[] = []
+    api.postRoute = (req: RouteRequest, policy: AvoidancePolicy) =>
+      new Promise<RouteResponse>((resolve, reject) => pending.push({ request: req, policy, resolve, reject }))
     const { PlannerPage } = await server.ssrLoadModule('/src/components/PlannerPage.tsx')
     const mountPlanner = async () => {
       await act(async () =>
@@ -371,6 +377,79 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
       const last = pending.at(-1)!
       await act(async () => last.resolve(mockRoute(last.request)))
     }
+    await t.test('buddy matching shows shared walking percentage and never changes planner routes or the map', async () => {
+      const { buddyGateway } = await server.ssrLoadModule('/src/buddy/client.ts')
+      const original = { ...buddyGateway }
+      const profile = {
+        id: 'fictional',
+        name: 'Fictional Student',
+        description: 'Demo student',
+        start_area: 'Campus',
+        destination_area: 'Uptown',
+        departure_offset_min: 0,
+        preferences: {},
+        status: 'incoming',
+        metrics: { score: 80, shared_distance_m: 1200, shared_walk_percent: 75, detour_s: 0, wait_s: 0 },
+      }
+      const shared = {
+        meeting: { name: 'Public square', ...a },
+        departure_time: '2026-11-13T18:00:00-05:00',
+        geometry: [
+          [a.lng, a.lat],
+          [b.lng, b.lat],
+        ],
+        approach: [[a.lng, a.lat]],
+        finish: [[b.lng, b.lat]],
+        shared_distance_m: 1200,
+        shared_walk_percent: 75,
+        detour_s: 0,
+        wait_s: 0,
+      }
+      const session = { token: 'demo', profiles: [profile], shared: null }
+      buddyGateway.profiles = async () => ({ profiles: [{ ...profile, metrics: null }] })
+      buddyGateway.search = async (trip: RouteRequest) => {
+        assert.deepEqual(trip.origin, a)
+        assert.deepEqual(trip.destination, b)
+        return structuredClone(session)
+      }
+      buddyGateway.action = async (_token: string, _id: string, action: string) => ({
+        ...session,
+        profiles: [{ ...profile, status: action === 'accept' ? 'matched' : 'ended' }],
+        shared: action === 'accept' ? shared : null,
+      })
+      try {
+        await mountPlanner()
+        await click('Uptown')
+        await click('UW DC')
+        await flush(450)
+        await settle()
+        const fit = map().getAttribute('data-fit-key')
+        const layerCount = Number(map().getAttribute('data-layer-count'))
+        await click('Sign in')
+        await click('Buddy Matching')
+        await flush()
+        assert.ok(document.querySelector('[aria-label="Buddy Matching"]'))
+        assert.equal(document.querySelector('[role="dialog"][aria-label="Account"]'), null)
+        assert.equal(input('Start').value, 'UW Davis Centre')
+        assert.equal(map().getAttribute('data-fit-key'), fit)
+        assert.equal(Number(map().getAttribute('data-layer-count')), layerCount)
+        await click('Accept')
+        assert.equal(map().getAttribute('data-fit-key'), fit)
+        assert.equal(Number(map().getAttribute('data-layer-count')), layerCount)
+        assert.match(document.body.textContent!, /75% of your walk shared/)
+        assert.doesNotMatch(document.body.textContent!, /View shared route|Green:|Blue:/)
+        await click('End session')
+        assert.equal(map().getAttribute('data-fit-key'), fit)
+        assert.equal(Number(map().getAttribute('data-layer-count')), layerCount)
+        await click('Close Buddy Matching')
+        assert.equal(document.querySelector('[aria-label="Buddy Matching"]'), null)
+        assert.equal(input('Start').value, 'UW Davis Centre')
+      } finally {
+        Object.assign(buddyGateway, original)
+      }
+    })
+    await reset()
+    pending.length = 0
     await t.test('quick picks target the edited row and disappear on blur; GPS clears focus', async () => {
       await mountPlanner()
       await click('Uptown')
@@ -470,10 +549,205 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
       assert.equal(map().getAttribute('data-pan-position'), JSON.stringify(c))
       assert.equal(map().getAttribute('data-fit-key'), '')
     })
+    await reset()
+    desktop = true
+    pending.length = 0
+    await t.test('places to avoid can be searched inside the dialog, saved, sent and removed', async () => {
+      await mountPlanner()
+      await click('Menu')
+      await click('Places to avoid')
+      const search = input('Search for a place to avoid')
+      await act(async () => search.focus())
+      await type(search, 'new')
+      await flush(300)
+      const option = document.querySelector('[role="option"]')!
+      assert.equal(Boolean(option.closest('dialog')), true, 'suggestions must stay inside the native modal top layer')
+      await act(async () => option.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true })))
+      const name = [...document.querySelectorAll('input')].find((el) => el.placeholder === 'A name for this place')!
+      assert.equal(name.value, '', 'search result names must never populate the saved label')
+      await type(name, 'x'.repeat(151))
+      await click('Add place to avoid')
+      assert.match(document.querySelector('[role="alert"]')!.textContent!, /150/)
+      assert.equal(dom.window.localStorage.getItem('safepath.avoidPlaces'), null)
+      await type(name, 'Avoided cafe')
+      await click('Add place to avoid')
+      assert.equal(JSON.parse(dom.window.localStorage.getItem('safepath.avoidPlaces')!)[0].label, 'Avoided cafe')
+      await click('Done')
+      await click('Uptown')
+      await click('UW DC')
+      await flush(450)
+      assert.deepEqual(pending.at(-1)!.request.avoid_places, [c])
+      await settle()
+      const original = pending.at(-1)!.request
+      await click('Preferences')
+      await click('Places to avoid (1)')
+      await click('Remove Avoided cafe from places to avoid')
+      await click('Done')
+      await flush(450)
+      assert.deepEqual(pending.at(-1)!.request.avoid_places, [])
+      assert.deepEqual(pending.at(-1)!.request.origin, original.origin)
+      assert.deepEqual(pending.at(-1)!.request.destination, original.destination)
+      assert.equal(map().getAttribute('data-pan-key'), '')
+      await settle()
+      assert.deepEqual(JSON.parse(dom.window.localStorage.getItem('safepath.avoidPlaces')!), [])
+    })
+    await reset()
+    desktop = false
+    pending.length = 0
+    await t.test('phone peek explains why comfort routes are unavailable and generic labels are safe', async () => {
+      await mountPlanner()
+      await click('Menu')
+      await click('Places to avoid')
+      const field = input('Search for a place to avoid')
+      await act(async () => field.focus())
+      await type(field, 'new')
+      await flush(300)
+      await act(async () =>
+        document.querySelector('[role="option"]')!.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true })),
+      )
+      await click('Add place to avoid')
+      const saved = JSON.parse(dom.window.localStorage.getItem('safepath.avoidPlaces')!)
+      assert.equal(saved[0].label, 'Avoided place')
+      assert.equal(saved[0].labelSource, 'generic')
+      assert.ok(!JSON.stringify(saved).includes('New place'))
+      await click('Done')
+      await click('Uptown')
+      await click('UW DC')
+      await flush(450)
+      const last = pending.at(-1)!
+      const response = mockRoute(last.request)
+      response.routes = response.routes.filter((r) => r.kind === 'fastest').map((r) => ({ ...r, same_as: [] }))
+      response.unavailable_routes = [
+        { kind: 'comfort', reason: 'No route keeps the required clearance.' },
+        { kind: 'balanced', reason: 'No route keeps the required clearance.' },
+      ]
+      await act(async () => last.resolve(response))
+      const sheet = document.querySelector('section[aria-label="Route options"]')!
+      assert.equal(sheet.querySelector('[aria-expanded="false"]') !== null, true, 'sheet is at the collapsed peek state')
+      assert.match(sheet.querySelector('[role="status"]')!.textContent!, /Balanced and most comfortable routes are unavailable/)
+      dom.window.localStorage.removeItem('safepath.avoidPlaces')
+    })
+    await reset()
+    desktop = true
+    await t.test('planner uses a late server limit and passes the policy with each route request', async () => {
+      const originalConfig = api.getConfig
+      const entries = Array.from({ length: 25 }, (_, i) => ({
+        id: String(i),
+        label: `My place ${i}`,
+        labelSource: 'user',
+        position: c,
+      }))
+      dom.window.localStorage.setItem('safepath.avoidPlaces', JSON.stringify(entries))
+      try {
+        for (const max of [30, 5]) {
+          pending.length = 0
+          const policy = { radius_m: 200, clearance_m: 201, max_places: max }
+          api.getConfig = async () => ({ ...mockConfig, avoidance: policy })
+          await mountPlanner()
+          await click('Uptown')
+          await click('UW DC')
+          await flush(450)
+          assert.equal(pending.at(-1)!.request.avoid_places!.length, Math.min(max, entries.length))
+          assert.deepEqual(pending.at(-1)!.policy, policy)
+          assert.equal(JSON.parse(dom.window.localStorage.getItem('safepath.avoidPlaces')!).length, entries.length)
+          await reset()
+        }
+      } finally {
+        api.getConfig = originalConfig
+        dom.window.localStorage.removeItem('safepath.avoidPlaces')
+      }
+    })
   } finally {
     await act(async () => root.unmount())
     await server.close()
     dom.window.close()
     delete globals.__testPlaces
   }
+})
+
+test('mock routes list police and hospitals within 250 m, in the order you pass them', () => {
+  // UW Davis Centre → Uptown Waterloo runs past campus police and the Laurier special constables.
+  const res = mockRoute({
+    origin: { lat: 43.4729, lng: -80.5422 },
+    destination: { lat: 43.4651, lng: -80.5225 },
+    departure_time: '2026-11-13T23:00:00-05:00',
+    weights: { lighting: 2, businesses: 1, police: 1, bars: 1 },
+  })
+  for (const route of res.routes) {
+    const places = route.help_places ?? []
+    assert.ok(places.every((p) => (p.distance_m ?? Infinity) <= 250 && p.passes_at))
+    const times = places.map((p) => Date.parse(p.passes_at!))
+    assert.deepEqual(
+      times,
+      [...times].sort((a, b) => a - b),
+    )
+  }
+  assert.ok(
+    res.routes.some((r) => r.help_places?.length),
+    'some route passes a police station or hospital',
+  )
+})
+
+test('multi-stop mock routes list help places once for the whole trip, in passing order', () => {
+  const res = mockRoute({
+    origin: { lat: 43.4729, lng: -80.5422 },
+    waypoints: [{ lat: 43.4738, lng: -80.5275 }],
+    destination: { lat: 43.4651, lng: -80.5225 },
+    departure_time: '2026-11-13T23:00:00-05:00',
+    weights: { lighting: 2, businesses: 1, police: 1, bars: 1 },
+  })
+  for (const route of res.routes) {
+    const places = route.help_places ?? []
+    assert.equal(new Set(places.map((p) => p.id)).size, places.length)
+    const times = places.map((p) => Date.parse(p.passes_at!))
+    assert.deepEqual(
+      times,
+      [...times].sort((a, b) => a - b),
+    )
+  }
+  assert.ok(res.routes.some((r) => r.help_places?.length))
+})
+
+test('crowded open places get one badge each and the rest stay tappable dots', () => {
+  const place = (id: string, lat: number, lng: number) =>
+    ({ id, name: id, category: 'cafe', lat, lng, opening_hours: null, open: true, closes_at: null }) as Business
+  // At zoom 16 one screen pixel is ~1.7 m here: a and b are ~4 px apart, c is far away.
+  const a = place('a', 43.4645, -80.5225)
+  const b = place('b', 43.46455, -80.52245)
+  const c = place('c', 43.47, -80.5)
+  const split = splitBadges([a, b, c], 16)
+  assert.deepEqual(
+    split.badges.map((p) => p.id),
+    ['a', 'c'],
+  )
+  assert.deepEqual(
+    split.dots.map((p) => p.id),
+    ['b'],
+  )
+  // Zoomed in far enough, the same two places no longer collide.
+  assert.equal(splitBadges([a, b], 21).badges.length, 2)
+})
+
+test('badges stacked north–south use the map projection, so they never overlap', () => {
+  const place = (id: string, lat: number, lng: number) =>
+    ({ id, name: id, category: 'cafe', lat, lng, opening_hours: null, open: true, closes_at: null }) as Business
+  const zoom = 16
+  const size = 256 * 2 ** zoom
+  // Latitude whose Web Mercator y is `y` pixels at this zoom (the inverse of mercatorPx).
+  const latAt = (y: number) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / size))) * 180) / Math.PI
+  const [, y] = mercatorPx(-80.5225, 43.4645, zoom)
+  const a = place('a', 43.4645, -80.5225)
+  const below = place('below', latAt(y + 20), -80.5225)
+  assert.ok(Math.abs(mercatorPx(below.lng, below.lat, zoom)[1] - y - 20) < 0.01)
+  const split = splitBadges([a, below], zoom)
+  assert.deepEqual(
+    split.badges.map((p) => p.id),
+    ['a'],
+  )
+  assert.deepEqual(
+    split.dots.map((p) => p.id),
+    ['below'],
+  )
+  // 40 px apart is clear of the 30 px gap: both get badges.
+  assert.equal(splitBadges([a, place('far', latAt(y + 40), -80.5225)], zoom).badges.length, 2)
 })

@@ -1,15 +1,23 @@
 import type { Layer } from '@deck.gl/core'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
+import { BuddyPanel } from './buddy/BuddyPanel'
 import type { Business, ConfigResponse, LatLng, LngLat, RouteKind, RouteRequest, Segment, Weights } from '../api/types'
+import { useAccount } from '../hooks/useAccount'
+import { useAccountPreferences } from '../hooks/useAccountPreferences'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
 import { useFetch } from '../hooks/useFetch'
 import { useIsDesktop } from '../hooks/useMediaQuery'
 import type { ThemeState } from '../hooks/useTheme'
+import { BUSINESS_BADGE_ZOOM, splitBadges } from '../lib/businessMarkers'
 import { departureIso, type Departure } from '../lib/departure'
 import { formatLatLng } from '../lib/geo'
 import { useMapsAvailable } from '../lib/mapsAvailable'
 import { MAX_TRIP_STOPS, type PlaceValue, type Preset, type TripStop } from '../lib/places'
+import { avoidancePolicy } from '../lib/avoidancePolicy'
+import { storedAvoidPlaces, storeAvoidPlaces, type AvoidPlace } from '../lib/avoidPlaces'
+import { storedWeights, storeWeights } from '../lib/preferences'
+import { supabase } from '../lib/supabase'
 import { uuid } from '../lib/session'
 import { addStop, moveStop, quickPickTarget, removeStop, routeTripKey, selectedPlaces } from '../lib/tripStops'
 import { groupOf, groupRoutes, type RouteGroup } from '../lib/routeGroups'
@@ -17,6 +25,7 @@ import { formatClock } from '../lib/time'
 import { BusinessPanel } from './business/BusinessPanel'
 import { DirectionsFields, type Field } from './directions/DirectionsFields'
 import { DisclaimerLine } from './directions/DisclaimerLine'
+import { AvoidPlacesDialog } from './directions/AvoidPlacesDialog'
 import { PreferencesDialog } from './directions/PreferencesDialog'
 import { RouteDetailsView } from './directions/RouteDetailsView'
 import { RouteList, RouteSummary } from './directions/RouteList'
@@ -25,18 +34,29 @@ import { RateRouteDialog } from './feedback/RateRouteDialog'
 import { ReportSegmentDialog } from './feedback/ReportSegmentDialog'
 import { BottomSheet } from './layout/BottomSheet'
 import { snapHeight, useViewportHeight, type Snap } from '../lib/sheet'
+import { storedHeatmap, storeHeatmap } from '../lib/heatmap'
 import { storedMapType, storeMapType, type MapType } from '../lib/mapType'
 import { PanelCard } from './layout/PanelCard'
 import { Attribution } from './map/Attribution'
 import { LayerChips } from './map/LayerChips'
-import { businessesLayer, lightingLayers, plannerRouteLayers, POLE_DOT_MIN_ZOOM, studyAreaLayer } from './map/layers'
+import {
+  avoidPlacesLayer,
+  businessDensityLayer,
+  businessesLayer,
+  helpLayer,
+  lightingLayers,
+  plannerRouteLayers,
+  studyAreaLayer,
+} from './map/layers'
 import { LayersMenu, type LayerVisibility } from './map/LayersMenu'
 import { MapControls } from './map/MapControls'
 import { MapTypeToggle } from './map/MapTypeToggle'
 import { MapNotice } from './map/MapNotice'
 import { MapView } from './map/MapView'
 import { AboutDialog } from './menu/AboutDialog'
+import { AccountMenu } from './menu/AccountMenu'
 import { AppMenu } from './menu/AppMenu'
+import { DeleteAccountDialog } from './menu/DeleteAccountDialog'
 import { QuickPicks } from './search/QuickPicks'
 import { SearchPill } from './search/SearchPill'
 import { btnSecondary } from './ui/buttons'
@@ -60,9 +80,11 @@ const presetPlace = (p: Preset): PlaceValue => ({ position: p.position, label: p
 export function PlannerPage({ theme }: { theme: ThemeState }) {
   const mapsAvailable = useMapsAvailable()
   const desktop = useIsDesktop()
+  const [buddyOpen, setBuddyOpen] = useState(false)
   const vh = useViewportHeight()
   const config = useFetch('config', (signal) => api.getConfig({ signal }))
   const cfg = config.data
+  const avoidPolicy = avoidancePolicy(cfg?.avoidance)
   const [panTarget, setPanTarget] = useState<{ key: string; position: LatLng } | null>(null)
   const phoneCard = useRef<HTMLDivElement>(null)
   const [phoneCardBottom, setPhoneCardBottom] = useState(0)
@@ -99,7 +121,18 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const [directionsOpen, setDirectionsOpen] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [focusStart, setFocusStart] = useState(false)
-  const [weightsOverride, setWeights] = useState<Weights | null>(null)
+  // Comfort preferences live on this device, and in the account when signed in.
+  const [weightsOverride, setWeightsState] = useState<Weights | null>(storedWeights)
+  const setWeights = useCallback((next: Weights | null) => {
+    setWeightsState(next)
+    storeWeights(next)
+  }, [])
+  const [savedAvoidPlaces, setAvoidPlacesState] = useState(() => storedAvoidPlaces())
+  const avoidPlaces = useMemo(() => savedAvoidPlaces.slice(0, avoidPolicy.max_places), [savedAvoidPlaces, avoidPolicy.max_places])
+  const [avoidOpen, setAvoidOpen] = useState(false)
+  const account = useAccount()
+  const syncStatus = useAccountPreferences(supabase, account.user?.id ?? null, weightsOverride, setWeights)
+  const [deleteOpen, setDeleteOpen] = useState(false)
   const [departure, setDeparture] = useState<Departure>({ mode: 'now' })
   // Normal navigation by default: the fastest route is selected; comfort/balanced are options.
   const [selectedKind, setSelectedKind] = useState<RouteKind>('fastest')
@@ -109,14 +142,19 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const [userPosition, setUserPosition] = useState<LatLng | null>(null)
 
   // --- UI state ---
-  const [layersVis, setLayersVis] = useState<LayerVisibility>({ lighting: false, businesses: false })
+  const [layersVis, setLayersVis] = useState<LayerVisibility>({ lighting: false, businesses: false, help: false })
   const [mapType, setMapType] = useState<MapType>(storedMapType)
   const changeMapType = useCallback((next: MapType) => {
     setMapType(next)
     storeMapType(next)
   }, [])
+  const [heatmap, setHeatmap] = useState(storedHeatmap)
+  const changeHeatmap = useCallback((on: boolean) => {
+    setHeatmap(on)
+    storeHeatmap(on)
+  }, [])
   const [lightingRequested, setLightingRequested] = useState(false)
-  const [polesVisible, setPolesVisible] = useState(false)
+  const [mapZoom, setMapZoom] = useState(15)
   const [business, setBusiness] = useState<Business | null>(null)
   const [segment, setSegment] = useState<Segment | null>(null)
   const [rateOpen, setRateOpen] = useState(false)
@@ -125,6 +163,16 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const [rated, setRated] = useState<ReadonlySet<string>>(new Set())
   const [sheetSnap, setSheetSnap] = useState<Snap>('peek')
   const [sheetPx, setSheetPx] = useState(0)
+  const setAvoidPlaces = useCallback(
+    (next: AvoidPlace[]) => {
+      setAvoidPlacesState(next)
+      storeAvoidPlaces(next, avoidPolicy)
+      setPanTarget(null)
+      setDetailsOpen(false)
+      setRateOpen(false)
+    },
+    [avoidPolicy],
+  )
 
   // A new trip starts on the fastest route again (adjust state during render, no effect needed).
   const tripKey = JSON.stringify(stops.map((s) => s.place?.position ?? null))
@@ -141,7 +189,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const defaults = defaultWeights(cfg)
   const weights = weightsOverride ?? defaults
   const preferencesChanged = Boolean(
-    weightsOverride && defaults && cfg?.factors.some((f) => weightsOverride[f.key] !== defaults[f.key]),
+    avoidPlaces.length || (weightsOverride && defaults && cfg?.factors.some((f) => weightsOverride[f.key] !== defaults[f.key])),
   )
   const depIso = departureIso(departure)
   const places = selectedPlaces(stops)
@@ -153,6 +201,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           origin: origin.position,
           destination: destination.position,
           waypoints: places.slice(1, -1).map((p) => p.position),
+          avoid_places: avoidPlaces.map((p) => p.position),
           departure_time: depIso,
           weights,
         }
@@ -161,7 +210,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const debouncedRouteKey = useDebouncedValue(routeKey, 400)
   const routes = useFetch(debouncedRouteKey, (signal) =>
     debouncedRouteKey
-      ? api.postRoute(JSON.parse(debouncedRouteKey) as RouteRequest, { signal })
+      ? api.postRoute(JSON.parse(debouncedRouteKey) as RouteRequest, avoidPolicy, { signal })
       : Promise.reject(new Error('no request')),
   )
   // Keep the last routes for the same itinerary while settings update. Never
@@ -179,6 +228,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const lighting = useFetch(lightingRequested ? 'lighting' : null, (signal) => api.getLightingLayer({ signal }))
   const businessesKey = layersVis.businesses ? `businesses:${depIso ?? 'now'}` : null
   const businessesLayerData = useFetch(businessesKey, (signal) => api.getBusinessesLayer(depIso, { signal }))
+  // The places never change during a session, so fetch them once (open/closed is judged at "now").
+  const helpLayerData = useFetch(layersVis.help ? 'help' : null, (signal) => api.getHelpLayer(null, { signal }))
 
   const changeLayers = useCallback((next: LayerVisibility) => {
     if (next.lighting) setLightingRequested(true)
@@ -284,13 +335,36 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const shownBusinesses: Business[] =
     (layersVis.businesses ? (businessesLayerData.data?.businesses ?? selectedRoute?.businesses) : selectedRoute?.businesses) ??
     NO_BUSINESSES
+  // Split once per data change, not on every layer rebuild (zoom, theme, selection…).
+  const businessGroups = useMemo(
+    () => ({ open: shownBusinesses.filter((b) => b.open === true), closed: shownBusinesses.filter((b) => b.open !== true) }),
+    [shownBusinesses],
+  )
+  // The glow only ever comes from the layer's own data: never from a route's places while it loads or after an error.
+  const layerBusinesses = (layersVis.businesses && businessesLayerData.data?.businesses) || NO_BUSINESSES
+  const densityOpen = useMemo(() => layerBusinesses.filter((b) => b.open === true), [layerBusinesses])
+  // Badges are laid out per whole zoom level, so they don't flicker while pinch-zooming.
+  const badgeZoom = Math.floor(mapZoom)
+  const badgeSplit = useMemo(
+    () => (badgeZoom >= BUSINESS_BADGE_ZOOM ? splitBadges(businessGroups.open, badgeZoom) : null),
+    [businessGroups.open, badgeZoom],
+  )
+  // Police & hospitals: all of them with the layer on, else the ones near the route while that preference is on.
+  const helpPreferred = (weights?.police ?? 0) > 0
+  const routeHelp = helpPreferred ? selectedRoute?.help_places : undefined
+  const shownHelp: Business[] = (layersVis.help ? (helpLayerData.data?.places ?? routeHelp) : routeHelp) ?? NO_BUSINESSES
   const resolvedTheme = theme.resolved
   const selectedPrimary = selectedGroup?.primary ?? selectedKind
+  // Satellite imagery is dark whatever the theme.
+  const overlayTheme = mapType === 'satellite' ? 'dark' : resolvedTheme
   const layers = useMemo(() => {
     const out: (Layer | null)[] = [studyAreaLayer(cfg?.study_area, resolvedTheme)]
+    if (avoidPlaces.length) out.push(avoidPlacesLayer(avoidPlaces, avoidPolicy.radius_m))
     if (layersVis.lighting && lighting.data) {
-      out.push(...lightingLayers(lighting.data.points, lighting.data.radius_m, resolvedTheme, polesVisible))
+      out.push(...lightingLayers(lighting.data.points, lighting.data.radius_m, overlayTheme, mapZoom, heatmap))
     }
+    // The glow is for browsing the layer; a route's own places don't need it.
+    out.push(businessDensityLayer(densityOpen, overlayTheme, mapZoom))
     if (routeData) {
       out.push(
         ...plannerRouteLayers({
@@ -303,20 +377,38 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         }),
       )
     }
-    out.push(...businessesLayer(shownBusinesses, onBusinessClick, business?.id ?? null, resolvedTheme))
+    out.push(
+      ...businessesLayer(
+        businessGroups.open,
+        businessGroups.closed,
+        badgeSplit,
+        onBusinessClick,
+        business?.id ?? null,
+        overlayTheme,
+        mapZoom,
+      ),
+    )
+    out.push(...helpLayer(shownHelp, onBusinessClick, business?.id ?? null, overlayTheme))
     return out.filter((l): l is Layer => l !== null)
   }, [
     cfg,
+    avoidPlaces,
+    avoidPolicy.radius_m,
     layersVis.lighting,
+    densityOpen,
+    overlayTheme,
     lighting.data,
-    polesVisible,
+    mapZoom,
+    heatmap,
     routeData,
     selectedPrimary,
     resolvedTheme,
     mapType,
     onSelectRoute,
     onSegmentClick,
-    shownBusinesses,
+    businessGroups,
+    badgeSplit,
+    shownHelp,
     onBusinessClick,
     business,
   ])
@@ -349,7 +441,14 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const ratedKey = routeData && selectedGroup ? `${routeData.request_id}:${selectedGroup.primary}` : ''
 
   // --- Panel pieces ---
-  const menu = <AppMenu theme={theme.preference} onTheme={theme.set} onAbout={() => setAboutOpen(true)} />
+  const menu = (
+    <AppMenu
+      theme={theme.preference}
+      onTheme={theme.set}
+      onAbout={() => setAboutOpen(true)}
+      onAvoidPlaces={() => setAvoidOpen(true)}
+    />
+  )
 
   const fields = (
     <DirectionsFields
@@ -414,6 +513,11 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     />
   )
 
+  const avoidanceNotice = routeData?.unavailable_routes?.length ? (
+    <p role="status" className="py-2 text-sm text-muted">
+      Balanced and most comfortable routes are unavailable. {routeData.unavailable_routes[0].reason}
+    </p>
+  ) : null
   let routeBody: ReactNode
   if (config.error) {
     routeBody = <ErrorBox title="Couldn't load SafePath settings." message={config.error.message} onRetry={config.reload} />
@@ -445,6 +549,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         }}
         onBusinessClick={onBusinessClick}
         selectedBusinessId={business?.id ?? null}
+        showHelpPlaces={helpPreferred}
+        helpNearM={cfg?.help_near_m ?? 250}
         mapsAvailable={mapsAvailable}
         stopLabels={stops.map((s) => s.place?.label ?? '')}
       />
@@ -452,6 +558,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   } else {
     routeBody = (
       <>
+        {avoidanceNotice}
         <RouteList
           groups={groups}
           selected={selectedGroup}
@@ -469,7 +576,10 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
 
   const peek =
     routeData && selectedGroup && !routes.error ? (
-      <RouteSummary group={selectedGroup} onExpand={() => setSheetSnap('half')} />
+      <>
+        {avoidanceNotice}
+        <RouteSummary group={selectedGroup} onExpand={() => setSheetSnap('half')} />
+      </>
     ) : (
       routeBody
     )
@@ -497,17 +607,32 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       <Icon name="alert" size={16} /> Streetlights unavailable
     </MapNotice>
   )
+  const helpNotice = helpLayerData.error && layersVis.help && (
+    <MapNotice tone="warn">
+      <Icon name="alert" size={16} /> Police & hospitals unavailable
+    </MapNotice>
+  )
 
   const layersMenu = (
     <LayersMenu
       value={layersVis}
       onChange={changeLayers}
+      heatmap={heatmap}
+      onHeatmapChange={changeHeatmap}
       placement={desktop ? 'top-start' : 'bottom-end'}
-      loading={{ lighting: lighting.loading, businesses: businessesLayerData.loading }}
+      loading={{ lighting: lighting.loading, businesses: businessesLayerData.loading, help: helpLayerData.loading }}
     />
   )
 
   const mapTypeToggle = <MapTypeToggle value={mapType} onChange={changeMapType} />
+  const accountMenu = (
+    <AccountMenu
+      account={account}
+      syncStatus={syncStatus}
+      onDelete={() => setDeleteOpen(true)}
+      onBuddy={() => setBuddyOpen(true)}
+    />
+  )
 
   const mapOverlays = (
     <>
@@ -521,7 +646,14 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         <div className="flex items-end gap-2">
           {desktop && mapTypeToggle}
           {desktop && layersMenu}
-          <LayerChips lighting={layersVis.lighting} businesses={layersVis.businesses} theme={resolvedTheme} />
+          <LayerChips
+            lighting={layersVis.lighting}
+            heatmap={heatmap}
+            zoom={mapZoom}
+            businesses={layersVis.businesses}
+            help={layersVis.help}
+            theme={overlayTheme}
+          />
         </div>
         {/* Desktop: clear Google's logo in the corner. */}
         <div style={{ paddingLeft: desktop ? 70 : 0, marginBottom: desktop ? 0 : 22 }}>
@@ -537,13 +669,14 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           <MapControls onLocated={setUserPosition} />
         </div>
       )}
-      {desktop && (pickNotice || lightingNotice) && (
+      {desktop && (pickNotice || lightingNotice || helpNotice) && (
         <div
           className="pointer-events-none absolute top-4 flex flex-col items-center gap-2"
-          style={{ left: leftInset, right: 16 }}
+          style={{ left: leftInset, right: account.available ? 72 : 16 }}
         >
           {pickNotice}
           {lightingNotice}
+          {helpNotice}
         </div>
       )}
       {desktop && business && (
@@ -581,7 +714,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       fitPoints={fitPoints}
       fitPadding={fitPadding}
       panTo={panTo}
-      onZoomChange={(z) => setPolesVisible(z >= POLE_DOT_MIN_ZOOM)}
+      onZoomChange={setMapZoom}
       userPosition={userPosition}
     >
       {mapOverlays}
@@ -599,6 +732,30 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
 
   const dialogs = (
     <>
+      {buddyOpen && (
+        <BuddyPanel
+          key={JSON.stringify([weights, avoidPlaces])}
+          origin={origin}
+          destination={destination}
+          departure={depIso}
+          weights={weights}
+          biasCenter={cfg?.center ?? FALLBACK_CENTER}
+          avoidPlaces={avoidPlaces.map((p) => p.position)}
+          bounds={bounds ?? null}
+          onClose={() => {
+            setBuddyOpen(false)
+          }}
+        />
+      )}
+      <AvoidPlacesDialog
+        open={avoidOpen}
+        onClose={() => setAvoidOpen(false)}
+        places={avoidPlaces}
+        onChange={setAvoidPlaces}
+        center={cfg?.center ?? FALLBACK_CENTER}
+        bounds={cfg?.bounds ?? null}
+        policy={avoidPolicy}
+      />
       {routeData && selectedGroup && (
         <RateRouteDialog
           open={rateOpen && !routesPending}
@@ -619,10 +776,23 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           factors={cfg.factors}
           weights={weights}
           onChange={setWeights}
+          onAvoidPlaces={() => {
+            setPrefsOpen(false)
+            setAvoidOpen(true)
+          }}
+          avoidCount={avoidPlaces.length}
           isNight={routeData?.is_night}
         />
       )}
       <AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} disclaimer={cfg?.disclaimer} attribution={attribution} />
+      {account.available && (
+        <DeleteAccountDialog
+          open={deleteOpen}
+          email={account.user?.email ?? null}
+          onClose={() => setDeleteOpen(false)}
+          onConfirm={account.deleteAccount}
+        />
+      )}
     </>
   )
 
@@ -664,11 +834,15 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         {!directionsOpen && (
           <div
             className="pointer-events-none absolute flex h-12 items-center"
-            style={{ left: PANEL_W + PANEL_GAP * 2, right: PANEL_GAP, top: PANEL_GAP }}
+            style={{ left: PANEL_W + PANEL_GAP * 2, right: PANEL_GAP + 56, top: PANEL_GAP }}
           >
             <QuickPicks onPick={pickPreset} />
           </div>
         )}
+        {/* Top-right: account (profile picture, or a grey icon to sign in). */}
+        <div className="pointer-events-none absolute flex h-12 items-center" style={{ right: PANEL_GAP, top: PANEL_GAP }}>
+          {accountMenu}
+        </div>
         {dialogs}
       </div>
     )
@@ -704,13 +878,13 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           <div className="flex min-w-0 flex-col items-start gap-2">
             {pickNotice}
             {lightingNotice}
+            {helpNotice}
           </div>
-          {mapsAvailable && (
-            <div className="flex flex-col items-end gap-2">
-              {layersMenu}
-              {mapTypeToggle}
-            </div>
-          )}
+          <div className="flex flex-col items-end gap-2">
+            {accountMenu}
+            {mapsAvailable && layersMenu}
+            {mapsAvailable && mapTypeToggle}
+          </div>
         </div>
         {!directionsOpen && config.error && (
           <PanelCard className="pointer-events-auto p-4">

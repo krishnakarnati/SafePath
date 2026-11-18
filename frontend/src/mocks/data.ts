@@ -1,8 +1,9 @@
 /** Static mock fixtures: /config, /layers/*, /study/trips. */
 import type { Bounds, Business, ConfigResponse, LightingLayerResponse, LngLat, StudyTrip } from '../api/types'
+import { DEFAULT_AVOIDANCE } from '../lib/avoidancePolicy'
 import { haversineM, toLatLng } from '../lib/geo'
 import { torontoWeekdayMinutes } from '../lib/time'
-import { ALL_LEGS, BUSINESS_SEEDS, STUDY_AREA } from './geodata'
+import { ALL_LEGS, BUSINESS_SEEDS, HELP_SEEDS, STUDY_AREA } from './geodata'
 import { evaluateHours } from './hours'
 
 export const ATTRIBUTION = ['© OpenStreetMap contributors', 'Streetlights: City of Kitchener Open Data']
@@ -15,6 +16,7 @@ export const SERVICE_BOUNDS: Bounds = { south: 43.33, west: -80.63, north: 43.53
 export const LIT_RADIUS_M = 25
 
 export const mockConfig: ConfigResponse = {
+  avoidance: DEFAULT_AVOIDANCE,
   factors: [
     {
       key: 'lighting',
@@ -66,12 +68,19 @@ export const mockConfig: ConfigResponse = {
   center: { lat: 43.4643, lng: -80.5204 },
   disclaimer: DISCLAIMER,
   attribution: ATTRIBUTION,
+  help_near_m: 250,
 }
 
 /** All mock POIs with `open` evaluated at `at`. */
 export function businessesAt(at: Date): Business[] {
   const { weekday, minutes } = torontoWeekdayMinutes(at)
   return BUSINESS_SEEDS.map((b) => ({ ...b, ...evaluateHours(b.opening_hours, weekday, minutes) }))
+}
+
+/** Mock police stations and hospitals with `open` evaluated at `at`. */
+export function helpPlacesAt(at: Date): Business[] {
+  const { weekday, minutes } = torontoWeekdayMinutes(at)
+  return HELP_SEEDS.map((b) => ({ ...b, ...evaluateHours(b.opening_hours, weekday, minutes) }))
 }
 
 function sampleLine(coords: LngLat[], spacingM: number, out: LngLat[]): void {

@@ -119,3 +119,39 @@ def test_reports_follow_mapped_ids_after_refresh_and_unmatched_stays_inactive():
         segment_mappings={"orphan": []},
     )
     assert unmatched.tolist() == [0.0]
+
+
+def test_split_ignores_cross_streets_at_intersections():
+    old = [("A-B", LineString([(0, 0), (100, 0)]))]
+    new = [
+        ("A-C", LineString([(0, 0), (50, 0)])),
+        ("C-B", LineString([(50, 0), (100, 0)])),
+        ("cross-left", LineString([(-10, 0), (10, 0)])),
+        ("cross-mid", LineString([(50, -10), (50, 10)])),
+        ("cross-right", LineString([(90, 0), (110, 0)])),
+    ]
+
+    mappings = map_segments(old, new)
+
+    assert {(m.source_segment_id, m.current_segment_id, m.status) for m in mappings} == {
+        ("A-B", "A-C", "split"),
+        ("A-B", "C-B", "split"),
+    }
+
+
+def test_returning_segment_id_wins_over_stale_mapping():
+    now = datetime(2026, 11, 13, tzinfo=UTC)
+    reports = [
+        {"segment_id": "returning", "is_night": True, "session_id": f"s{i}", "created_at": now}
+        for i in range(3)
+    ]
+
+    night, _ = report_penalties(
+        reports,
+        {"returning": 0},
+        1,
+        now=now,
+        segment_mappings={"returning": []},
+    )
+
+    assert night[0] > 0

@@ -20,14 +20,19 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from . import feedback, router
+from .buddy import BuddyService
+from .buddy import create_router as create_buddy_router
 from .config import (
     ATTRIBUTION,
+    AVOID_CLEARANCE_M,
+    AVOID_RADIUS_M,
     CITY_LAT,
     CITY_LNG,
     CORS_ORIGINS,
     DISCLAIMER,
     FACTOR_KEYS,
     FACTORS,
+    MAX_AVOID_PLACES,
     REPORT_CATEGORIES,
     STUDY_TRIPS_PATH,
     THRESHOLDS,
@@ -56,6 +61,7 @@ class RouteRequest(BaseModel):
     origin: LatLng
     destination: LatLng
     waypoints: list[LatLng] = Field(default_factory=list, max_length=5)
+    avoid_places: list[LatLng] = Field(default_factory=list, max_length=MAX_AVOID_PLACES)
     departure_time: datetime | None = None
     weights: Weights = Weights()
 
@@ -114,6 +120,7 @@ def refresh_reports(force: bool = False):
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     state.store = load()
+    state.buddies = BuddyService(state.store)
     state.lighting_payload = None
     state.feedback = feedback.open_store()
     state.segment_id_mappings = state.feedback.segment_id_mappings()
@@ -123,6 +130,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="SafePath API", version="0.1.0", lifespan=lifespan)
+app.include_router(create_buddy_router(lambda: state.buddies, refresh_reports))
 app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_methods=["GET", "POST"],
                    allow_headers=["*"])
 app.add_middleware(GZipMiddleware, minimum_size=2000)
@@ -139,12 +147,14 @@ def health():
 def get_config():
     return {
         "factors": [f.__dict__ for f in FACTORS],
+        "avoidance": {"radius_m": AVOID_RADIUS_M, "clearance_m": AVOID_CLEARANCE_M, "max_places": MAX_AVOID_PLACES},
         "report_categories": [{"key": k, "label": label} for k, label in REPORT_CATEGORIES],
         "study_area": state.store.study_area,
         "bounds": state.store.bounds,
         "center": {"lat": CITY_LAT, "lng": CITY_LNG},
         "disclaimer": DISCLAIMER,
         "attribution": ATTRIBUTION,
+        "help_near_m": THRESHOLDS.help_near_m,
     }
 
 
@@ -155,7 +165,8 @@ def post_route(req: RouteRequest):
     try:
         result = router.plan(state.store, (req.origin.lat, req.origin.lng),
                              (req.destination.lat, req.destination.lng), req.departure_time, weights,
-                             [(p.lat, p.lng) for p in req.waypoints])
+                             [(p.lat, p.lng) for p in req.waypoints],
+                             [(p.lat, p.lng) for p in req.avoid_places])
     except router.OutsideStudyArea as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     state.cache.put(result["request_id"], {
@@ -185,6 +196,12 @@ def businesses_layer(time_: datetime | None = Query(None, alias="time")):
     when = router.local_time(time_)
     return {"time": when.isoformat(timespec="seconds"),
             "businesses": router.businesses_at(state.store, when)}
+
+
+@app.get("/layers/help")
+def help_layer(time_: datetime | None = Query(None, alias="time")):
+    when = router.local_time(time_)
+    return {"time": when.isoformat(timespec="seconds"), "places": router.help_places(state.store, when)}
 
 
 @app.post("/feedback/route", status_code=201)

@@ -116,9 +116,10 @@ def report_penalties(reports: list[dict], seg_index: dict[str, int], n_segments:
         if isinstance(created, str):
             created = datetime.fromisoformat(created)
         source_id = r["segment_id"]
-        targets = (segment_mappings or {}).get(source_id)
-        if targets is None:
-            targets = [source_id] if source_id in seg_index else []
+        if source_id in seg_index:
+            targets = [source_id]
+        else:
+            targets = (segment_mappings or {}).get(source_id, [])
         for target in targets:
             key = (target, bool(r["is_night"]))
             prev = latest[key].get(r["session_id"])

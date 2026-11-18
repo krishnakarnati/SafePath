@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SafePath privacy policy</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/legal.css">
+</head>
+<body>
+<main>
+<p class="back"><a href="/">← Back to SafePath</a></p>
+<h1>Privacy policy</h1>
+<p class="updated">Last updated October 30, 2026</p>
+
+<p>SafePath gives walking directions in Kitchener, Waterloo and Cambridge that favour streets likely to feel more
+comfortable. It is a student project. We collect as little as we can: you can use every feature without an account,
+and we never store your trips or location history.</p>
+
+<!-- TODO before publishing: replace the contact address below. -->
+<p class="todo">Contact: <strong>[team contact email]</strong></p>
+
+<h2>Using SafePath without an account</h2>
+<ul>
+  <li><strong>Your start, stops and destination</strong> are sent to our server to calculate routes. They are used to
+    answer that request and are not saved.</li>
+  <li><strong>Your location</strong> is used only when you tap “Your location”, to fill in the start of a trip. It is
+    sent to our server only as part of that route request.</li>
+  <li><strong>Settings on your device</strong>: theme, map type, streetlight style, comfort preferences and an
+    anonymous random ID are kept in your browser’s storage. Your comfort preferences and departure time are sent along
+    with each route request; otherwise these settings stay on your device unless described below.</li>
+  <li><strong>Places to avoid</strong>: coordinates and names you type (or a generic label) are saved in this browser. Names from Google search results are not saved. Their coordinates
+    are sent with route requests to keep balanced and most comfortable routes at least 200 metres away. This list is not
+    saved to your account and is not retained by the route server.</li>
+  <li><strong>Route ratings</strong> you choose to send include your rating, any comment, the anonymous ID and a summary
+    of the route (for example its length and how much of it is near streetlights), without its start, stops or end.</li>
+  <li><strong>Street reports</strong> you choose to send include the street segment, what you noticed, when, any comment
+    and the anonymous ID. A report only affects routing once several different people report the same street, and its
+    effect fades over time.</li>
+  <li><strong>User study answers</strong> (only if you take part in the study) include a participant ID, which route you
+    preferred and why.</li>
+</ul>
+<p>Please don’t include names or other personal details in comments.</p>
+
+<h2>If you sign in (optional)</h2>
+<p>You can sign in with Google to keep your comfort preferences on every device. Sign-in is handled by Supabase, our
+database provider. It keeps your email address and the basic profile Google shares (your name and profile picture
+link). We save your comfort preferences to your account. We do not ask Google for access to your Gmail, contacts,
+files or anything else, and ratings, reports and study answers are never linked to your account.</p>
+
+<h2>Google Maps</h2>
+<p>The map, place search and place details come from Google Maps Platform. When you use them, your browser sends
+requests to Google, which receives information such as your IP address and what you search for, under the
+<a href="https://policies.google.com/privacy" rel="noopener">Google Privacy Policy</a>. We don’t store place details
+from Google.</p>
+
+<h2>Where data is kept</h2>
+<p>Accounts, preferences, ratings, reports and study answers are stored with Supabase in Canada (Central). Our route
+server is hosted by Render and the website by Vercel; requests may pass through their servers in the United States.
+These providers keep standard technical logs, such as IP addresses, for security.</p>
+
+<h2>What we don’t do</h2>
+<ul>
+  <li>We don’t sell or share your data for advertising.</li>
+  <li>We don’t use advertising or analytics trackers.</li>
+  <li>We don’t keep a history of where you’ve been or where you went.</li>
+</ul>
+
+<h2>How long we keep it</h2>
+<ul>
+  <li>Account data and saved preferences: until you delete your account.</li>
+  <li>Settings on your device: until you clear your browser’s site data.</li>
+  <!-- TODO before publishing: confirm this period with the team and UW ethics. -->
+  <li class="todo">Ratings, reports and study answers: <strong>[retention period to be confirmed]</strong>.</li>
+</ul>
+
+<h2>Your choices</h2>
+<ul>
+  <li><strong>Delete your account</strong> at any time: tap your profile picture at the top right of the map, then
+    “Delete account…”. Your account and the
+    preferences saved to it are deleted immediately.</li>
+  <li><strong>Clear this device</strong> by clearing the site data for SafePath in your browser settings.</li>
+  <li><strong>Questions or requests</strong>: contact us at the address above.</li>
+</ul>
+
+<h2>Children</h2>
+<p>SafePath is not intended for children under 13.</p>
+
+<h2>Changes</h2>
+<p>If this policy changes, we’ll update the date at the top of this page.</p>
+
+<p class="links"><a href="/terms.html">Terms of use</a></p>
+</main>
+</body>
+</html>

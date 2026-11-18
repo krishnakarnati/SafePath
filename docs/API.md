@@ -10,12 +10,12 @@ The same API serves the web app now and the mobile app later.
 
 ## Factors
 
-| key          | label                      | weight range | default | penalty `p_i(e,t)` (0 = comfortable, 1 = not)                                 |
-| ------------ | -------------------------- | ------------ | ------- | ----------------------------------------------------------------------------- |
-| `lighting`   | Street lighting            | 0–3          | 2       | share of the segment _outside_ the lit radius of every light pole; night only |
-| `businesses` | Open businesses            | 0–3          | 1       | 1 with no open businesses nearby, 0 at ≥ 2 open per 100 m                     |
-| `police`     | Near police / hospital     | 0–3          | 0       | 0 within 250 m of a police station or hospital, 1 beyond 1 km                 |
-| `bars`       | Avoid late-night bar areas | 0–3          | 1       | share of active bars nearby (late nights, weekends weigh more)                |
+| key          | label                      | weight range | default | penalty `p_i(e,t)` (0 = comfortable, 1 = not)                    |
+|--------------|----------------------------|--------------|---------|------------------------------------------------------------------|
+| `lighting`   | Street lighting            | 0–3          | 2       | share of the segment *outside* the lit radius of every light pole; night only |
+| `businesses` | Open businesses            | 0–3          | 1       | 1 with no open businesses nearby, 0 at ≥ 2 open per 100 m        |
+| `police`     | Near police / hospital     | 0–3          | 0       | 0 within 250 m of a police station or hospital, 1 beyond 1 km   |
+| `bars`       | Avoid late-night bar areas | 0–3          | 1       | share of active bars nearby (late nights, weekends weigh more)   |
 
 Segment cost: `length × (1 + Σ w_i · p_i(e,t)) × m_u(e)`; `m_u` is 1 in Phase 1.
 
@@ -33,11 +33,15 @@ Segment cost: `length × (1 + Σ w_i · p_i(e,t)) × m_u(e)`; `m_u` is 1 in Phas
   "bounds": { "south": 43.33, "west": -80.63, "north": 43.53, "east": -80.25 },
   "center": { "lat": 43.4643, "lng": -80.5204 },
   "disclaimer": "SafePath estimates how comfortable a walk is likely to feel. It does not guarantee safety.",
-  "attribution": ["© OpenStreetMap contributors", "Streetlights: City of Kitchener Open Data"]
+  "attribution": ["© OpenStreetMap contributors", "Streetlights: City of Kitchener Open Data"],
+  "help_near_m": 250
 }
 ```
 
-Report categories (environment/experience, never _who_ is there):
+`help_near_m`: a police station or hospital this close (metres) counts as near a route (see
+`help_places`); the `police` factor's penalty is 0 within it.
+
+Report categories (environment/experience, never *who* is there):
 `poor_lighting`, `few_people`, `harassment_experienced`, `sidewalk_problem`, `winter_conditions`, `other`.
 
 ## `POST /route`
@@ -144,14 +148,15 @@ say "same as fastest".
       "penalties": { "lighting": 0.0, "businesses": 0.2, "police": 1.0, "bars": 0.0 }
     }
   ],
-  "businesses": [ Business ]
+  "businesses": [ Business ],
+  "help_places": [ Business ]
 }
 ```
 
 - `score` is the segment comfort score 0–1 (1 = most comfortable) used to colour the map.
 - `lit_fraction` is the share of the segment within `radius_m` (see `/layers/lighting`) of a mapped light pole.
   `lighting` summarises it: `lit` (≥ 0.7), `partial` (≥ 0.2) or `none` (no mapped poles nearby —
-  _not_ a claim that it's dark; most poles in Waterloo and Cambridge aren't mapped). During daytime
+  *not* a claim that it's dark; most poles in Waterloo and Cambridge aren't mapped). During daytime
   the values still describe the infrastructure.
 - `lit_share` is the length-weighted share of the route within reach of a light pole.
 
@@ -194,16 +199,24 @@ metres around it (the same radius routing uses). Places without poles get no spe
 
 `{ "businesses": [Business], "time": "<iso>" }` — every POI in the study area with `open` evaluated at `time` (default now).
 
+## `GET /layers/help?time=<iso>`
+
+`{ "places": [Business], "time": "<iso>" }` — police stations (`category: "police"`) and hospitals
+(`"hospital"`) in the service area, with `open` from OSM hours at `time` (default now; usually
+`null`: few list hours, and police front counters are not open 24/7). The places don't depend on
+`time`, so the app fetches them once. Places mis-tagged in OSM or not somewhere to go for help are
+left out (`HELP_EXCLUDE` in `backend/safepath/config.py`), as are any outside the service area.
+This is applied when the API loads the feature store too, so it takes effect without a rebuild.
+The map shows them only when the user turns the layer on.
+
+A route's `help_places` lists the ones within `help_near_m` (`/config`) of it, in the order you pass them, with
+`passes_at` and `distance_m` (metres from the route). The app shows that list only while the
+"Near police or hospital" preference is on.
+
 ## `POST /feedback/route`
 
 ```json
-{
-  "request_id": "b2f1…",
-  "route_kind": "comfort",
-  "rating": 4,
-  "comment": "optional",
-  "session_id": "anon-uuid"
-}
+{ "request_id": "b2f1…", "route_kind": "comfort", "rating": 4, "comment": "optional", "session_id": "anon-uuid" }
 ```
 
 → `201 { "ok": true, "id": "…" }`. `rating` is 1–5.
@@ -221,10 +234,7 @@ metres around it (the same radius routing uses). Places without poles get no spe
 ```
 
 → `201 { "ok": true, "id": "…" }`. Shared reports affect routing only after several independent
-reports, decay over time, and are never shown individually. Segment IDs are sorted OSM endpoint-node
-pairs. Network refreshes preserve historical report IDs and resolve them through the persisted
-segment mapping; split matches apply to each mapped segment, while ambiguous or unmatched reports
-remain stored but do not affect the current route graph.
+reports, decay over time, and are never shown individually.
 
 ## User study
 
@@ -248,3 +258,34 @@ remain stored but do not affect the current route graph.
 ## `GET /health`
 
 `{ "ok": true, "segments": 41234, "pois": 1820, "lamps": 9120, "data_built_at": "..." }`
+
+
+### Personal places to avoid
+
+`POST /route` accepts optional `avoid_places: [{lat, lng}, ...]` (maximum 20).
+These coordinates are request-scoped and are not stored in feedback or account data.
+The fastest route ignores the list. Balanced and comfort exclude every street polyline within
+200 metres of any listed point, with a 1 m numerical margin. This applies to every leg and to
+both the original and snapped start, destination and waypoints. A spatial index checks full
+street geometries; it is built once when the feature store loads and reused without mutating the shared graph.
+
+If a compliant journey is impossible, the response retains fastest and omits the constrained
+options rather than silently violating the buffer. `unavailable_routes` contains `{kind, reason}`
+for each omitted option. `avoidance: {radius_m: 200, clearance_m: 201, places: [...]}` echoes the applied policy and request,
+so clients can detect older backends that ignore avoidance. Successful `routes` remain ordered
+fastest, balanced, comfort. Buffers are measured from the saved coordinate, not a building boundary.
+The frontend keeps the list on this device, independently of account comfort-weight syncing.
+
+
+`GET /config` supplies `avoidance: {radius_m, clearance_m, max_places}`. Routing, map circles,
+mock routing and response validation use this policy; the current defaults are 200 m, a 201 m
+conservative clearance, and 20 places. The constants live in `backend/safepath/config.py`.
+The browser keeps one fallback policy for older configuration responses and offline mocks.
+Saved list labels are user-entered text or "Avoided place", never copied from a search result.
+Legacy unmarked labels are replaced with that generic label on load without losing coordinates.
+
+Building-lock integration follows Enzo's `e7403cb` implementation: actual corridor entry/exit
+times are checked and an all-outdoor route is attempted when retries run out. Personal exclusions
+are applied inside `route_around_buildings`, including its outdoor and weighted indoor fallbacks.
+The building fallback may relax uncertain building access but can never relax a personal exclusion.
+Fastest follows the shared building-access rules while ignoring the personal list.

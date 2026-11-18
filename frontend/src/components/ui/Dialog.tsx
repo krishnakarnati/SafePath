@@ -8,10 +8,12 @@ interface DialogProps {
   onClose: () => void
   children: ReactNode
   description?: string
+  /** False while something must finish first: Esc, the backdrop and × don't close it. */
+  dismissible?: boolean
 }
 
 /** Modal built on the native <dialog> element (focus trapping, Esc to close, backdrop). */
-export function Dialog({ open, title, description, onClose, children }: DialogProps) {
+export function Dialog({ open, title, description, onClose, children, dismissible = true }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
 
@@ -29,9 +31,16 @@ export function Dialog({ open, title, description, onClose, children }: DialogPr
       ref={ref}
       className="sp-dialog"
       aria-labelledby={titleId}
-      onClose={onClose}
+      onCancel={(e) => {
+        if (!dismissible) e.preventDefault()
+      }}
+      onClose={() => {
+        if (dismissible) onClose()
+        // Browsers may close anyway on a repeated Esc; keep it in step with `open`.
+        else if (open) ref.current?.showModal()
+      }}
       onClick={(e) => {
-        if (e.target === ref.current) onClose()
+        if (dismissible && e.target === ref.current) onClose()
       }}
     >
       {open && (
@@ -43,7 +52,13 @@ export function Dialog({ open, title, description, onClose, children }: DialogPr
               </h2>
               {description && <p className="mt-1 text-[14px] text-muted">{description}</p>}
             </div>
-            <button type="button" onClick={onClose} className={`${iconButton} -mt-2 -mr-2`} aria-label="Close">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={!dismissible}
+              className={`${iconButton} -mt-2 -mr-2 disabled:opacity-45`}
+              aria-label="Close"
+            >
               <Icon name="close" />
             </button>
           </div>
