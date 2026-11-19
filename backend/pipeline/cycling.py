@@ -2,11 +2,12 @@
 
 import json
 import logging
-import time
 from http.client import IncompleteRead
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+
+from pipeline.arcgis import fetch_json
 
 LAYERS = {
     "waterloo_cycling": (
@@ -32,25 +33,31 @@ logger = logging.getLogger(__name__)
 def arcgis_json(url: str, **params) -> dict:
     request = Request(f"{url}?{urlencode({'f': 'json', **params})}",
                       headers={"User-Agent": "SafePath cycling data pipeline"})
-    for attempt in range(3):
-        try:
-            with urlopen(request, timeout=15) as response:
-                payload = json.load(response)
-            if not isinstance(payload, dict):
-                raise ValueError("Invalid ArcGIS JSON object")
-            if "error" in payload:
-                error = payload["error"]
-                if isinstance(error, dict) and error.get("code") in (429, 500, 502, 503, 504):
-                    raise OSError(f"ArcGIS returned an error: {error}")
-                raise ValueError(f"ArcGIS returned an error: {error}")
-            return payload
-        except (OSError, IncompleteRead, json.JSONDecodeError, UnicodeError) as exc:
-            if attempt == 2 or (isinstance(exc, HTTPError) and exc.code < 500 and exc.code != 429):
-                if isinstance(exc, IncompleteRead):
-                    raise OSError("Incomplete ArcGIS HTTP response") from exc
-                raise
-            logger.warning("ArcGIS request failed (%s). Retrying %s", exc, url)
-            time.sleep(2 ** attempt)
+
+    def load() -> dict:
+        with urlopen(request, timeout=15) as response:
+            payload = json.load(response)
+        if not isinstance(payload, dict):
+            raise ValueError("Invalid ArcGIS JSON object")
+        return payload
+
+    try:
+        return fetch_json(url, load, error=_service_error, delays=(1, 2, None), retryable=_retryable)
+    except IncompleteRead as exc:
+        raise OSError("Incomplete ArcGIS HTTP response") from exc
+
+
+def _service_error(error: object) -> Exception:
+    message = f"ArcGIS returned an error: {error}"
+    if isinstance(error, dict) and error.get("code") in (429, 500, 502, 503, 504):
+        return OSError(message)
+    return ValueError(message)
+
+
+def _retryable(exc: Exception) -> bool:
+    if isinstance(exc, HTTPError):
+        return exc.code >= 500 or exc.code == 429
+    return isinstance(exc, (OSError, IncompleteRead, json.JSONDecodeError, UnicodeError))
 
 
 def check_layer(url: str, required_fields: set[str]) -> dict:

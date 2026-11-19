@@ -5,7 +5,7 @@ from urllib.error import HTTPError
 import pytest
 from pyproj import Transformer
 
-from pipeline import cycling
+from pipeline import arcgis, cycling
 from pipeline import cycling_infrastructure as infrastructure
 
 
@@ -130,7 +130,7 @@ def test_arcgis_request_retries_timeout(monkeypatch):
         return BytesIO(b'{"features":[]}')
 
     monkeypatch.setattr(cycling, "urlopen", open_request)
-    monkeypatch.setattr(cycling.time, "sleep", lambda _: None)
+    monkeypatch.setattr(arcgis.time, "sleep", lambda _: None)
     assert cycling.arcgis_json("https://example.test/query") == {"features": []}
     assert attempts == [15, 15, 15]
 
@@ -143,7 +143,7 @@ def test_arcgis_does_not_retry_http_not_found(monkeypatch):
         pytest.fail("Unexpected retry for HTTP 404")
 
     monkeypatch.setattr(cycling, "urlopen", open_request)
-    monkeypatch.setattr(cycling.time, "sleep", unexpected_retry)
+    monkeypatch.setattr(arcgis.time, "sleep", unexpected_retry)
     with pytest.raises(HTTPError, match="404"):
         cycling.arcgis_json("https://example.test/query")
 
