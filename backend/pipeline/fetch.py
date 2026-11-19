@@ -22,6 +22,7 @@ import osmnx as ox
 import requests
 from shapely.geometry import mapping, shape
 
+from pipeline.arcgis import fetch_json
 from safepath.config import RAW_DIR, STUDY_AREA_PATH, UTM_EPSG
 
 USER_AGENT = "SafePath/0.1 (University of Waterloo Futures Lab research project)"
@@ -148,21 +149,19 @@ out geom tags;
 
 
 def _fetch_arcgis_page(url: str, params: dict) -> dict:
-    last = None
-    for attempt in range(6):
-        try:
-            r = requests.get(url, params=params, headers={"User-Agent": USER_AGENT}, timeout=120)
-            r.raise_for_status()
-            page = r.json()
-            if "error" in page:
-                raise RuntimeError(page["error"])
-            return page
-        except Exception as exc:  # noqa: BLE001 — ArcGIS sometimes returns transient partial data
-            last = exc
-            wait = 5 * 2 ** attempt
-            print(f"  ArcGIS {url} failed ({type(exc).__name__}: {str(exc)[:120]}); retry in {wait}s")
-            time.sleep(wait)
-    raise RuntimeError(f"All ArcGIS attempts failed: {last}")
+    def load() -> dict:
+        response = requests.get(url, params=params, headers={"User-Agent": USER_AGENT}, timeout=120)
+        response.raise_for_status()
+        return response.json()
+
+    def report_retry(url: str, exc: Exception, wait: int) -> None:
+        print(f"  ArcGIS {url} failed ({type(exc).__name__}: {str(exc)[:120]}); retry in {wait}s")
+
+    try:
+        return fetch_json(url, load, error=RuntimeError, delays=(5, 10, 20, 40, 80, 160),
+                          retryable=lambda _: True, report_retry=report_retry)
+    except Exception as exc:
+        raise RuntimeError(f"All ArcGIS attempts failed: {exc}") from exc
 
 
 def fetch_kitchener_streetlights():
