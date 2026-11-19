@@ -34,8 +34,9 @@ def test_check_layer_reads_only_metadata(monkeypatch):
     ({**LAYER, "maxRecordCount": 0}, "record limit"),
 ])
 def test_check_layer_rejects_invalid_metadata(monkeypatch, payload, message):
+    monkeypatch.setattr(cycling.time, "sleep", lambda _: None)
     monkeypatch.setattr(cycling, "urlopen", lambda *a, **kw: io.BytesIO(json.dumps(payload).encode()))
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises((OSError, ValueError), match=message):
         cycling.check_layer("https://example.test/FeatureServer/0", {"AADT"})
 
 

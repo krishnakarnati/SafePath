@@ -2,6 +2,10 @@
 
 import json
 import logging
+import time
+from http.client import IncompleteRead
+from urllib.error import HTTPError
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 LAYERS = {
@@ -25,13 +29,32 @@ LAYERS = {
 logger = logging.getLogger(__name__)
 
 
-def check_layer(url: str, required_fields: set[str]) -> dict:
-    request = Request(f"{url}?f=json", headers={"User-Agent": "SafePath cycling metadata check"})
-    with urlopen(request, timeout=15) as response:
-        metadata = json.load(response)
+def arcgis_json(url: str, **params) -> dict:
+    request = Request(f"{url}?{urlencode({'f': 'json', **params})}",
+                      headers={"User-Agent": "SafePath cycling data pipeline"})
+    for attempt in range(3):
+        try:
+            with urlopen(request, timeout=15) as response:
+                payload = json.load(response)
+            if not isinstance(payload, dict):
+                raise ValueError("Invalid ArcGIS JSON object")
+            if "error" in payload:
+                error = payload["error"]
+                if isinstance(error, dict) and error.get("code") in (429, 500, 502, 503, 504):
+                    raise OSError(f"ArcGIS returned an error: {error}")
+                raise ValueError(f"ArcGIS returned an error: {error}")
+            return payload
+        except (OSError, IncompleteRead, json.JSONDecodeError, UnicodeError) as exc:
+            if attempt == 2 or (isinstance(exc, HTTPError) and exc.code < 500 and exc.code != 429):
+                if isinstance(exc, IncompleteRead):
+                    raise OSError("Incomplete ArcGIS HTTP response") from exc
+                raise
+            logger.warning("ArcGIS request failed (%s). Retrying %s", exc, url)
+            time.sleep(2 ** attempt)
 
-    if not isinstance(metadata, dict) or "error" in metadata:
-        raise ValueError("Invalid ArcGIS layer metadata or ArcGIS returned an error")
+
+def check_layer(url: str, required_fields: set[str]) -> dict:
+    metadata = arcgis_json(url)
     if metadata.get("geometryType") != "esriGeometryPolyline":
         raise ValueError("Expected a polyline layer")
     fields = metadata.get("fields")

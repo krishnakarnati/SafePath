@@ -1,6 +1,6 @@
 # Cycling data foundation
 
-Step 1 adds storage and a metadata check for Waterloo and Kitchener. The metadata command requests only ArcGIS layer descriptions.
+Step 1 adds storage and an ArcGIS metadata check. Step 2A adds a local GeoJSON pilot for the Waterloo and Kitchener cycling infrastructure layers.
 
 ## Existing architecture
 
@@ -20,7 +20,7 @@ All municipal sources expose layer 0, ArcGIS polyline geometry, an integer `OBJE
 | [Kitchener Cycling Infrastructure](https://services1.arcgis.com/qAo1OsXi67t7XgmS/ArcGIS/rest/services/Cycling_Infrastructure/FeatureServer/0?f=pjson) | EPSG:26917 / 2,000 | `ACTIVETRANSPORTID`, `CATEGORY`, `SUBCATEGORY`, `FEATURE_TYPE`, `STATUS`, `ROADSEGMENTID`, `ROADSEGMENT_SIDE`, `UPDATE_DATE`. The service describes bicycle lanes, signed bicycle routes and pathways. |
 | [Kitchener Traffic Volumes](https://services1.arcgis.com/qAo1OsXi67t7XgmS/ArcGIS/rest/services/Traffic_Volumes/FeatureServer/0?f=pjson) | EPSG:26917 / 2,000 | Integer `AADT` (annual average daily traffic), text `AADT_YEAR`, `ROADSEGMENTID`, `CARTO_CLASS`, `FLOW_DIRECTION`, `SOURCE` and `SOURCE_DATE`. Retain the original year and direction semantics. |
 
-For Step 2, query an explicit Kitchener–Waterloo boundary. First obtain the matching object IDs, then fetch bounded batches by ID. Check transfer-limit flags and reconcile all returned IDs before publishing an import. Keep the Esri JSON feature and source CRS, and transform all line parts into a WGS 84 MultiLineString for storage. Use a projected CRS for distance and overlap checks. [Esri layer query documentation](https://developers.arcgis.com/rest/services-reference/enterprise/query-feature-service-layer/)
+For the pilot, query the two municipal layers as published. First obtain the object IDs, then fetch bounded batches by ID. The fetcher checks transfer-limit flags and reconciles all returned IDs before publishing the local export. A future database import can retain the Esri JSON feature and source CRS and promote single lines to MultiLineString. Use a projected CRS for distance and overlap checks. [Esri layer query documentation](https://developers.arcgis.com/rest/services-reference/enterprise/query-feature-service-layer/)
 
 Use OSMnx with `network_type="bike"`, `simplify=False` and `retain_all=True` as the starting point for the directed cycling network. Validate the filter and direction handling against local access, one-way and bicycle contraflow examples. Preserve OSM node and way IDs and extend the way tag list for bicycle access and infrastructure, including applicable `cycleway:*` and `oneway:bicycle` keys. Use `highway` for OSM road classification. Signed route relations may require an explicit OSM relation query if the street graph lacks route membership. [OSMnx user reference](https://osmnx.readthedocs.io/en/stable/user-reference.html)
 
@@ -76,4 +76,17 @@ order by tablename;
 
 Expect five tables with row security enabled. The repository uses forward migrations. If rollback is needed, use a reviewed forward migration after confirming whether cycling records need to be retained.
 
-Step 2 can use these tables, source URLs and metadata checks to build the first small, validated imports. The ingestion transaction, source identity checks, OSM extraction and feature matching are Step 2 work.
+## Local infrastructure pilot
+
+From the repository root in PowerShell:
+
+```powershell
+Set-Location backend
+uv run --locked python -m pipeline.cycling_infrastructure --max-records 30 --page-size 10
+```
+
+The record limit is per municipality. The pilot chooses the lowest ArcGIS object IDs in each layer, so it is reproducible against an unchanged publication and may miss uncommon categories. The default export is `backend/data/processed/cycling_infrastructure_pilot.geojson` from the repository root. The directory is Git-ignored. Use `--output` to select a different local path.
+
+Each exported feature preserves the municipal asset ID, the layer-scoped ArcGIS object ID, all raw attributes, the original category and lifecycle/status. The exporter maps known labels, retains unknown labels as `unknown`, and includes any status when its geometry is valid. Kitchener's `SUBCATEGORY` describes the facility while `FEATURE_TYPE` describes the structure or link. Waterloo's published `Signed Route with Mixed Traffi` is retained verbatim. Separation labels are preserved as a category without assigning a physical protection flag.
+
+Each feature page identifies the response CRS. The exporter converts its line parts to WGS 84 in longitude/latitude order and checks each vertex against broad regional bounds. Geometry failures are logged with the source and ArcGIS ID. The per-city summary reports fetched, valid, invalid and normalized counts. The export is replaced only after both sources have returned complete fetch responses. Municipal asset ID uniqueness and durability still need checking across the full layers before database insertion.
