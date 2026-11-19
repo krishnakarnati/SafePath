@@ -90,6 +90,8 @@ export interface ConfigResponse {
   attribution: string[]
   /** A police station or hospital this close (metres) counts as near a route. Missing from older backends. */
   help_near_m?: number
+  /** Spoken requests (POST /ask). Missing from older backends. */
+  ask?: { enabled: boolean; max_seconds: number }
 }
 
 // ---------------------------------------------------------------------------
@@ -229,6 +231,34 @@ export interface BusinessesLayerResponse {
 export interface HelpLayerResponse {
   places: Business[]
   time: IsoDateTime
+}
+
+// ---------------------------------------------------------------------------
+// Spoken requests
+// ---------------------------------------------------------------------------
+
+/** A recording (base64, with its MediaRecorder type) or, e.g. for tests, text. */
+export type AskRequest = { session_id: string } & ({ audio: string; audio_type: string } | { text: string })
+
+/** A place named in a request: the person's location, their home, or something to search for. */
+export type AskPlace = { kind: 'current_location' } | { kind: 'home' } | { kind: 'place'; query: string }
+
+/** The planner fields read from a request. Anything not mentioned is null or empty. */
+export interface AskResponse {
+  /** What the person said, as Gemini heard it ("" if nothing). */
+  heard: string
+  /** `unclear`: about a walk, but nothing the planner can use. */
+  intent: 'walk' | 'other' | 'unclear'
+  /** The person says they are in danger right now. */
+  emergency: boolean
+  origin: AskPlace | null
+  destination: AskPlace | null
+  stops: AskPlace[]
+  /** Toronto wall time, as in the departure picker. */
+  departure: { mode: 'now' } | { mode: 'at'; date: string; time: string } | null
+  /** Only the factors the request asks about, 0–3. */
+  weights: Partial<Weights>
+  route: RouteKind | null
 }
 
 // ---------------------------------------------------------------------------

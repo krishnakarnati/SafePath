@@ -83,6 +83,17 @@ MAX_AVOID_PLACES = 20
 INDOOR_HIGHWAYS = ("corridor",)
 LOCKED_INDOOR_FACTOR = 1000.0
 
+# Spoken requests (#16), heard by Gemini. Off unless GEMINI_API_KEY is set; the key stays on
+# the server. A request costs well under a cent; the caps bound the bill (they reset on restart).
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY") or None
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")  # Gemini 3 or later
+ASK_MAX_CHARS = 200
+ASK_MAX_SECONDS = 15                 # a spoken request; the app stops recording here
+ASK_MAX_AUDIO_BYTES = 1_000_000      # well above 15 s in any format a browser records
+ASK_PER_DEVICE_PER_HOUR = 20
+ASK_PER_DAY = int(os.environ.get("ASK_PER_DAY", "500"))
+ASK_TIMEOUT_S = 10.0
+
 # Floor for the Phase 2 personal multiplier m_u(e) so A*'s heuristic stays admissible.
 PERSONAL_MULTIPLIER_FLOOR = 0.5
 

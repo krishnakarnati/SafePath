@@ -69,6 +69,7 @@ export const mockConfig: ConfigResponse = {
   disclaimer: DISCLAIMER,
   attribution: ATTRIBUTION,
   help_near_m: 250,
+  ask: { enabled: true, max_seconds: 15 },
 }
 
 /** All mock POIs with `open` evaluated at `at`. */

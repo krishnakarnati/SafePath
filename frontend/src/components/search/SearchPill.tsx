@@ -3,6 +3,8 @@ import type { Bounds, LatLng } from '../../api/types'
 import { useMapsAvailable } from '../../lib/mapsAvailable'
 import type { PlaceValue } from '../../lib/places'
 import { Logo } from '../layout/Logo'
+import { iconButton } from '../ui/buttons'
+import { Icon } from '../ui/Icon'
 import { PlaceSearch, PlaceSearchUnavailable } from './PlaceSearch'
 
 interface SearchPillProps {
@@ -11,12 +13,14 @@ interface SearchPillProps {
   biasCenter: LatLng
   bounds: Bounds | null
   menu: ReactNode
+  /** Starts a spoken request; absent when the server can't read them or there's no microphone. */
+  onAsk?: () => void
 }
 
 const PILL_INPUT = 'h-12 w-full bg-transparent text-base text-fg placeholder:text-muted focus:outline-none'
 
-/** Idle state: one search pill ("Where to?") with the SafePath mark and the ⋯ menu. */
-export function SearchPill({ value, onChange, biasCenter, bounds, menu }: SearchPillProps) {
+/** Idle state: one search pill ("Where to?") with the SafePath mark, the microphone and the ⋯ menu. */
+export function SearchPill({ value, onChange, biasCenter, bounds, menu, onAsk }: SearchPillProps) {
   const mapsAvailable = useMapsAvailable()
   return (
     <div className="pointer-events-auto flex h-12 items-center gap-2 rounded-full bg-surface pr-0.5 pl-2.5 shadow-float">
@@ -41,6 +45,17 @@ export function SearchPill({ value, onChange, biasCenter, bounds, menu }: Search
           />
         )}
       </div>
+      {onAsk && (
+        <button
+          type="button"
+          className={`${iconButton} text-accent-strong`}
+          aria-label="Say where you’re going"
+          title="Say where you’re going"
+          onClick={onAsk}
+        >
+          <Icon name="mic" size={20} />
+        </button>
+      )}
       {menu}
     </div>
   )
