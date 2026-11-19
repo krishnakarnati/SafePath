@@ -534,7 +534,7 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
             break
         try:
             if blocked[hops].any():
-                path = shortest_path(store, start, end, np.where(blocked, np.inf, store.length))
+                path, _ = shortest_path(store, start, end, np.where(blocked, np.inf, store.length))
                 hops = np.array([i for i, _ in _path_segments(store, path)], dtype=int)
             avoided_legs.append(hops)
         except OutsideStudyArea:
