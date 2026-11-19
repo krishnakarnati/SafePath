@@ -3,7 +3,9 @@ from datetime import datetime
 import pytest
 
 from safepath import opening_hours as oh
+from safepath import router
 from safepath.config import TZ
+from .conftest import make_store
 
 
 def is_open(value, y, mo, d, h, mi=0):
@@ -46,9 +48,12 @@ def test_closes_at_and_hex_roundtrip():
 @pytest.mark.parametrize("value,when,expected", [
     ("Mo-Fr 09:00-17:00; PH off", (2026, 1, 1, 12), False),
     ("Mo-Fr 09:00-17:00; PH off", (2026, 5, 18, 12), False),
-    ("Mo-Su 09:00-17:00, PH 12:00-14:00", (2026, 11, 11, 12, 30), True),
-    ("Mo-Su 09:00-17:00, PH 12:00-14:00", (2026, 11, 11, 11), True),
-    ("Mo-Su 09:00-17:00, PH 12:00-14:00", (2026, 11, 12, 12, 30), True),
+    ("Mo-Su 09:00-17:00, PH 12:00-14:00", (2026, 1, 1, 12, 30), True),
+    ("Mo-Su 09:00-17:00, PH 12:00-14:00", (2026, 1, 1, 11), False),
+    ("Mo-Su 09:00-17:00, PH 12:00-14:00", (2026, 5, 18, 12, 30), True),
+    ("Mo-Su 09:00-17:00, PH 12:00-14:00", (2028, 7, 1, 12, 30), True),
+    ("Mo-Su 09:00-17:00, PH 12:00-14:00", (2028, 7, 3, 12, 30), True),
+    ("Mo-Su 09:00-17:00, PH 12:00-14:00", (2028, 6, 30, 12, 30), True),
 ])
 def test_ontario_public_holiday_rules(value, when, expected):
     at = datetime(*when, tzinfo=TZ)
@@ -56,9 +61,42 @@ def test_ontario_public_holiday_rules(value, when, expected):
 
 
 def test_ontario_holiday_dates():
-    assert oh.is_public_holiday(datetime(2026, 1, 1, tzinfo=TZ))
-    assert oh.is_public_holiday(datetime(2026, 2, 16, tzinfo=TZ))
-    assert oh.is_public_holiday(datetime(2026, 4, 3, tzinfo=TZ))
-    assert oh.is_public_holiday(datetime(2026, 5, 18, tzinfo=TZ))
-    assert oh.is_public_holiday(datetime(2026, 12, 25, tzinfo=TZ))
-    assert not oh.is_public_holiday(datetime(2026, 11, 12, tzinfo=TZ))
+    for holiday in ((2026, 1, 1), (2026, 2, 16), (2026, 4, 3), (2026, 5, 18),
+                    (2026, 12, 25), (2028, 7, 1), (2028, 7, 3)):
+        assert oh.is_public_holiday(datetime(*holiday, tzinfo=TZ))
+    for regular in ((2026, 5, 24), (2026, 5, 25), (2028, 6, 30), (2028, 7, 2),
+                    (2026, 11, 11), (2026, 11, 12)):
+        assert not oh.is_public_holiday(datetime(*regular, tzinfo=TZ))
+
+
+def test_holiday_closing_time_uses_ph_override():
+    hours = "Mo-Su 09:00-17:00, PH 12:00-14:00"
+    holiday = datetime(2026, 1, 1, 12, 30, tzinfo=TZ)
+    regular = datetime(2026, 1, 2, 12, 30, tzinfo=TZ)
+
+    assert oh.closes_at_at(hours, holiday) == "14:00"
+    assert oh.closes_at_at(hours, regular) == "17:00"
+
+
+def test_api_holiday_opening_hours(client, monkeypatch):
+    """Ensure holiday-specific closing time is reported for holiday-open POIs."""
+    monkeypatch.setattr(router, "current_time", datetime(2026, 1, 1, 12, 30, tzinfo=TZ))
+    store = make_store(opening_hours="Mo-Su 09:00-17:00, PH 12:00-14:00")
+    assert client.get(f"/api/poi/{store.id}").json["closing_time"] == "14:00"
+
+    monkeypatch.setattr(router, "current_time", datetime(2026, 1, 2, 12, 30, tzinfo=TZ))
+    assert client.get(f"/api/poi/{store.id}").json["closing_time"] == "17:00"
+
+
+def test_business_layer_reports_holiday_close_time():
+    store = make_store()
+    hours = "Mo-Su 09:00-17:00, PH 12:00-14:00"
+    store.pois[0]["opening_hours"] = hours
+    store.poi_slots[0] = oh.parse(hours)
+    store.poi_hours_known[0] = True
+
+    business = next(b for b in router.businesses_at(store, datetime(2026, 1, 1, 12, 30, tzinfo=TZ))
+                    if b["id"] == "node/0")
+
+    assert business["open"] is True
+    assert business["closes_at"] == "14:00"

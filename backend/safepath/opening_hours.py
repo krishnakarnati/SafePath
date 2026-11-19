@@ -172,13 +172,13 @@ def _nth_weekday(year: int, month: int, weekday: int, nth: int) -> date:
     return first + timedelta(days=offset + 7 * (nth - 1))
 
 
-def _observed_fixed_holiday(year: int, month: int, day: int) -> date:
+def _observed_fixed_holiday(year: int, month: int, day: int) -> tuple[date, ...]:
     holiday = date(year, month, day)
     if holiday.weekday() == 5:
-        return holiday - timedelta(days=1)
+        return holiday, holiday + timedelta(days=2)
     if holiday.weekday() == 6:
-        return holiday + timedelta(days=1)
-    return holiday
+        return holiday, holiday + timedelta(days=1)
+    return (holiday,)
 
 
 @lru_cache(maxsize=256)
@@ -192,9 +192,9 @@ def ontario_public_holidays(year: int) -> tuple[date, ...]:
         date(year, 12, 25),
         date(year, 12, 26),
         _nth_weekday(year, 8, 0, 1),
-        _observed_fixed_holiday(year, 5, 24),
-        _observed_fixed_holiday(year, 7, 1),
     }
+    for month, day in ((1, 1), (7, 1), (12, 25), (12, 26)):
+        holidays.update(_observed_fixed_holiday(year, month, day))
 
     # Victoria Day: the Monday preceding 25 May.
     may24 = date(year, 5, 24)
@@ -265,3 +265,17 @@ def is_open_at(value: str | None, when: datetime) -> bool | None:
                     if start <= minute < end:
                         is_open = True
     return is_open
+
+
+def closes_at_at(value: str | None, when: datetime) -> str | None:
+    """Return the next local closing time, honoring public-holiday overrides."""
+    if is_open_at(value, when) is not True:
+        return None
+    local_floor = when.replace(minute=(when.minute // SLOT_MINUTES) * SLOT_MINUTES,
+                               second=0, microsecond=0)
+    floor_utc = local_floor.astimezone(UTC)
+    for k in range(1, SLOTS_PER_DAY + 1):
+        candidate = (floor_utc + timedelta(minutes=SLOT_MINUTES * k)).astimezone(when.tzinfo)
+        if is_open_at(value, candidate) is not True:
+            return candidate.strftime("%H:%M")
+    return None
