@@ -41,3 +41,24 @@ def test_closes_at_and_hex_roundtrip():
     slot = oh.slot_of(datetime(2026, 11, 13, 23, 0, tzinfo=TZ))
     assert oh.closes_at(week, slot) == "02:00"
     assert (oh.from_hex(oh.to_hex(week)) == week).all()
+
+
+@pytest.mark.parametrize("value,when,expected", [
+    ("Mo-Fr 09:00-17:00; PH off", (2026, 1, 1, 12), False),
+    ("Mo-Fr 09:00-17:00; PH off", (2026, 5, 18, 12), False),
+    ("Mo-Su 09:00-17:00, PH 12:00-14:00", (2026, 11, 11, 12, 30), True),
+    ("Mo-Su 09:00-17:00, PH 12:00-14:00", (2026, 11, 11, 11), True),
+    ("Mo-Su 09:00-17:00, PH 12:00-14:00", (2026, 11, 12, 12, 30), True),
+])
+def test_ontario_public_holiday_rules(value, when, expected):
+    at = datetime(*when, tzinfo=TZ)
+    assert oh.is_open_at(value, at) is expected
+
+
+def test_ontario_holiday_dates():
+    assert oh.is_public_holiday(datetime(2026, 1, 1, tzinfo=TZ))
+    assert oh.is_public_holiday(datetime(2026, 2, 16, tzinfo=TZ))
+    assert oh.is_public_holiday(datetime(2026, 4, 3, tzinfo=TZ))
+    assert oh.is_public_holiday(datetime(2026, 5, 18, tzinfo=TZ))
+    assert oh.is_public_holiday(datetime(2026, 12, 25, tzinfo=TZ))
+    assert not oh.is_public_holiday(datetime(2026, 11, 12, tzinfo=TZ))

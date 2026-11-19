@@ -16,7 +16,8 @@ are ignored (we model a regular week).
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import date, datetime, timedelta
+from functools import lru_cache
 
 import numpy as np
 
@@ -39,6 +40,7 @@ _TIME_RANGE = re.compile(r"^(\d{1,2}):(\d{2})\s*(?:-\s*(\d{1,2}):(\d{2})|(\+))$"
 _ADDITIONAL_RULE = re.compile(rf"(?:(?<=\d)|(?<=\+)|(?<=off)|(?<=closed)),\s*(?={_DAY_TOKEN}\b)")
 
 
+@lru_cache(maxsize=4096)
 def parse(value: str | None) -> np.ndarray | None:
     if not value:
         return None
@@ -162,3 +164,104 @@ def to_hex(week: np.ndarray) -> str:
 
 def from_hex(value: str) -> np.ndarray:
     return np.unpackbits(np.frombuffer(bytes.fromhex(value), dtype=np.uint8))[:SLOTS_PER_WEEK].astype(bool)
+
+
+def _nth_weekday(year: int, month: int, weekday: int, nth: int) -> date:
+    first = date(year, month, 1)
+    offset = (weekday - first.weekday()) % 7
+    return first + timedelta(days=offset + 7 * (nth - 1))
+
+
+def _observed_fixed_holiday(year: int, month: int, day: int) -> date:
+    holiday = date(year, month, day)
+    if holiday.weekday() == 5:
+        return holiday - timedelta(days=1)
+    if holiday.weekday() == 6:
+        return holiday + timedelta(days=1)
+    return holiday
+
+
+@lru_cache(maxsize=256)
+def ontario_public_holidays(year: int) -> tuple[date, ...]:
+    """Ontario statutory and widely observed public holidays used by OSM ``PH`` rules."""
+    holidays = {
+        date(year, 1, 1),
+        _nth_weekday(year, 2, 0, 3),
+        _nth_weekday(year, 9, 0, 1),
+        _nth_weekday(year, 10, 0, 2),
+        date(year, 12, 25),
+        date(year, 12, 26),
+        _nth_weekday(year, 8, 0, 1),
+        _observed_fixed_holiday(year, 5, 24),
+        _observed_fixed_holiday(year, 7, 1),
+    }
+
+    # Victoria Day: the Monday preceding 25 May.
+    may24 = date(year, 5, 24)
+    holidays.add(may24 - timedelta(days=may24.weekday()))
+
+    # Good Friday.
+    a = year % 19
+    b = year // 100
+    c = year % 100
+    d = b // 4
+    e = b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i = c // 4
+    k = c % 4
+    lambd = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * lambd) // 451
+    month = (h + lambd - 7 * m + 114) // 31
+    day = (h + lambd - 7 * m + 114) % 31 + 1
+    easter_sunday = date(year, month, day)
+    holidays.add(easter_sunday - timedelta(days=2))
+    return tuple(sorted(holidays))
+
+
+def is_public_holiday(when: datetime) -> bool:
+    return when.date() in ontario_public_holidays(when.year)
+
+
+@lru_cache(maxsize=8192)
+def is_open_at(value: str | None, when: datetime) -> bool | None:
+    """Evaluate one OSM opening-hours value for a real date, including ``PH`` rules."""
+    week = parse(value)
+    if week is None:
+        return None
+
+    is_open = bool(week[slot_of(when)])
+    if "PH" not in (value or "") or not is_public_holiday(when):
+        return is_open
+
+    minute = when.hour * 60 + when.minute
+    for group in (g.strip() for g in (value or "").split(";")):
+        for rule in _ADDITIONAL_RULE.split(group):
+            m = _DAY_SELECTOR.match(rule.strip())
+            if not m:
+                continue
+            selector = m.group(1)
+            if "PH" not in selector:
+                continue
+            rest = rule[m.end():].strip().lower()
+            if rest in ("off", "closed"):
+                is_open = False
+            elif rest in ("24/7", "00:00-24:00"):
+                is_open = True
+            else:
+                is_open = False
+                for span in rest.split(","):
+                    t = _TIME_RANGE.match(span.strip())
+                    if not t:
+                        continue
+                    start = int(t.group(1)) * 60 + int(t.group(2))
+                    if t.group(5):
+                        end = start + OPEN_END_MINUTES
+                    else:
+                        end = int(t.group(3)) * 60 + int(t.group(4))
+                        if end <= start:
+                            end += 24 * 60
+                    if start <= minute < end:
+                        is_open = True
+    return is_open
