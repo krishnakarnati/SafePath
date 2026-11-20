@@ -17,17 +17,25 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
-from . import feedback, router
+from . import ask, feedback, router
+from .buddy import BuddyService
+from .buddy import create_router as create_buddy_router
 from .config import (
+    ASK_MAX_AUDIO_BYTES,
+    ASK_MAX_CHARS,
+    ASK_MAX_SECONDS,
     ATTRIBUTION,
+    AVOID_CLEARANCE_M,
+    AVOID_RADIUS_M,
     CITY_LAT,
     CITY_LNG,
     CORS_ORIGINS,
     DISCLAIMER,
     FACTOR_KEYS,
     FACTORS,
+    MAX_AVOID_PLACES,
     REPORT_CATEGORIES,
     STUDY_TRIPS_PATH,
     THRESHOLDS,
@@ -56,6 +64,7 @@ class RouteRequest(BaseModel):
     origin: LatLng
     destination: LatLng
     waypoints: list[LatLng] = Field(default_factory=list, max_length=5)
+    avoid_places: list[LatLng] = Field(default_factory=list, max_length=MAX_AVOID_PLACES)
     departure_time: datetime | None = None
     weights: Weights = Weights()
 
@@ -86,9 +95,24 @@ class StudyResponse(BaseModel):
     request_id: str | None = Field(None, max_length=64)
 
 
+class AskRequest(BaseModel):
+    """A spoken request (base64 `audio` and its MediaRecorder type) or, e.g. for tests, `text`."""
+    audio: str | None = Field(None, max_length=ASK_MAX_AUDIO_BYTES * 4 // 3 + 4)
+    audio_type: str = Field("", max_length=64)
+    text: str | None = Field(None, min_length=1, max_length=ASK_MAX_CHARS)
+    session_id: str = Field(min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def one_request(self):
+        if (self.audio is None) == (self.text is None):
+            raise ValueError("Send either audio or text")
+        return self
+
+
 class State:
     store: FeatureStore
     feedback: feedback.LocalStore | feedback.PostgresStore
+    segment_id_mappings: dict[str, list[str]] = {}
     cache = router.RouteCache()
     reports_loaded_at = 0.0
     lighting_payload: dict | None = None
@@ -102,7 +126,8 @@ def refresh_reports(force: bool = False):
         return
     try:
         night, day = feedback.report_penalties(
-            state.feedback.segment_reports(), state.store.seg_index, len(state.store.seg_id))
+            state.feedback.segment_reports(), state.store.seg_index, len(state.store.seg_id),
+            segment_mappings=state.segment_id_mappings)
         state.store.report_penalty_night, state.store.report_penalty_day = night, day
     except Exception:  # noqa: BLE001 — reports are a bonus factor; routing must keep working
         log.exception("could not refresh segment reports")
@@ -112,14 +137,17 @@ def refresh_reports(force: bool = False):
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     state.store = load()
+    state.buddies = BuddyService(state.store)
     state.lighting_payload = None
     state.feedback = feedback.open_store()
+    state.segment_id_mappings = state.feedback.segment_id_mappings()
     refresh_reports(force=True)
     log.info("feature store loaded: %s", state.store.meta["counts"])
     yield
 
 
 app = FastAPI(title="SafePath API", version="0.1.0", lifespan=lifespan)
+app.include_router(create_buddy_router(lambda: state.buddies, refresh_reports))
 app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_methods=["GET", "POST"],
                    allow_headers=["*"])
 app.add_middleware(GZipMiddleware, minimum_size=2000)
@@ -136,12 +164,15 @@ def health():
 def get_config():
     return {
         "factors": [f.__dict__ for f in FACTORS],
+        "avoidance": {"radius_m": AVOID_RADIUS_M, "clearance_m": AVOID_CLEARANCE_M, "max_places": MAX_AVOID_PLACES},
         "report_categories": [{"key": k, "label": label} for k, label in REPORT_CATEGORIES],
         "study_area": state.store.study_area,
         "bounds": state.store.bounds,
         "center": {"lat": CITY_LAT, "lng": CITY_LNG},
         "disclaimer": DISCLAIMER,
         "attribution": ATTRIBUTION,
+        "help_near_m": THRESHOLDS.help_near_m,
+        "ask": {"enabled": ask.enabled(), "max_seconds": ASK_MAX_SECONDS},
     }
 
 
@@ -152,7 +183,8 @@ def post_route(req: RouteRequest):
     try:
         result = router.plan(state.store, (req.origin.lat, req.origin.lng),
                              (req.destination.lat, req.destination.lng), req.departure_time, weights,
-                             [(p.lat, p.lng) for p in req.waypoints])
+                             [(p.lat, p.lng) for p in req.waypoints],
+                             [(p.lat, p.lng) for p in req.avoid_places])
     except router.OutsideStudyArea as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     state.cache.put(result["request_id"], {
@@ -163,6 +195,15 @@ def post_route(req: RouteRequest):
                    for r in result["routes"]},
     })
     return result
+
+
+@app.post("/ask")
+def post_ask(body: AskRequest):
+    """A spoken request turned into planner fields (#16). It is never stored or logged."""
+    try:
+        return ask.interpret(body.session_id, text=body.text, audio=body.audio, audio_type=body.audio_type)
+    except ask.AskError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from None
 
 
 @app.get("/layers/lighting")
@@ -182,6 +223,12 @@ def businesses_layer(time_: datetime | None = Query(None, alias="time")):
     when = router.local_time(time_)
     return {"time": when.isoformat(timespec="seconds"),
             "businesses": router.businesses_at(state.store, when)}
+
+
+@app.get("/layers/help")
+def help_layer(time_: datetime | None = Query(None, alias="time")):
+    when = router.local_time(time_)
+    return {"time": when.isoformat(timespec="seconds"), "places": router.help_places(state.store, when)}
 
 
 @app.post("/feedback/route", status_code=201)

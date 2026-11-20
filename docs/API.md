@@ -33,9 +33,14 @@ Segment cost: `length × (1 + Σ w_i · p_i(e,t)) × m_u(e)`; `m_u` is 1 in Phas
   "bounds": { "south": 43.33, "west": -80.63, "north": 43.53, "east": -80.25 },
   "center": { "lat": 43.4643, "lng": -80.5204 },
   "disclaimer": "SafePath estimates how comfortable a walk is likely to feel. It does not guarantee safety.",
-  "attribution": ["© OpenStreetMap contributors", "Streetlights: City of Kitchener Open Data"]
+  "attribution": ["© OpenStreetMap contributors", "Streetlights: City of Kitchener Open Data"],
+  "help_near_m": 250,
+  "ask": { "enabled": true, "max_seconds": 15 }
 }
 ```
+
+`help_near_m`: a police station or hospital this close (metres) counts as near a route (see
+`help_places`); the `police` factor's penalty is 0 within it.
 
 Report categories (environment/experience, never *who* is there):
 `poor_lighting`, `few_people`, `harassment_experienced`, `sidewalk_problem`, `winter_conditions`, `other`.
@@ -144,7 +149,8 @@ say "same as fastest".
       "penalties": { "lighting": 0.0, "businesses": 0.2, "police": 1.0, "bars": 0.0 }
     }
   ],
-  "businesses": [ Business ]
+  "businesses": [ Business ],
+  "help_places": [ Business ]
 }
 ```
 
@@ -177,6 +183,53 @@ a route's `businesses` lists only places open when you pass them. Only OSM and f
 no Google Places content is ever returned by this API. The frontend fetches Places details live
 when a user taps a business (search by name near `lat/lng`).
 
+## `POST /ask`
+
+A spoken request ("Get me home, avoid the bar strip") that Gemini hears and reads into planner fields
+(#16). Available when `/config` says `ask.enabled` (the server has `GEMINI_API_KEY`). The app records
+up to `max_seconds`, stopping after a pause.
+
+```json
+{ "audio": "<base64>", "audio_type": "audio/webm;codecs=opus", "session_id": "anon-uuid" }
+```
+
+`audio_type` is what `MediaRecorder` reports: WebM, OGG, MP4/M4A (Safari), AAC, MP3 or WAV, at most
+1 MB. Instead of `audio`, `text` (1–200 characters) can be sent, e.g. for tests. Response:
+
+```json
+{
+  "heard": "Get me home, avoid the bar strip",
+  "intent": "walk",
+  "emergency": false,
+  "origin": null,
+  "destination": { "kind": "home" },
+  "stops": [],
+  "departure": null,
+  "weights": { "bars": 3 },
+  "route": null
+}
+```
+
+- `heard`: what the person said, as Gemini heard it (at most 200 characters; `""` if no one spoke). The
+  app shows it so people can tell when they were misheard.
+- `intent`: `walk`; `other` (not about a walk, every other field empty); or `unclear` (about a walk, but
+  nothing usable).
+- `emergency`: the person says they are in danger right now. The app then shows "call 911" first,
+  whatever the intent.
+- Places are `{ "kind": "current_location" }`, `{ "kind": "home" }` or `{ "kind": "place", "query": "..." }`,
+  or `null` when not named. The app looks up `query` with Google Places; home lives only on the device,
+  so the server never sees where it is. At most 5 `stops`.
+- `departure`: `{ "mode": "now" }`, `{ "mode": "at", "date": "2026-11-13", "time": "23:00" }` (Toronto wall
+  time, within the next 7 days) or `null`.
+- `weights`: only the factors the request asks about, 0–3. The app applies them to this trip only.
+- `route`: `fastest`, `balanced`, `comfort` or `null`.
+
+The model fills a fixed JSON schema and the server checks every field; apart from `heard`, the app
+never shows model text. Recordings and text are never stored or logged. A request in an unsupported
+format, too large or not base64 is refused (`422`) before Gemini and without counting toward the limits. Limits: 20 requests per `session_id` per hour and
+`ASK_PER_DAY` (default 500) in all per day, reset at midnight and on restart → `429`. Not configured →
+`503`; Gemini unavailable or no usable reply → `502`. Each error has a `detail` to show as is.
+
 ## `GET /layers/lighting`
 
 ```json
@@ -193,6 +246,20 @@ metres around it (the same radius routing uses). Places without poles get no spe
 ## `GET /layers/businesses?time=<iso>`
 
 `{ "businesses": [Business], "time": "<iso>" }` — every POI in the study area with `open` evaluated at `time` (default now).
+
+## `GET /layers/help?time=<iso>`
+
+`{ "places": [Business], "time": "<iso>" }` — police stations (`category: "police"`) and hospitals
+(`"hospital"`) in the service area, with `open` from OSM hours at `time` (default now; usually
+`null`: few list hours, and police front counters are not open 24/7). The places don't depend on
+`time`, so the app fetches them once. Places mis-tagged in OSM or not somewhere to go for help are
+left out (`HELP_EXCLUDE` in `backend/safepath/config.py`), as are any outside the service area.
+This is applied when the API loads the feature store too, so it takes effect without a rebuild.
+The map shows them only when the user turns the layer on.
+
+A route's `help_places` lists the ones within `help_near_m` (`/config`) of it, in the order you pass them, with
+`passes_at` and `distance_m` (metres from the route). The app shows that list only while the
+"Near police or hospital" preference is on.
 
 ## `POST /feedback/route`
 
@@ -239,3 +306,34 @@ reports, decay over time, and are never shown individually.
 ## `GET /health`
 
 `{ "ok": true, "segments": 41234, "pois": 1820, "lamps": 9120, "data_built_at": "..." }`
+
+
+### Personal places to avoid
+
+`POST /route` accepts optional `avoid_places: [{lat, lng}, ...]` (maximum 20).
+These coordinates are request-scoped and are not stored in feedback or account data.
+The fastest route ignores the list. Balanced and comfort exclude every street polyline within
+200 metres of any listed point, with a 1 m numerical margin. This applies to every leg and to
+both the original and snapped start, destination and waypoints. A spatial index checks full
+street geometries; it is built once when the feature store loads and reused without mutating the shared graph.
+
+If a compliant journey is impossible, the response retains fastest and omits the constrained
+options rather than silently violating the buffer. `unavailable_routes` contains `{kind, reason}`
+for each omitted option. `avoidance: {radius_m: 200, clearance_m: 201, places: [...]}` echoes the applied policy and request,
+so clients can detect older backends that ignore avoidance. Successful `routes` remain ordered
+fastest, balanced, comfort. Buffers are measured from the saved coordinate, not a building boundary.
+The frontend keeps the list on this device, independently of account comfort-weight syncing.
+
+
+`GET /config` supplies `avoidance: {radius_m, clearance_m, max_places}`. Routing, map circles,
+mock routing and response validation use this policy; the current defaults are 200 m, a 201 m
+conservative clearance, and 20 places. The constants live in `backend/safepath/config.py`.
+The browser keeps one fallback policy for older configuration responses and offline mocks.
+Saved list labels are user-entered text or "Avoided place", never copied from a search result.
+Legacy unmarked labels are replaced with that generic label on load without losing coordinates.
+
+Building-lock integration follows Enzo's `e7403cb` implementation: actual corridor entry/exit
+times are checked and an all-outdoor route is attempted when retries run out. Personal exclusions
+are applied inside `route_around_buildings`, including its outdoor and weighted indoor fallbacks.
+The building fallback may relax uncertain building access but can never relax a personal exclusion.
+Fastest follows the shared building-access rules while ignoring the personal list.

@@ -4,10 +4,14 @@
  */
 import { env } from '../lib/env'
 import type {
+  AskRequest,
+  AskResponse,
+  AvoidancePolicy,
   BusinessesLayerResponse,
   ConfigResponse,
   CreatedResponse,
   HealthResponse,
+  HelpLayerResponse,
   LightingLayerResponse,
   RouteFeedbackRequest,
   RouteRequest,
@@ -110,12 +114,20 @@ export const api = {
       opts,
     ),
 
-  postRoute: (req: RouteRequest, opts?: RequestOptions) =>
+  postRoute: (req: RouteRequest, policy: AvoidancePolicy, opts?: RequestOptions) =>
     call(
       (m) => m.route(req),
       () => http<RouteResponse>('POST', '/route', req, opts),
       opts,
-    ).then((response) => validateRouteResponse(req, response)),
+    ).then((response) => validateRouteResponse(req, response, policy)),
+
+  /** A spoken request read into planner fields. */
+  postAsk: (body: AskRequest, opts?: RequestOptions) =>
+    call(
+      (m) => m.ask(body),
+      () => http<AskResponse>('POST', '/ask', body, opts),
+      opts,
+    ),
 
   getLightingLayer: (opts?: RequestOptions) =>
     call(
@@ -135,6 +147,15 @@ export const api = {
           undefined,
           opts,
         ),
+      opts,
+    ),
+
+  /** Police stations and hospitals. `time` null = now. */
+  getHelpLayer: (time: string | null, opts?: RequestOptions) =>
+    call(
+      (m) => m.help(time),
+      () =>
+        http<HelpLayerResponse>('GET', time ? `/layers/help?time=${encodeURIComponent(time)}` : '/layers/help', undefined, opts),
       opts,
     ),
 

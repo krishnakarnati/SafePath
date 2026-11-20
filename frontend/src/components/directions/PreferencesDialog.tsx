@@ -1,4 +1,5 @@
 import type { Factor, FactorKey, Weights } from '../../api/types'
+import { FACTOR_TEXT, LEVELS } from '../../lib/factors'
 import { btnPrimary, btnText } from '../ui/buttons'
 import { Dialog } from '../ui/Dialog'
 
@@ -7,22 +8,28 @@ interface PreferencesDialogProps {
   onClose: () => void
   factors: Factor[]
   weights: Weights
-  onChange: (w: Weights) => void
+  /** `chosen`: the factors the person set, even to the value they already had (all of them on Reset). */
+  onChange: (w: Weights, chosen: FactorKey[]) => void
+  /** A spoken request changed some factors for this trip only; Reset clears those too. */
+  tripChanged?: boolean
+  onAvoidPlaces?: () => void
+  avoidCount?: number
   isNight?: boolean
 }
 
-const FRIENDLY: Record<FactorKey, { label: string; hint: string }> = {
-  lighting: { label: 'Well-lit streets', hint: 'Stay near streetlights after dark.' },
-  businesses: { label: 'Open shops & cafés', hint: 'Pass places that are open when you walk.' },
-  police: { label: 'Near police or hospital', hint: 'Stay within a short walk of one.' },
-  bars: { label: 'Avoid late-night bar areas', hint: 'Skip blocks with busy bars at night.' },
-}
-
-const LEVELS = ['Off', 'A little', 'Some', 'A lot']
-
 /** How much each comfort factor matters: four steps (0–3) per factor. */
-export function PreferencesDialog({ open, onClose, factors, weights, onChange, isNight }: PreferencesDialogProps) {
-  const isDefault = factors.every((f) => weights[f.key] === f.default_weight)
+export function PreferencesDialog({
+  open,
+  onClose,
+  factors,
+  weights,
+  onChange,
+  tripChanged = false,
+  isNight,
+  onAvoidPlaces,
+  avoidCount = 0,
+}: PreferencesDialogProps) {
+  const canReset = tripChanged || factors.some((f) => weights[f.key] !== f.default_weight)
   return (
     <Dialog
       open={open}
@@ -32,7 +39,7 @@ export function PreferencesDialog({ open, onClose, factors, weights, onChange, i
     >
       <div className="space-y-5">
         {factors.map((f) => {
-          const friendly = FRIENDLY[f.key] ?? { label: f.label, hint: f.description }
+          const friendly = FACTOR_TEXT[f.key] ?? { label: f.label, hint: f.description }
           const steps = Array.from({ length: f.max - f.min + 1 }, (_, i) => f.min + i)
           return (
             <fieldset key={f.key}>
@@ -55,7 +62,7 @@ export function PreferencesDialog({ open, onClose, factors, weights, onChange, i
                     type="button"
                     role="radio"
                     aria-checked={weights[f.key] === v}
-                    onClick={() => onChange({ ...weights, [f.key]: v })}
+                    onClick={() => onChange({ ...weights, [f.key]: v }, [f.key])}
                     className={`min-h-10 rounded-full px-1 text-[14px] font-medium transition-colors duration-150 ${
                       weights[f.key] === v ? 'bg-surface text-fg shadow-panel' : 'text-muted hover:text-fg'
                     }`}
@@ -67,13 +74,23 @@ export function PreferencesDialog({ open, onClose, factors, weights, onChange, i
             </fieldset>
           )
         })}
+        {onAvoidPlaces && (
+          <button type="button" className={btnText} onClick={onAvoidPlaces}>
+            Places to avoid ({avoidCount})
+          </button>
+        )}
         <p className="text-[13px] text-muted">Your choices stay on this device.</p>
         <div className="flex items-center justify-between">
           <button
             type="button"
             className={`${btnText} -ml-3`}
-            disabled={isDefault}
-            onClick={() => onChange(Object.fromEntries(factors.map((f) => [f.key, f.default_weight])) as Weights)}
+            disabled={!canReset}
+            onClick={() =>
+              onChange(
+                Object.fromEntries(factors.map((f) => [f.key, f.default_weight])) as Weights,
+                factors.map((f) => f.key),
+              )
+            }
           >
             Reset
           </button>

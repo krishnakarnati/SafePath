@@ -19,16 +19,20 @@ import type {
 } from '../api/types'
 import { FACTOR_KEYS } from '../api/types'
 import { haversineM, pathLengthM, toLatLng } from '../lib/geo'
+import { avoidancePolicy } from '../lib/avoidancePolicy'
+import { pathAvoidsPlaces } from '../lib/avoidPlaces'
 import { uuid } from '../lib/session'
 import { toTorontoIso, torontoWeekdayMinutes } from '../lib/time'
 import { ApiError } from '../api/errors'
-import { ATTRIBUTION, DISCLAIMER, SERVICE_BOUNDS, businessesAt, mockConfig } from './data'
+import { ATTRIBUTION, DISCLAIMER, SERVICE_BOUNDS, businessesAt, helpPlacesAt, mockConfig } from './data'
 import { DC_TO_UPTOWN, type Leg } from './geodata'
 import { sunTimes } from './sun'
 import { journeyMetrics } from './metrics'
 
+const AVOIDANCE = avoidancePolicy(mockConfig.avoidance)
 const WALK_MPS = 1.3
 const NEAR_M = 70
+const HELP_NEAR_M = mockConfig.help_near_m ?? 250
 const BALANCED_FACTOR = 0.3
 const LIT_FRACTION: Record<LightingState, number> = { lit: 0.9, partial: 0.45, none: 0 }
 
@@ -103,6 +107,11 @@ function candidatesFor(o: LatLng, d: LatLng): { candidates: Candidate[]; snapped
 }
 
 function distToSegmentM(p: LatLng, a: LngLat, b: LngLat): number {
+  return projectOnSegment(p, a, b).dist
+}
+
+/** Distance from `p` to segment a–b, and how far along it (0–1) the nearest point is. */
+function projectOnSegment(p: LatLng, a: LngLat, b: LngLat): { dist: number; t: number } {
   // Planar approximation is fine at this scale.
   const k = Math.cos((p.lat * Math.PI) / 180) * 111320
   const ax = a[0] * k
@@ -114,7 +123,28 @@ function distToSegmentM(p: LatLng, a: LngLat, b: LngLat): number {
   const vx = bx - ax
   const vy = by - ay
   const t = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / (vx * vx + vy * vy || 1)))
-  return Math.hypot(px - (ax + vx * t), py - (ay + vy * t))
+  return { dist: Math.hypot(px - (ax + vx * t), py - (ay + vy * t)), t }
+}
+
+/** Police stations and hospitals within `help_near_m` of the route, in the order you pass them (like the backend). */
+function helpNear(geometry: LngLat[], departure: Date): Business[] {
+  const found: { along: number; place: Business }[] = []
+  for (const p of helpPlacesAt(departure)) {
+    let walked = 0
+    let best = { dist: Infinity, along: 0 }
+    for (let i = 1; i < geometry.length; i++) {
+      const a = geometry[i - 1]
+      const len = haversineM(toLatLng(a), toLatLng(geometry[i]))
+      const { dist, t } = projectOnSegment(p, a, geometry[i])
+      if (dist < best.dist) best = { dist, along: walked + t * len }
+      walked += len
+    }
+    if (best.dist <= HELP_NEAR_M) {
+      const passes = new Date(departure.getTime() + (best.along / WALK_MPS) * 1000)
+      found.push({ along: best.along, place: { ...p, passes_at: toTorontoIso(passes), distance_m: Math.round(best.dist) } })
+    }
+  }
+  return found.sort((x, y) => x.along - y.along).map((f) => f.place)
 }
 
 interface Scored {
@@ -273,44 +303,58 @@ function mockSingleRoute(req: RouteRequest, exactEndpoints = false, rawParts?: M
   const scored = candidates.map((c) => scoreCandidate(c, scoreWeights, at))
   // "Balanced" trades off comfort more lightly than "comfort" does.
   const halfWeights = Object.fromEntries(FACTOR_KEYS.map((k) => [k, weights[k] * BALANCED_FACTOR])) as Weights
-  const argmin = (f: (s: Scored) => number) => scored.reduce((best, s) => (f(s) < f(best) ? s : best), scored[0])
-  const pick: Record<RouteKind, Scored> = {
-    fastest: argmin((s) => s.length),
-    balanced: argmin((s) => cost(s, halfWeights)),
-    comfort: argmin((s) => cost(s, weights)),
+  const endpointsAllowed = [req.origin, req.destination].every((p) =>
+    pathAvoidsPlaces([[p.lng, p.lat]], req.avoid_places ?? [], AVOIDANCE),
+  )
+  const eligible = scored.filter(
+    (s) =>
+      endpointsAllowed &&
+      pathAvoidsPlaces(s.geometry.length ? s.geometry : [[req.origin.lng, req.origin.lat]], req.avoid_places ?? [], AVOIDANCE),
+  )
+  const argmin = (list: Scored[], f: (s: Scored) => number) =>
+    list.length ? list.reduce((best, s) => (f(s) < f(best) ? s : best), list[0]) : undefined
+  const pick: Partial<Record<RouteKind, Scored>> = {
+    fastest: argmin(scored, (s) => s.length),
+    balanced: argmin(eligible, (s) => cost(s, halfWeights)),
+    comfort: argmin(eligible, (s) => cost(s, weights)),
   }
   const kinds: RouteKind[] = ['fastest', 'balanced', 'comfort']
 
-  const routes: Route[] = kinds.map((kind) => {
-    const s = pick[kind]
-    rawParts?.set(kind, s)
-    return {
-      kind,
-      same_as: kinds.filter((k) => k !== kind && pick[k].key === s.key),
-      geometry: s.geometry.length ? s.geometry : [[req.origin.lng, req.origin.lat]],
-      ...journeyMetrics([s]),
-      open_businesses: s.businesses.filter((b) => b.open === true).length,
-      reason: '',
-      main_streets: mainStreets(s),
-      segments: s.segments,
-      businesses: s.businesses.filter((b) => b.open === true),
-      legs: [
-        {
-          from_index: 0,
-          to_index: 1,
-          segment_start: 0,
-          segment_end: s.segments.length,
-          distance_m: Math.round(s.length * 10) / 10,
-          duration_s: Math.round(s.length / WALK_MPS),
-          departure_time: toTorontoIso(at),
-          arrival_time: toTorontoIso(new Date(at.getTime() + (s.length / WALK_MPS) * 1000)),
-        },
-      ],
-    }
-  })
+  const routes: Route[] = kinds
+    .filter((kind) => pick[kind])
+    .map((kind) => {
+      const s = pick[kind]!
+      rawParts?.set(kind, s)
+      return {
+        kind,
+        same_as: kinds.filter((k) => k !== kind && pick[k]?.key === s.key),
+        geometry: s.geometry.length ? s.geometry : [[req.origin.lng, req.origin.lat]],
+        ...journeyMetrics([s]),
+        open_businesses: s.businesses.filter((b) => b.open === true).length,
+        reason: '',
+        main_streets: mainStreets(s),
+        segments: s.segments,
+        businesses: s.businesses.filter((b) => b.open === true),
+        legs: [
+          {
+            from_index: 0,
+            to_index: 1,
+            segment_start: 0,
+            segment_end: s.segments.length,
+            distance_m: Math.round(s.length * 10) / 10,
+            duration_s: Math.round(s.length / WALK_MPS),
+            departure_time: toTorontoIso(at),
+            arrival_time: toTorontoIso(new Date(at.getTime() + (s.length / WALK_MPS) * 1000)),
+          },
+        ],
+      }
+    })
   const fastest = routes[0]
   const darkDuringWalk = night || routes.some((r) => r.segments.some((s) => s.penalties.lighting > 0))
-  for (const r of routes) r.reason = reasonFor(r.kind, r, fastest, r.same_as, darkDuringWalk)
+  for (const r of routes) {
+    r.reason = reasonFor(r.kind, r, fastest, r.same_as, darkDuringWalk)
+    if (!rawParts) r.help_places = helpNear(r.geometry, at)
+  }
 
   return {
     request_id: uuid(),
@@ -319,6 +363,7 @@ function mockSingleRoute(req: RouteRequest, exactEndpoints = false, rawParts?: M
     sun: { sunrise: toTorontoIso(sun.sunrise), sunset: toTorontoIso(sun.sunset) },
     snapped: { ...snapped, waypoints: [] },
     routes,
+    ...avoidanceResponse(req, routes),
     compute_ms: 40 + Math.round(Math.random() * 120),
     disclaimer: DISCLAIMER,
     attribution: ATTRIBUTION,
@@ -327,6 +372,8 @@ function mockSingleRoute(req: RouteRequest, exactEndpoints = false, rawParts?: M
 
 /** Mock journeys retain the requested order and advance each route kind's clock. */
 export function mockRoute(req: RouteRequest): RouteResponse {
+  if ((req.avoid_places?.length ?? 0) > AVOIDANCE.max_places)
+    throw new ApiError(422, `A maximum of ${AVOIDANCE.max_places} places can be avoided.`)
   const waypoints = req.waypoints ?? []
   if (waypoints.length > 5) throw new ApiError(422, 'A trip supports at most 5 intermediate stops.')
   const points = [req.origin, ...waypoints, req.destination]
@@ -336,74 +383,84 @@ export function mockRoute(req: RouteRequest): RouteResponse {
   const start = req.departure_time ? new Date(req.departure_time) : new Date()
   const kinds: RouteKind[] = ['fastest', 'balanced', 'comfort']
   let night = false
-  const routes = kinds.map((kind): Route => {
-    const parts: Route[] = []
-    const raw: Scored[] = []
-    const legs: RouteLeg[] = []
-    let elapsed = 0
-    let segmentEnd = 0
-    for (let i = 1; i < points.length; i++) {
-      const departure = new Date(start.getTime() + elapsed * 1000)
-      const rawParts = new Map<RouteKind, Scored>()
-      const result = mockSingleRoute(
-        { ...req, waypoints: undefined, origin: points[i - 1], destination: points[i], departure_time: toTorontoIso(departure) },
-        true,
-        rawParts,
+  const routes = kinds
+    .map((kind): Route | null => {
+      const parts: Route[] = []
+      const raw: Scored[] = []
+      const legs: RouteLeg[] = []
+      let elapsed = 0
+      let segmentEnd = 0
+      for (let i = 1; i < points.length; i++) {
+        const departure = new Date(start.getTime() + elapsed * 1000)
+        const rawParts = new Map<RouteKind, Scored>()
+        const result = mockSingleRoute(
+          {
+            ...req,
+            waypoints: undefined,
+            origin: points[i - 1],
+            destination: points[i],
+            departure_time: toTorontoIso(departure),
+          },
+          true,
+          rawParts,
+        )
+        night ||= result.is_night
+        const part = result.routes.find((r) => r.kind === kind)
+        if (!part) return null
+        const scored = rawParts.get(kind)!
+        raw.push(scored)
+        parts.push(part)
+        legs.push({
+          from_index: i - 1,
+          to_index: i,
+          segment_start: segmentEnd,
+          segment_end: segmentEnd + part.segments.length,
+          distance_m: part.distance_m,
+          duration_s: part.duration_s,
+          departure_time: toTorontoIso(departure),
+          arrival_time: toTorontoIso(new Date(start.getTime() + (elapsed + scored.length / WALK_MPS) * 1000)),
+        })
+        segmentEnd += part.segments.length
+        elapsed += scored.length / WALK_MPS
+      }
+      const businesses = new Map<string, Business>()
+      parts.forEach((p, i) =>
+        p.businesses
+          .filter((b) => b.open === true)
+          .forEach((b) => {
+            if (!businesses.has(b.id)) businesses.set(b.id, { ...b, passes_at: b.passes_at ?? legs[i].departure_time })
+          }),
       )
-      night ||= result.is_night
-      const part = result.routes.find((r) => r.kind === kind)!
-      const scored = rawParts.get(kind)!
-      raw.push(scored)
-      parts.push(part)
-      legs.push({
-        from_index: i - 1,
-        to_index: i,
-        segment_start: segmentEnd,
-        segment_end: segmentEnd + part.segments.length,
-        distance_m: part.distance_m,
-        duration_s: part.duration_s,
-        departure_time: toTorontoIso(departure),
-        arrival_time: toTorontoIso(new Date(start.getTime() + (elapsed + scored.length / WALK_MPS) * 1000)),
-      })
-      segmentEnd += part.segments.length
-      elapsed += scored.length / WALK_MPS
-    }
-    const businesses = new Map<string, Business>()
-    parts.forEach((p, i) =>
-      p.businesses
-        .filter((b) => b.open === true)
-        .forEach((b) => {
-          if (!businesses.has(b.id)) businesses.set(b.id, { ...b, passes_at: b.passes_at ?? legs[i].departure_time })
-        }),
-    )
-    const streets = new Map<string, number>()
-    parts
-      .flatMap((p) => p.segments)
-      .forEach((s) => {
-        if (s.name) streets.set(s.name, (streets.get(s.name) ?? 0) + s.length_m)
-      })
-    return {
-      ...parts[0],
-      kind,
-      same_as: [],
-      geometry: parts.flatMap((p, i) => (i === 0 ? p.geometry : p.geometry.slice(1))),
-      ...journeyMetrics(raw),
-      businesses: [...businesses.values()],
-      open_businesses: businesses.size,
-      segments: parts.flatMap((p) => p.segments),
-      legs,
-      main_streets: [...streets]
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 2)
-        .map(([name]) => name),
-      reason: '',
-    }
-  })
+      const streets = new Map<string, number>()
+      parts
+        .flatMap((p) => p.segments)
+        .forEach((s) => {
+          if (s.name) streets.set(s.name, (streets.get(s.name) ?? 0) + s.length_m)
+        })
+      return {
+        ...parts[0],
+        kind,
+        same_as: [],
+        geometry: parts.flatMap((p, i) => (i === 0 ? p.geometry : p.geometry.slice(1))),
+        ...journeyMetrics(raw),
+        businesses: [...businesses.values()],
+        open_businesses: businesses.size,
+        segments: parts.flatMap((p) => p.segments),
+        legs,
+        main_streets: [...streets]
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 2)
+          .map(([name]) => name),
+        reason: '',
+      }
+    })
+    .filter((route): route is Route => route !== null)
   for (const route of routes) {
     route.same_as = routes
       .filter((r) => r !== route && JSON.stringify(r.geometry) === JSON.stringify(route.geometry))
       .map((r) => r.kind)
     route.reason = reasonFor(route.kind, route, routes[0], route.same_as, night)
+    route.help_places = helpNear(route.geometry, start)
   }
   const sun = sunTimes(start, req.origin.lat, req.origin.lng)
   return {
@@ -413,8 +470,21 @@ export function mockRoute(req: RouteRequest): RouteResponse {
     sun: { sunrise: toTorontoIso(sun.sunrise), sunset: toTorontoIso(sun.sunset) },
     snapped: { origin: req.origin, destination: req.destination, waypoints },
     routes,
+    ...avoidanceResponse(req, routes),
     compute_ms: 100,
     disclaimer: DISCLAIMER,
     attribution: ATTRIBUTION,
+  }
+}
+
+function avoidanceResponse(req: RouteRequest, routes: Route[]) {
+  return {
+    avoidance: { radius_m: AVOIDANCE.radius_m, clearance_m: AVOIDANCE.clearance_m, places: req.avoid_places ?? [] },
+    unavailable_routes: (['balanced', 'comfort'] as const)
+      .filter((kind) => !routes.some((r) => r.kind === kind))
+      .map((kind) => ({
+        kind,
+        reason: `No mock walking route can keep ${AVOIDANCE.radius_m} m from all your avoided places. Edit your places to avoid or choose different stops.`,
+      })),
   }
 }

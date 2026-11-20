@@ -70,6 +70,30 @@ REPORT_WEIGHT = 0.5
 REPORT_MIN_SESSIONS = 3        # independent reports before a segment is affected
 REPORT_HALF_LIFE_DAYS = 30
 
+# Shared personal-avoidance contract, exposed through /config.
+AVOID_RADIUS_M = 200.0
+AVOID_MARGIN_M = 1.0
+AVOID_CLEARANCE_M = AVOID_RADIUS_M + AVOID_MARGIN_M
+MAX_AVOID_PLACES = 20
+
+# Indoor corridors (OSM highway=corridor) count as locked while it's dark, until real building
+# hours are known (#11, #30): night routes leave them out. Only when there is no way around (e.g. the
+# start is inside a building) does a route go through, with locked corridors costing this many times
+# their length so it stays indoors as little as possible.
+INDOOR_HIGHWAYS = ("corridor",)
+LOCKED_INDOOR_FACTOR = 1000.0
+
+# Spoken requests (#16), heard by Gemini. Off unless GEMINI_API_KEY is set; the key stays on
+# the server. A request costs well under a cent; the caps bound the bill (they reset on restart).
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY") or None
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")  # Gemini 3 or later
+ASK_MAX_CHARS = 200
+ASK_MAX_SECONDS = 15                 # a spoken request; the app stops recording here
+ASK_MAX_AUDIO_BYTES = 1_000_000      # well above 15 s in any format a browser records
+ASK_PER_DEVICE_PER_HOUR = 20
+ASK_PER_DAY = int(os.environ.get("ASK_PER_DAY", "500"))
+ASK_TIMEOUT_S = 10.0
+
 # Floor for the Phase 2 personal multiplier m_u(e) so A*'s heuristic stays admissible.
 PERSONAL_MULTIPLIER_FLOOR = 0.5
 
@@ -111,3 +135,9 @@ BUSINESS_AMENITIES = {
 }
 BAR_AMENITIES = {"bar", "nightclub"}
 HELP_AMENITIES = {"police", "hospital"}
+# Police/hospital POIs that aren't places to go for help. Dropped from routing and the map.
+HELP_EXCLUDE = {
+    "node/13952366774": "Precision Physiotherapy: a clinic mis-tagged as a hospital",
+    "node/13952336283": "Westgate Dental Care: a clinic mis-tagged as a hospital",
+    "node/6762937989": "Waterloo Region Collision Reporting Centre: for reporting collisions, not a staffed station",
+}

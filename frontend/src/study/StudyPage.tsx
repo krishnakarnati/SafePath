@@ -1,7 +1,7 @@
 import type { Layer } from '@deck.gl/core'
 import { useMemo, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
-import type { Route, RouteKind, RouteRequest, StudyTrip, Weights } from '../api/types'
+import type { AvoidancePolicy, Route, RouteKind, RouteRequest, StudyTrip, Weights } from '../api/types'
 import { DisclaimerLine } from '../components/directions/DisclaimerLine'
 import { Logo } from '../components/layout/Logo'
 import { Attribution } from '../components/map/Attribution'
@@ -16,6 +16,7 @@ import { useFetch } from '../hooks/useFetch'
 import { useIsDesktop } from '../hooks/useMediaQuery'
 import type { ThemeState } from '../hooks/useTheme'
 import { useMapsAvailable } from '../lib/mapsAvailable'
+import { avoidancePolicy } from '../lib/avoidancePolicy'
 import { formatClock, formatDay, formatDistance, formatDuration } from '../lib/time'
 
 /** Show walking time and distance for each option (neutral facts every nav app shows). */
@@ -155,6 +156,7 @@ export function StudyPage({ theme }: StudyPageProps) {
       total={trips.data.length}
       weights={defaults || undefined}
       ready={configSettled}
+      avoidPolicy={avoidancePolicy(config.data?.avoidance)}
       theme={theme.resolved}
       studyArea={config.data?.study_area}
       attribution={config.data?.attribution ?? []}
@@ -182,6 +184,7 @@ interface StudyTripViewProps {
   total: number
   weights: Weights | undefined
   ready: boolean
+  avoidPolicy: AvoidancePolicy
   theme: 'light' | 'dark'
   studyArea: Parameters<typeof studyAreaLayer>[0]
   attribution: string[]
@@ -196,6 +199,7 @@ function StudyTripView({
   total,
   weights,
   ready,
+  avoidPolicy,
   theme,
   studyArea,
   attribution,
@@ -215,7 +219,7 @@ function StudyTripView({
     departure_time: trip.departure_time,
     ...(weights ? { weights } : {}),
   }
-  const routes = useFetch(ready ? JSON.stringify(request) : null, (signal) => api.postRoute(request, { signal }))
+  const routes = useFetch(ready ? JSON.stringify(request) : null, (signal) => api.postRoute(request, avoidPolicy, { signal }))
 
   const options = useMemo<{ label: Label; kind: RouteKind; route: Route }[] | null>(() => {
     const data = routes.data

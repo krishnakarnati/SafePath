@@ -435,3 +435,67 @@ export const BUSINESS_SEEDS: MockBusinessSeed[] = [
     opening_hours: null,
   },
 ]
+
+/** Police stations and hospitals (OSM, after the backend's HELP_EXCLUDE and region filters). */
+export const HELP_SEEDS: MockBusinessSeed[] = [
+  { id: 'way/227075330', name: 'North Division', category: 'police', lat: 43.48226, lng: -80.52297, opening_hours: null },
+  {
+    id: 'node/1563802049',
+    name: 'University of Waterloo Campus Police Station',
+    category: 'police',
+    lat: 43.47435,
+    lng: -80.54272,
+    opening_hours: null,
+  },
+  {
+    id: 'way/118662109',
+    name: 'Wilfrid Laurier University Special Constable Service',
+    category: 'police',
+    lat: 43.47538,
+    lng: -80.5243,
+    opening_hours: null,
+  },
+  { id: 'way/67792397', name: 'Central Division', category: 'police', lat: 43.45378, lng: -80.4828, opening_hours: null },
+  {
+    id: 'way/144803730',
+    name: 'Waterloo Regional Police Headquarters',
+    category: 'police',
+    lat: 43.41858,
+    lng: -80.38785,
+    opening_hours: null,
+  },
+  {
+    id: 'way/67781152',
+    name: 'Waterloo Regional Police - South Division',
+    category: 'police',
+    lat: 43.3822,
+    lng: -80.32116,
+    opening_hours: null,
+  },
+  {
+    id: 'way/1213761164',
+    name: 'Ontario Provincial Police Cambridge Detachment',
+    category: 'police',
+    lat: 43.44753,
+    lng: -80.3206,
+    opening_hours: null,
+  },
+  { id: 'way/140180455', name: 'WRHN @ Midtown', category: 'hospital', lat: 43.45629, lng: -80.51205, opening_hours: null },
+  {
+    id: 'relation/14195069',
+    name: 'WRHN @ Queen’s Blvd.',
+    category: 'hospital',
+    lat: 43.43888,
+    lng: -80.50137,
+    opening_hours: null,
+  },
+  { id: 'way/701666033', name: 'WRHN @ Chicopee', category: 'hospital', lat: 43.42549, lng: -80.41163, opening_hours: null },
+  {
+    id: 'way/781397655',
+    name: 'Cambridge Memorial Hospital',
+    category: 'hospital',
+    lat: 43.37836,
+    lng: -80.32881,
+    opening_hours: null,
+  },
+]

@@ -72,7 +72,14 @@ export interface Bounds {
   east: number
 }
 
+export interface AvoidancePolicy {
+  radius_m: number
+  clearance_m: number
+  max_places: number
+}
+
 export interface ConfigResponse {
+  avoidance?: AvoidancePolicy
   factors: Factor[]
   report_categories: ReportCategory[]
   /** The whole Kitchener–Waterloo–Cambridge service area. */
@@ -81,6 +88,10 @@ export interface ConfigResponse {
   center: LatLng
   disclaimer: string
   attribution: string[]
+  /** A police station or hospital this close (metres) counts as near a route. Missing from older backends. */
+  help_near_m?: number
+  /** Spoken requests (POST /ask). Missing from older backends. */
+  ask?: { enabled: boolean; max_seconds: number }
 }
 
 // ---------------------------------------------------------------------------
@@ -97,6 +108,8 @@ export interface RouteRequest {
   origin: LatLng
   destination: LatLng
   waypoints?: LatLng[]
+  /** Personal places excluded by 200 m from balanced and comfort; fastest ignores them. */
+  avoid_places?: LatLng[]
   /** null = leave now */
   departure_time: IsoDateTime | null
   /** Missing weights use defaults. */
@@ -140,6 +153,8 @@ export interface Business {
   closes_at: string | null
   /** Route lists only: when the walker passes it. `open` and `closes_at` are judged at this time. */
   passes_at?: IsoDateTime
+  /** Route `help_places` only: metres from the route. */
+  distance_m?: number
 }
 
 export interface Route {
@@ -158,6 +173,8 @@ export interface Route {
   main_streets: string[]
   segments: Segment[]
   businesses: Business[]
+  /** Police stations and hospitals within `help_near_m`, in the order you pass them. Missing from older backends. */
+  help_places?: Business[]
   legs?: RouteLeg[]
 }
 
@@ -184,8 +201,10 @@ export interface RouteResponse {
   is_night: boolean
   sun: SunTimes
   snapped: { origin: LatLng; destination: LatLng; waypoints?: LatLng[] }
-  /** Always ordered fastest, balanced, comfort. */
+  /** Ordered fastest, balanced, comfort; unavailable constrained options are omitted. */
   routes: Route[]
+  unavailable_routes?: { kind: RouteKind; reason: string }[]
+  avoidance?: { radius_m: number; clearance_m?: number; places: LatLng[] }
   compute_ms: number
   disclaimer: string
   attribution: string[]
@@ -206,6 +225,40 @@ export interface LightingLayerResponse {
 export interface BusinessesLayerResponse {
   businesses: Business[]
   time: IsoDateTime
+}
+
+/** Police stations (`category: "police"`) and hospitals (`"hospital"`). */
+export interface HelpLayerResponse {
+  places: Business[]
+  time: IsoDateTime
+}
+
+// ---------------------------------------------------------------------------
+// Spoken requests
+// ---------------------------------------------------------------------------
+
+/** A recording (base64, with its MediaRecorder type) or, e.g. for tests, text. */
+export type AskRequest = { session_id: string } & ({ audio: string; audio_type: string } | { text: string })
+
+/** A place named in a request: the person's location, their home, or something to search for. */
+export type AskPlace = { kind: 'current_location' } | { kind: 'home' } | { kind: 'place'; query: string }
+
+/** The planner fields read from a request. Anything not mentioned is null or empty. */
+export interface AskResponse {
+  /** What the person said, as Gemini heard it ("" if nothing). */
+  heard: string
+  /** `unclear`: about a walk, but nothing the planner can use. */
+  intent: 'walk' | 'other' | 'unclear'
+  /** The person says they are in danger right now. */
+  emergency: boolean
+  origin: AskPlace | null
+  destination: AskPlace | null
+  stops: AskPlace[]
+  /** Toronto wall time, as in the departure picker. */
+  departure: { mode: 'now' } | { mode: 'at'; date: string; time: string } | null
+  /** Only the factors the request asks about, 0–3. */
+  weights: Partial<Weights>
+  route: RouteKind | null
 }
 
 // ---------------------------------------------------------------------------

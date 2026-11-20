@@ -10,71 +10,92 @@ interface RouteListProps {
   onSelect: (g: RouteGroup) => void
   onDetails: () => void
   updating: boolean
+  /** Whether secondary options (Balanced) are listed. */
+  showMore: boolean
+  onShowMore: (open: boolean) => void
 }
 
-/** Google-Maps-style route options: one row per distinct path; the selected one expands. */
-export function RouteList({ groups, selected, onSelect, onDetails, updating }: RouteListProps) {
+/**
+ * Route options: one row per distinct path; the selected one expands. Fastest and Most comfortable
+ * are always listed; Balanced only after "More options" (issue #31).
+ */
+export function RouteList({ groups, selected, onSelect, onDetails, updating, showMore, onShowMore }: RouteListProps) {
+  const extra = groups.filter((g) => g.secondary)
+  // Extras go last, so the two main options always sit together.
+  const shown = [...groups.filter((g) => !g.secondary), ...(showMore ? extra : [])]
+  // A selected secondary route can't be hidden, so there's nothing to collapse.
+  const canCollapse = !selected?.secondary
   return (
-    <div
-      role="radiogroup"
-      aria-label="Route options"
-      aria-busy={updating}
-      className={`transition-opacity duration-150 ${updating ? 'opacity-60' : ''}`}
-    >
-      {groups.map((g) => {
-        const isSel = selected?.primary === g.primary
-        return (
-          <div key={g.primary} className={`border-b border-line last:border-b-0 ${isSel ? '' : ''}`}>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={isSel}
-              aria-label={`${g.name}, ${formatDuration(g.route.duration_s)}, ${formatDistance(g.route.distance_m)}. ${g.highlight}`}
-              onClick={() => onSelect(g)}
-              className="relative flex w-full items-start gap-3 py-3.5 text-left"
-            >
-              <span
-                aria-hidden="true"
-                className={`absolute top-3 bottom-3 -left-4 w-1 rounded-r-full transition-colors duration-150 ${isSel ? 'bg-accent' : 'bg-transparent'}`}
-              />
-              <span className="min-w-0 flex-1">
-                <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                  <span className={`text-[15px] ${isSel ? 'font-semibold text-fg' : 'font-medium text-fg'}`}>{g.name}</span>
-                  {g.kinds.includes('fastest') && (
-                    <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[12px] font-medium text-muted">Normal route</span>
-                  )}
-                </span>
-                <span className="mt-0.5 block text-[14px] text-muted">{g.highlight}</span>
-              </span>
-              <span className="shrink-0 text-right">
+    <>
+      <div
+        role="radiogroup"
+        aria-label="Route options"
+        aria-busy={updating}
+        className={`transition-opacity duration-150 ${updating ? 'opacity-60' : ''}`}
+      >
+        {shown.map((g) => {
+          const isSel = selected?.primary === g.primary
+          return (
+            <div key={g.primary} className={`border-b border-line last:border-b-0 ${isSel ? '' : ''}`}>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={isSel}
+                aria-label={`${g.name}, ${formatDuration(g.route.duration_s)}, ${formatDistance(g.route.distance_m)}. ${g.highlight}`}
+                onClick={() => onSelect(g)}
+                className="relative flex w-full items-start gap-3 py-3.5 text-left"
+              >
                 <span
-                  className={`block text-xl leading-tight font-bold tabular-nums ${isSel ? 'text-accent-strong' : 'text-fg'}`}
-                >
-                  {formatDuration(g.route.duration_s)}
+                  aria-hidden="true"
+                  className={`absolute top-3 bottom-3 -left-4 w-1 rounded-r-full transition-colors duration-150 ${isSel ? 'bg-accent' : 'bg-transparent'}`}
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span className={`text-[15px] ${isSel ? 'font-semibold text-fg' : 'font-medium text-fg'}`}>{g.name}</span>
+                    {g.kinds.includes('fastest') && (
+                      <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[12px] font-medium text-muted">
+                        Normal route
+                      </span>
+                    )}
+                  </span>
+                  <span className="mt-0.5 block text-[14px] text-muted">{g.highlight}</span>
                 </span>
-                <span className="block text-[14px] text-muted tabular-nums">{formatDistance(g.route.distance_m)}</span>
-              </span>
-            </button>
-            {isSel && (
-              <div className="-mt-1 pb-3.5">
-                <p className="text-[15px] leading-snug text-fg">{g.route.reason}</p>
-                <div className="mt-2.5 flex items-center gap-2 text-[13px] text-muted">
+                <span className="shrink-0 text-right">
                   <span
-                    className="h-1.5 w-10 shrink-0 rounded-full"
-                    style={{ background: SCORE_GRADIENT_CSS }}
-                    aria-hidden="true"
-                  />
-                  Colours on the map show comfort: red → green
+                    className={`block text-xl leading-tight font-bold tabular-nums ${isSel ? 'text-accent-strong' : 'text-fg'}`}
+                  >
+                    {formatDuration(g.route.duration_s)}
+                  </span>
+                  <span className="block text-[14px] text-muted tabular-nums">{formatDistance(g.route.distance_m)}</span>
+                </span>
+              </button>
+              {isSel && (
+                <div className="-mt-1 pb-3.5">
+                  <p className="text-[15px] leading-snug text-fg">{g.route.reason}</p>
+                  <div className="mt-2.5 flex items-center gap-2 text-[13px] text-muted">
+                    <span
+                      className="h-1.5 w-10 shrink-0 rounded-full"
+                      style={{ background: SCORE_GRADIENT_CSS }}
+                      aria-hidden="true"
+                    />
+                    Colours on the map show comfort: red → green
+                  </div>
+                  <button type="button" className={`${btnText} -ml-3 mt-1`} onClick={onDetails}>
+                    Details <Icon name="chevronRight" size={16} />
+                  </button>
                 </div>
-                <button type="button" className={`${btnText} -ml-3 mt-1`} onClick={onDetails}>
-                  Details <Icon name="chevronRight" size={16} />
-                </button>
-              </div>
-            )}
-          </div>
-        )
-      })}
-    </div>
+              )}
+            </div>
+          )
+        })}
+      </div>
+      {extra.length > 0 && (showMore ? canCollapse : true) && (
+        <button type="button" className={`${btnText} -ml-3 mt-1`} aria-expanded={showMore} onClick={() => onShowMore(!showMore)}>
+          {showMore ? 'Fewer options' : 'More options'}
+          <Icon name={showMore ? 'chevronUp' : 'chevronDown'} size={16} />
+        </button>
+      )}
+    </>
   )
 }
 

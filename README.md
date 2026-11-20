@@ -8,13 +8,13 @@ Walking routes cover all of Waterloo Region: Kitchener, Waterloo and Cambridge. 
 
 ## Repository
 
-| path | what | stack |
-|------|------|-------|
-| [`frontend/`](frontend/) | web app (mobile-responsive) | React + TypeScript, Tailwind, Google Maps JS (`@vis.gl/react-google-maps`), deck.gl |
-| [`backend/`](backend/) | comfort router, routing/feedback/data API, data pipeline | Python, FastAPI, SciPy (csgraph), OSMnx |
-| [`supabase/`](supabase/) | database schema | Supabase (PostgreSQL + PostGIS) |
-| [`docs/API.md`](docs/API.md) | API contract shared by web and (later) mobile | |
-| [`prototype/`](prototype/) | the earlier Leaflet demo with mock data (kept for reference) | vanilla JS |
+| path                         | what                                                         | stack                                                                               |
+|------------------------------|--------------------------------------------------------------|-----------------------------------------------------------------------------------|
+| [`frontend/`](frontend/)     | web app (mobile-responsive)                                  | React + TypeScript, Tailwind, Google Maps JS (`@vis.gl/react-google-maps`), deck.gl |
+| [`backend/`](backend/)       | comfort router, routing/feedback/data API, data pipeline     | Python, FastAPI, SciPy (csgraph), OSMnx                                             |
+| [`supabase/`](supabase/)     | database schema                                              | Supabase (PostgreSQL + PostGIS)                                                     |
+| [`docs/API.md`](docs/API.md) | API contract shared by web and (later) mobile                |                                                                                     |
+| [`prototype/`](prototype/)   | the earlier Leaflet demo with mock data (kept for reference) | vanilla JS                                                                          |
 
 ## Quick start
 
@@ -32,6 +32,20 @@ npm install && npm run dev
 ```
 
 `VITE_USE_MOCK=true npm run dev` runs the frontend against built-in fixtures without the backend.
+
+### Optional accounts (Google sign-in)
+
+Accounts only keep comfort preferences across devices; everything works signed out. Sign-in uses
+Supabase Auth with Google, and the browser can reach only `profiles`, `user_preferences` and `user_zones`,
+each limited to its owner by row-level security.
+
+1. Apply both files in [`supabase/migrations/`](supabase/migrations/), in order, to the Supabase project.
+2. Google Cloud OAuth client (Web): JavaScript origin `http://localhost:5173`, redirect URI
+   `https://<project-ref>.supabase.co/auth/v1/callback`. Paste its ID and secret into Supabase → Authentication → Providers → Google.
+3. Supabase → Authentication → URL Configuration: Site URL `http://localhost:5173`, redirect URL `http://localhost:5173/**`.
+4. `frontend/.env.local`: set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` (never the secret key).
+
+The privacy policy and terms are static pages in [`frontend/public/`](frontend/public/) (`/privacy.html`, `/terms.html`).
 
 ## Architecture
 
@@ -53,7 +67,11 @@ taps a business. OSM is credited in the app.
 ## Deployment
 
 - **Backend → Render**: [`render.yaml`](render.yaml). The service loads the feature store from Supabase
-  (`SAFEPATH_DATA_SOURCE=postgres`). Run `pipeline.load_postgis` after each data build.
+  (`SAFEPATH_DATA_SOURCE=postgres`). [`.github/workflows/refresh-data.yml`](.github/workflows/refresh-data.yml)
+  refreshes the full dataset weekly (network, roads, POIs, streetlights, and opening hours), rebuilds the
+  feature store, loads it into Supabase, and triggers a Render redeploy. Configure the required repository
+  secrets `DATABASE_URL` (the Supabase session-pooler connection string) and `RENDER_DEPLOY_HOOK_URL`.
+  The workflow can also be started manually from GitHub Actions.
 - **Frontend → Vercel**: root directory `frontend/`, env vars from `frontend/.env.example`.
 - **CI**: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs backend lint and tests, then the frontend build.
 
@@ -67,3 +85,12 @@ frontend, and study-mode tooling with an analysis script.
 Still needs people: finalising the study-area boundary, the Google Cloud project with restricted keys,
 the Supabase/Render/Vercel projects, the Waterloo streetlight data request, the ethics check, the field
 survey, and running the user study.
+
+### Segment identity across network refreshes
+
+Segment IDs are the sorted OSM endpoint-node pair (`<node-a>-<node-b>`), not an array position.
+Rebuilds compare old and new geometry and persist only changed aliases. Old segments that are
+covered at least 80% by a rebuilt segment map to it, including longer merged segments; splits map
+to each substantial child segment, while ambiguous or unmatched IDs remain stored explicitly.
+If an old ID returns to the network, it resolves directly to itself. Stable IDs are not stored
+as aliases.

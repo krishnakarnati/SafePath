@@ -20,6 +20,7 @@ uv run pytest                   # unit + API tests, and the latency test once da
 | `safepath/router.py` | per-request conditions (night, open businesses, bar hours), Dijkstra (SciPy `csgraph`) for fastest/balanced/comfort, route metrics, one-line reason |
 | `safepath/opening_hours.py` | OSM `opening_hours` → 672 × 15-min weekly slots |
 | `safepath/store.py` | loads the feature store (file or Supabase) into numpy arrays + a CSR walk graph |
+| `safepath/ask.py` | spoken requests (#16): Gemini hears a recording and fills a fixed JSON schema, checked here; per-device and daily caps |
 | `safepath/feedback.py` | route ratings, segment reports, study responses (Supabase or local JSONL); shared-report aggregation |
 | `safepath/api.py` | HTTP API — contract in [`../docs/API.md`](../docs/API.md) |
 | `safepath/config.py` | factors, default weights and every threshold the user study will tune |
@@ -50,6 +51,12 @@ uv run pytest                   # unit + API tests, and the latency test once da
 
 Fastest = all weights 0; balanced = user weights × 0.4; comfort = user weights.
 
+**Buildings at night** (all three routes): an indoor corridor (OSM `highway=corridor`, about 7 km)
+counts as locked if it's dark when the walker enters or leaves it, judged by the timing along the
+chosen route. Routes leave locked corridors out and go through a building only when there is no
+way around (e.g. the start or end is inside it), then as little indoors as possible. This is a
+temporary rule until real building hours are known (#11, #30).
+
 Time-dependent factors (open businesses, bar activity, darkness) are judged at the moment the
 walker reaches each street: departure time + walking time. The fastest search's distance field
 gives that time for routing; returned routes are re-scored with the exact time along the route.
@@ -76,6 +83,10 @@ gives that time for routing; returned routes are re-scored with the exact time a
 
 Without `DATABASE_URL`, feedback is written to `data/feedback/*.jsonl` for local development.
 
+The cycling SQL is an **unapproved proposal** in [`supabase/proposals/`](../supabase/proposals/),
+outside the automatic migration list. The importer only supports disposable local Docker databases;
+this work does not load data into Supabase. See the [cycling preflight checks](../docs/CYCLING_DATA.md#step-2b2-preflight--no-deployment-yet).
+
 ## Environment
 
 | var | default | |
@@ -84,3 +95,10 @@ Without `DATABASE_URL`, feedback is written to `data/feedback/*.jsonl` for local
 | `SAFEPATH_DATA_SOURCE` | `file` | `postgres` to load the feature store from Supabase |
 | `CORS_ORIGINS` | `*` | comma-separated, e.g. your Vercel URL |
 | `SAFEPATH_DATA_DIR` | `backend/data` | |
+| `GEMINI_API_KEY` | – | turns on spoken requests (the map's microphone); keep it in `backend/.env` (gitignored) or Render's environment, never in the frontend |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | any Gemini 3 or later model (thinking is set to minimal) |
+| `ASK_PER_DAY` | `500` | requests to Gemini per day across everyone; about $0.001 each on the paid tier |
+
+To try requests locally: `cp .env.example .env`, set `GEMINI_API_KEY`, then
+`uv run --env-file .env uvicorn safepath.api:app --reload`. Use a paid-tier key for real users: on the free tier Google may use
+recordings to improve its products and human reviewers may listen to them.

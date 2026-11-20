@@ -8,6 +8,10 @@ __pycache__/
 # SafePath data (rebuilt by the pipeline)
 backend/data/raw/
 backend/data/processed/
+# Generated cycling reports belong in backend/data/processed, never in documentation.
+docs/CYCLING_AUDIT.json
+docs/CYCLING_REGIONAL_SOURCE.json
+docs/CYCLING_IMPORT_VALIDATION.json
 backend/data/feedback/
 
 # Node

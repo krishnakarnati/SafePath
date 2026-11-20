@@ -14,6 +14,10 @@ interface RouteDetailsViewProps {
   onRate: () => void
   onBusinessClick: (b: Business) => void
   selectedBusinessId: string | null
+  /** The "Near police or hospital" preference is on. */
+  showHelpPlaces: boolean
+  /** Distance (metres) within which a police station or hospital counts as near (config `help_near_m`). */
+  helpNearM: number
   mapsAvailable: boolean
   stopLabels?: string[]
 }
@@ -28,6 +32,8 @@ export function RouteDetailsView({
   onRate,
   onBusinessClick,
   selectedBusinessId,
+  showHelpPlaces,
+  helpNearM,
   mapsAvailable,
   stopLabels,
 }: RouteDetailsViewProps) {
@@ -89,6 +95,23 @@ export function RouteDetailsView({
               </li>
             ))}
           </ol>
+        </div>
+      )}
+
+      {showHelpPlaces && r.help_places && (
+        <div className="mt-4">
+          <h3 className="mb-1 text-[13px] font-semibold tracking-wide text-muted uppercase">Police & hospitals nearby</h3>
+          {r.help_places.length === 0 ? (
+            <p className="text-[14px] text-muted">None within {helpNearM} m of this route</p>
+          ) : (
+            <ul className="-mx-2">
+              {r.help_places.map((b) => (
+                <li key={b.id}>
+                  <BusinessRow business={b} selected={b.id === selectedBusinessId} onClick={() => onBusinessClick(b)} />
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 

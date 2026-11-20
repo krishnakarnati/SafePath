@@ -3,6 +3,11 @@ import type { LightingState, RouteKind } from '../api/types'
 export type RGB = [number, number, number]
 export type RGBA = [number, number, number, number]
 
+/** "#be1893" → [190, 24, 147] */
+export function hexRgb(hex: string): RGB {
+  return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as RGB
+}
+
 /**
  * Segment comfort palette, low → high. Red → amber → blue-green: the high end is shifted toward
  * teal so it stays distinguishable from red for the most common colour-vision deficiencies, and
