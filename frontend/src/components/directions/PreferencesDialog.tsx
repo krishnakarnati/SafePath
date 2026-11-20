@@ -28,7 +28,7 @@ export function PreferencesDialog({ open, onClose, factors, weights, onChange, i
       open={open}
       onClose={onClose}
       title="Preferences"
-      description="Balanced and most comfortable routes follow these. The fastest route stays the same."
+      description="Balanced and safest routes follow these. The fastest route stays the same."
     >
       <div className="space-y-5">
         {factors.map((f) => {
