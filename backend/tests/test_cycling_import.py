@@ -175,7 +175,7 @@ def test_library_entrypoint_cannot_bypass_target_verification():
         importer.import_city(None, 'waterloo', records, proof)
 
 
-def test_unapproved_proposal_cannot_be_picked_up_by_db_push():
+def test_unapproved_cycling_sql_is_not_in_the_deployment_directory():
     root = Path(__file__).resolve().parents[2]
     name = '20261119000000_cycling_foundation.sql'
     assert not (root / 'supabase/migrations' / name).exists()

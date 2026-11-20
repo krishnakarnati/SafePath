@@ -87,7 +87,7 @@ Missing values are measured field by field. Notable: Cambridge `TYPE` **1**, `SU
 
 ## Prepared PostGIS schema
 
-[`20261119000000_cycling_foundation.sql`](../supabase/proposals/20261119000000_cycling_foundation.sql) is an **unapproved proposal outside `supabase/migrations/`**. `supabase db push` cannot pick it up. The test harness applies it explicitly only to disposable local Docker databases, removed afterward. No persistent local or remote application database was modified. Deployment requires a separately approved change to promote the SQL into the migration directory after preflight checks.
+[`20261119000000_cycling_foundation.sql`](../supabase/proposals/20261119000000_cycling_foundation.sql) is **not approved for deployment** and exists only in `supabase/proposals/`, outside `supabase/migrations/`. `supabase db push` cannot apply it. The harness executes this canonical proposal explicitly only in disposable local Docker databases, removed afterward. Promotion into the migration directory requires a separate approval and the preflight checks below.
 
 | Private table | Purpose / identity |
 |---|---|
@@ -103,9 +103,9 @@ Future stable directed edge IDs should encode way/endpoints/repeatable discrimin
 
 ## Migration history and validation limits
 
-Repository history shows the older `20261118000000_cycling_foundation.sql` proposal in `31c021f`, removed/deferred by `ddd1832`. It is absent from the current migration set. No previous migration was rewritten; the new proposal has a new timestamp. Whether the old proposal was manually installed in **any** developer/staging/production database is **unknown**: repository history cannot establish remote applied state, and no remote database was contacted.
+Repository history shows the older `20261118000000_cycling_foundation.sql` proposal in `31c021f`, removed/deferred by `ddd1832`. It is absent from the current migration set. The `20261119000000` SQL was restored from `7105e4c`, aligned with the reviewed three-table schema, and then removed from the deployment directory because deployment is not approved. Its canonical copy remains under `supabase/proposals/`. Whether either older version was applied in a developer/staging/production database is **unknown**: repository history cannot establish remote applied state, and no remote database was contacted. If the nine-table version is already applied anywhere, editing this local file will not upgrade that database; a separately reviewed forward migration is needed.
 
-The reduced SQL proposal and [disposable SQL checks](../supabase/tests/cycling_foundation.sql) are validated on PostgreSQL 16.9 / PostGIS 3.5.2, both with PostGIS in `public` and in `extensions`. The current scope is 3 tables, 10 indexes (including one GiST index) and 3 RLS policies, with spatial queries, constraints, repeated upserts and actual backend/browser-role behaviour tested. See [the validation report](CYCLING_MIGRATION_VALIDATION.md). This local validation does not establish remote Supabase applied state or role/extension configuration.
+The three-table proposal and [disposable SQL checks](../supabase/tests/cycling_foundation.sql) are validated on PostgreSQL 16.9 / PostGIS 3.5.2, both with PostGIS in `public` and in `extensions`. The current scope is 3 tables, 10 indexes (including one GiST index) and 3 RLS policies, with spatial queries, constraints, repeated upserts and actual backend/browser-role behaviour tested. See [the validation report](CYCLING_MIGRATION_VALIDATION.md). This local validation does not establish remote Supabase applied state or role/extension configuration.
 
 ## Exact rerun commands
 

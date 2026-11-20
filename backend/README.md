@@ -83,9 +83,11 @@ gives that time for routing; returned routes are re-scored with the exact time a
 
 Without `DATABASE_URL`, feedback is written to `data/feedback/*.jsonl` for local development.
 
-The cycling SQL is an **unapproved proposal** in [`supabase/proposals/`](../supabase/proposals/),
-outside the automatic migration list. The importer only supports disposable local Docker databases;
-this work does not load data into Supabase. See the [cycling preflight checks](../docs/CYCLING_DATA.md#step-2b2-preflight--no-deployment-yet).
+The [cycling SQL proposal](../supabase/proposals/20261119000000_cycling_foundation.sql) is **not approved
+for deployment** and stays outside `supabase/migrations/`, so `supabase db push` cannot apply it.
+It is validated explicitly only in disposable local Docker databases. Promotion into the migration
+directory requires approval and the [cycling preflight checks](../docs/CYCLING_DATA.md#step-2b2-preflight--no-deployment-yet).
+The importer continues to reject Supabase and other nonlocal targets.
 
 ## Environment
 
