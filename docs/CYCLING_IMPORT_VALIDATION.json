@@ -1,0 +1,763 @@
+{
+  "started_at": "2026-11-19T23:01:24.078098+00:00",
+  "image": "postgis/postgis:16-3.5",
+  "container": "safepath-cycling-import-9206fd0f7300",
+  "success": true,
+  "phases": {
+    "dry_run": {
+      "started_at": "2026-11-19T23:01:32.387128+00:00",
+      "mode": "pilot",
+      "dry_run": true,
+      "pilot_limit": 30,
+      "municipalities": {
+        "waterloo": {
+          "source_key": "waterloo_cycling",
+          "mode": "pilot",
+          "source_count": 1024,
+          "fetched": 30,
+          "valid_geometries": 30,
+          "rejected_geometries": 0,
+          "missing_geometries": 0,
+          "missing_municipal_ids": 0,
+          "categories": {
+            "paved_shoulder": 5,
+            "bike_lane": 18,
+            "signed_route": 7
+          },
+          "inserted": 0,
+          "updated": 0,
+          "unchanged": 0,
+          "committed": 0,
+          "failed_records": 0,
+          "dry_run": true,
+          "retrieval_complete": false,
+          "retained_not_seen": 0,
+          "would_insert": 30,
+          "would_update": 0,
+          "would_leave_unchanged": 0
+        },
+        "kitchener": {
+          "source_key": "kitchener_cycling",
+          "mode": "pilot",
+          "source_count": 1629,
+          "fetched": 30,
+          "valid_geometries": 30,
+          "rejected_geometries": 0,
+          "missing_geometries": 0,
+          "missing_municipal_ids": 0,
+          "categories": {
+            "bike_lane": 10,
+            "marked_shared_use": 1,
+            "transition_to_bmut": 3,
+            "paved_shoulder": 4,
+            "cycle_track": 6,
+            "separated_bike_lane": 5,
+            "crossbike": 1
+          },
+          "inserted": 0,
+          "updated": 0,
+          "unchanged": 0,
+          "committed": 0,
+          "failed_records": 0,
+          "dry_run": true,
+          "retrieval_complete": false,
+          "retained_not_seen": 0,
+          "would_insert": 30,
+          "would_update": 0,
+          "would_leave_unchanged": 0
+        },
+        "cambridge": {
+          "source_key": "cambridge_cycling",
+          "mode": "pilot",
+          "source_count": 1541,
+          "fetched": 30,
+          "valid_geometries": 30,
+          "rejected_geometries": 0,
+          "missing_geometries": 0,
+          "missing_municipal_ids": 0,
+          "categories": {
+            "signed_route": 12,
+            "bike_lane": 14,
+            "shared_lane": 3,
+            "paved_shoulder": 1
+          },
+          "inserted": 0,
+          "updated": 0,
+          "unchanged": 0,
+          "committed": 0,
+          "failed_records": 0,
+          "dry_run": true,
+          "retrieval_complete": false,
+          "retained_not_seen": 0,
+          "would_insert": 30,
+          "would_update": 0,
+          "would_leave_unchanged": 0
+        }
+      },
+      "success": true,
+      "finished_at": "2026-11-19T23:01:36.314434+00:00"
+    },
+    "pilot": {
+      "started_at": "2026-11-19T23:01:37.078732+00:00",
+      "mode": "pilot",
+      "dry_run": false,
+      "pilot_limit": 30,
+      "municipalities": {
+        "waterloo": {
+          "source_key": "waterloo_cycling",
+          "mode": "pilot",
+          "source_count": 1024,
+          "fetched": 30,
+          "valid_geometries": 30,
+          "rejected_geometries": 0,
+          "missing_geometries": 0,
+          "missing_municipal_ids": 0,
+          "categories": {
+            "paved_shoulder": 5,
+            "bike_lane": 18,
+            "signed_route": 7
+          },
+          "inserted": 30,
+          "updated": 0,
+          "unchanged": 0,
+          "committed": 30,
+          "failed_records": 0,
+          "dry_run": false,
+          "retrieval_complete": false,
+          "retained_not_seen": 0,
+          "import_id": "9330cb76-922d-4084-a221-5a9201bfc8dd"
+        },
+        "kitchener": {
+          "source_key": "kitchener_cycling",
+          "mode": "pilot",
+          "source_count": 1629,
+          "fetched": 30,
+          "valid_geometries": 30,
+          "rejected_geometries": 0,
+          "missing_geometries": 0,
+          "missing_municipal_ids": 0,
+          "categories": {
+            "bike_lane": 10,
+            "marked_shared_use": 1,
+            "transition_to_bmut": 3,
+            "paved_shoulder": 4,
+            "cycle_track": 6,
+            "separated_bike_lane": 5,
+            "crossbike": 1
+          },
+          "inserted": 30,
+          "updated": 0,
+          "unchanged": 0,
+          "committed": 30,
+          "failed_records": 0,
+          "dry_run": false,
+          "retrieval_complete": false,
+          "retained_not_seen": 0,
+          "import_id": "830530c2-37e0-489a-8128-53b79cfc3613"
+        },
+        "cambridge": {
+          "source_key": "cambridge_cycling",
+          "mode": "pilot",
+          "source_count": 1541,
+          "fetched": 30,
+          "valid_geometries": 30,
+          "rejected_geometries": 0,
+          "missing_geometries": 0,
+          "missing_municipal_ids": 0,
+          "categories": {
+            "signed_route": 12,
+            "bike_lane": 14,
+            "shared_lane": 3,
+            "paved_shoulder": 1
+          },
+          "inserted": 30,
+          "updated": 0,
+          "unchanged": 0,
+          "committed": 30,
+          "failed_records": 0,
+          "dry_run": false,
+          "retrieval_complete": false,
+          "retained_not_seen": 0,
+          "import_id": "b9bbc290-c762-4144-a340-4618dfa51ca8"
+        }
+      },
+      "success": true,
+      "finished_at": "2026-11-19T23:01:57.959524+00:00"
+    },
+    "pilot_repeat": {
+      "started_at": "2026-11-19T23:01:58.583287+00:00",
+      "mode": "pilot",
+      "dry_run": false,
+      "pilot_limit": 30,
+      "municipalities": {
+        "waterloo": {
+          "source_key": "waterloo_cycling",
+          "mode": "pilot",
+          "source_count": 1024,
+          "fetched": 30,
+          "valid_geometries": 30,
+          "rejected_geometries": 0,
+          "missing_geometries": 0,
+          "missing_municipal_ids": 0,
+          "categories": {
+            "paved_shoulder": 5,
+            "bike_lane": 18,
+            "signed_route": 7
+          },
+          "inserted": 0,
+          "updated": 0,
+          "unchanged": 30,
+          "committed": 30,
+          "failed_records": 0,
+          "dry_run": false,
+          "retrieval_complete": false,
+          "retained_not_seen": 0,
+          "import_id": "b4deb1ce-eaac-4e42-b345-693d80932e5e"
+        },
+        "kitchener": {
+          "source_key": "kitchener_cycling",
+          "mode": "pilot",
+          "source_count": 1629,
+          "fetched": 30,
+          "valid_geometries": 30,
+          "rejected_geometries": 0,
+          "missing_geometries": 0,
+          "missing_municipal_ids": 0,
+          "categories": {
+            "bike_lane": 10,
+            "marked_shared_use": 1,
+            "transition_to_bmut": 3,
+            "paved_shoulder": 4,
+            "cycle_track": 6,
+            "separated_bike_lane": 5,
+            "crossbike": 1
+          },
+          "inserted": 0,
+          "updated": 0,
+          "unchanged": 30,
+          "committed": 30,
+          "failed_records": 0,
+          "dry_run": false,
+          "retrieval_complete": false,
+          "retained_not_seen": 0,
+          "import_id": "274194ee-65bc-4da6-92fa-ec4409df85b0"
+        },
+        "cambridge": {
+          "source_key": "cambridge_cycling",
+          "mode": "pilot",
+          "source_count": 1541,
+          "fetched": 30,
+          "valid_geometries": 30,
+          "rejected_geometries": 0,
+          "missing_geometries": 0,
+          "missing_municipal_ids": 0,
+          "categories": {
+            "signed_route": 12,
+            "bike_lane": 14,
+            "shared_lane": 3,
+            "paved_shoulder": 1
+          },
+          "inserted": 0,
+          "updated": 0,
+          "unchanged": 30,
+          "committed": 30,
+          "failed_records": 0,
+          "dry_run": false,
+          "retrieval_complete": false,
+          "retained_not_seen": 0,
+          "import_id": "bc87a7e0-499c-44c8-9d39-8fc393bb15be"
+        }
+      },
+      "success": true,
+      "finished_at": "2026-11-19T23:02:19.357566+00:00"
+    },
+    "full": {
+      "started_at": "2026-11-19T23:02:21.770852+00:00",
+      "mode": "full",
+      "dry_run": false,
+      "pilot_limit": null,
+      "municipalities": {
+        "waterloo": {
+          "source_key": "waterloo_cycling",
+          "mode": "full",
+          "source_count": 1024,
+          "fetched": 1024,
+          "valid_geometries": 1024,
+          "rejected_geometries": 0,
+          "missing_geometries": 0,
+          "missing_municipal_ids": 0,
+          "categories": {
+            "paved_shoulder": 16,
+            "bike_lane": 662,
+            "signed_route": 187,
+            "buffered_bike_lane": 64,
+            "raised_cycle_track": 57,
+            "separated_bike_lane": 38
+          },
+          "inserted": 994,
+          "updated": 0,
+          "unchanged": 30,
+          "committed": 1024,
+          "failed_records": 0,
+          "dry_run": false,
+          "retrieval_complete": true,
+          "retained_not_seen": 0,
+          "import_id": "8edc7d5c-f337-4aee-b542-5a111bd9dccb"
+        },
+        "kitchener": {
+          "source_key": "kitchener_cycling",
+          "mode": "full",
+          "source_count": 1629,
+          "fetched": 1629,
+          "valid_geometries": 1629,
+          "rejected_geometries": 0,
+          "missing_geometries": 0,
+          "missing_municipal_ids": 0,
+          "categories": {
+            "bike_lane": 893,
+            "marked_shared_use": 70,
+            "transition_to_bmut": 108,
+            "paved_shoulder": 147,
+            "cycle_track": 105,
+            "separated_bike_lane": 135,
+            "crossbike": 95,
+            "neighbourhood_bikeway": 57,
+            "signed_route": 8,
+            "contraflow_bike_lane": 9,
+            "pedestrian_link": 1,
+            "separate_crossride": 1
+          },
+          "inserted": 1599,
+          "updated": 0,
+          "unchanged": 30,
+          "committed": 1629,
+          "failed_records": 0,
+          "dry_run": false,
+          "retrieval_complete": true,
+          "retained_not_seen": 0,
+          "import_id": "cd984fc0-521a-4841-9f41-caf730b9e7e7"
+        },
+        "cambridge": {
+          "source_key": "cambridge_cycling",
+          "mode": "full",
+          "source_count": 1541,
+          "fetched": 1541,
+          "valid_geometries": 1541,
+          "rejected_geometries": 0,
+          "missing_geometries": 0,
+          "missing_municipal_ids": 0,
+          "categories": {
+            "signed_route": 323,
+            "bike_lane": 266,
+            "shared_lane": 126,
+            "paved_shoulder": 63,
+            "unknown": 1,
+            "park_trail": 145,
+            "multi_use_path": 507,
+            "access_link": 7,
+            "parking_lot_link": 16,
+            "walkway": 34,
+            "bridge": 28,
+            "park_road": 4,
+            "boardwalk": 7,
+            "road_link": 10,
+            "informal_trail": 4
+          },
+          "inserted": 1511,
+          "updated": 0,
+          "unchanged": 30,
+          "committed": 1541,
+          "failed_records": 0,
+          "dry_run": false,
+          "retrieval_complete": true,
+          "retained_not_seen": 0,
+          "import_id": "8da45fe0-1cdd-4543-af7e-8334266a0494"
+        }
+      },
+      "success": true,
+      "finished_at": "2026-11-19T23:03:46.966875+00:00"
+    },
+    "full_repeat": {
+      "started_at": "2026-11-19T23:03:47.647343+00:00",
+      "mode": "full",
+      "dry_run": false,
+      "pilot_limit": null,
+      "municipalities": {
+        "waterloo": {
+          "source_key": "waterloo_cycling",
+          "mode": "full",
+          "source_count": 1024,
+          "fetched": 1024,
+          "valid_geometries": 1024,
+          "rejected_geometries": 0,
+          "missing_geometries": 0,
+          "missing_municipal_ids": 0,
+          "categories": {
+            "paved_shoulder": 16,
+            "bike_lane": 662,
+            "signed_route": 187,
+            "buffered_bike_lane": 64,
+            "raised_cycle_track": 57,
+            "separated_bike_lane": 38
+          },
+          "inserted": 0,
+          "updated": 0,
+          "unchanged": 1024,
+          "committed": 1024,
+          "failed_records": 0,
+          "dry_run": false,
+          "retrieval_complete": true,
+          "retained_not_seen": 0,
+          "import_id": "024586d9-bc70-4098-b366-7560daa80162"
+        },
+        "kitchener": {
+          "source_key": "kitchener_cycling",
+          "mode": "full",
+          "source_count": 1629,
+          "fetched": 1629,
+          "valid_geometries": 1629,
+          "rejected_geometries": 0,
+          "missing_geometries": 0,
+          "missing_municipal_ids": 0,
+          "categories": {
+            "bike_lane": 893,
+            "marked_shared_use": 70,
+            "transition_to_bmut": 108,
+            "paved_shoulder": 147,
+            "cycle_track": 105,
+            "separated_bike_lane": 135,
+            "crossbike": 95,
+            "neighbourhood_bikeway": 57,
+            "signed_route": 8,
+            "contraflow_bike_lane": 9,
+            "pedestrian_link": 1,
+            "separate_crossride": 1
+          },
+          "inserted": 0,
+          "updated": 0,
+          "unchanged": 1629,
+          "committed": 1629,
+          "failed_records": 0,
+          "dry_run": false,
+          "retrieval_complete": true,
+          "retained_not_seen": 0,
+          "import_id": "1fb62564-1950-4346-a247-d24a8b3484b1"
+        },
+        "cambridge": {
+          "source_key": "cambridge_cycling",
+          "mode": "full",
+          "source_count": 1541,
+          "fetched": 1541,
+          "valid_geometries": 1541,
+          "rejected_geometries": 0,
+          "missing_geometries": 0,
+          "missing_municipal_ids": 0,
+          "categories": {
+            "signed_route": 323,
+            "bike_lane": 266,
+            "shared_lane": 126,
+            "paved_shoulder": 63,
+            "unknown": 1,
+            "park_trail": 145,
+            "multi_use_path": 507,
+            "access_link": 7,
+            "parking_lot_link": 16,
+            "walkway": 34,
+            "bridge": 28,
+            "park_road": 4,
+            "boardwalk": 7,
+            "road_link": 10,
+            "informal_trail": 4
+          },
+          "inserted": 0,
+          "updated": 0,
+          "unchanged": 1541,
+          "committed": 1541,
+          "failed_records": 0,
+          "dry_run": false,
+          "retrieval_complete": true,
+          "retained_not_seen": 0,
+          "import_id": "d9d6fbc6-50e8-4180-9a4a-89f08c1cef4b"
+        }
+      },
+      "success": true,
+      "finished_at": "2026-11-19T23:04:43.989707+00:00"
+    }
+  },
+  "cleanup": true,
+  "image_id": "sha256:94146ac37bc61e2322f88016056c5920729cb8c64c8542ed590af8fc2abdac07",
+  "migration_and_rls_checks": "passed in public and extensions layouts",
+  "integration_tests": ".......                                                                  [100%]\n7 passed in 1.01s\n",
+  "versions": "PostgreSQL 16.9 (Debian 16.9-1.pgdg110+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 10.2.1-6) 10.2.1 20210110, 64-bit\nPOSTGIS=\"3.5.2 dea6d0a\" [EXTENSION] PGSQL=\"160\" GEOS=\"3.9.0-CAPI-1.16.2\" PROJ=\"7.2.1 NETWORK_ENABLED=OFF URL_ENDPOINT=https://cdn.proj.org USER_WRITABLE_DIRECTORY=/var/lib/postgresql/.local/share/proj DATABASE_PATH=/usr/share/proj/proj.db\" (compiled against PROJ 7.2.1) LIBXML=\"2.9.10\" LIBJSON=\"0.15\" LIBPROTOBUF=\"1.3.3\" WAGYU=\"0.5.0 (Internal)\"",
+  "controlled_update": {
+    "changed": {
+      "source_key": "waterloo_cycling",
+      "mode": "pilot",
+      "source_count": 1024,
+      "fetched": 2,
+      "valid_geometries": 2,
+      "rejected_geometries": 0,
+      "missing_geometries": 0,
+      "missing_municipal_ids": 0,
+      "categories": {
+        "paved_shoulder": 1,
+        "bike_lane": 1
+      },
+      "inserted": 0,
+      "updated": 1,
+      "unchanged": 1,
+      "committed": 2,
+      "failed_records": 0,
+      "dry_run": false,
+      "retrieval_complete": false,
+      "retained_not_seen": 28,
+      "import_id": "628a079d-15c8-41e1-81e2-e5667297fcef"
+    },
+    "restored": {
+      "source_key": "waterloo_cycling",
+      "mode": "pilot",
+      "source_count": 1024,
+      "fetched": 2,
+      "valid_geometries": 2,
+      "rejected_geometries": 0,
+      "missing_geometries": 0,
+      "missing_municipal_ids": 0,
+      "categories": {
+        "paved_shoulder": 1,
+        "bike_lane": 1
+      },
+      "inserted": 0,
+      "updated": 1,
+      "unchanged": 1,
+      "committed": 2,
+      "failed_records": 0,
+      "dry_run": false,
+      "retrieval_complete": false,
+      "retained_not_seen": 28,
+      "import_id": "1ead98e2-ec90-4231-aa71-bf22072f4910"
+    }
+  },
+  "database_validation": [
+    {
+      "source_key": "cambridge_cycling",
+      "rows": 1541,
+      "unique_ids": 1541,
+      "unique_oids": 1541,
+      "valid_geometries": 1541,
+      "spatial_hits": 1541,
+      "inferred_protection": 0
+    },
+    {
+      "source_key": "kitchener_cycling",
+      "rows": 1629,
+      "unique_ids": 1629,
+      "unique_oids": 1629,
+      "valid_geometries": 1629,
+      "spatial_hits": 1629,
+      "inferred_protection": 0
+    },
+    {
+      "source_key": "waterloo_cycling",
+      "rows": 1024,
+      "unique_ids": 1024,
+      "unique_oids": 1024,
+      "valid_geometries": 1024,
+      "spatial_hits": 1024,
+      "inferred_protection": 0
+    }
+  ],
+  "database_categories": [
+    {
+      "source_key": "cambridge_cycling",
+      "normalized_category": "access_link",
+      "records": 7
+    },
+    {
+      "source_key": "cambridge_cycling",
+      "normalized_category": "bike_lane",
+      "records": 266
+    },
+    {
+      "source_key": "cambridge_cycling",
+      "normalized_category": "boardwalk",
+      "records": 7
+    },
+    {
+      "source_key": "cambridge_cycling",
+      "normalized_category": "bridge",
+      "records": 28
+    },
+    {
+      "source_key": "cambridge_cycling",
+      "normalized_category": "informal_trail",
+      "records": 4
+    },
+    {
+      "source_key": "cambridge_cycling",
+      "normalized_category": "multi_use_path",
+      "records": 507
+    },
+    {
+      "source_key": "cambridge_cycling",
+      "normalized_category": "parking_lot_link",
+      "records": 16
+    },
+    {
+      "source_key": "cambridge_cycling",
+      "normalized_category": "park_road",
+      "records": 4
+    },
+    {
+      "source_key": "cambridge_cycling",
+      "normalized_category": "park_trail",
+      "records": 145
+    },
+    {
+      "source_key": "cambridge_cycling",
+      "normalized_category": "paved_shoulder",
+      "records": 63
+    },
+    {
+      "source_key": "cambridge_cycling",
+      "normalized_category": "road_link",
+      "records": 10
+    },
+    {
+      "source_key": "cambridge_cycling",
+      "normalized_category": "shared_lane",
+      "records": 126
+    },
+    {
+      "source_key": "cambridge_cycling",
+      "normalized_category": "signed_route",
+      "records": 323
+    },
+    {
+      "source_key": "cambridge_cycling",
+      "normalized_category": "unknown",
+      "records": 1
+    },
+    {
+      "source_key": "cambridge_cycling",
+      "normalized_category": "walkway",
+      "records": 34
+    },
+    {
+      "source_key": "kitchener_cycling",
+      "normalized_category": "bike_lane",
+      "records": 893
+    },
+    {
+      "source_key": "kitchener_cycling",
+      "normalized_category": "contraflow_bike_lane",
+      "records": 9
+    },
+    {
+      "source_key": "kitchener_cycling",
+      "normalized_category": "crossbike",
+      "records": 95
+    },
+    {
+      "source_key": "kitchener_cycling",
+      "normalized_category": "cycle_track",
+      "records": 105
+    },
+    {
+      "source_key": "kitchener_cycling",
+      "normalized_category": "marked_shared_use",
+      "records": 70
+    },
+    {
+      "source_key": "kitchener_cycling",
+      "normalized_category": "neighbourhood_bikeway",
+      "records": 57
+    },
+    {
+      "source_key": "kitchener_cycling",
+      "normalized_category": "paved_shoulder",
+      "records": 147
+    },
+    {
+      "source_key": "kitchener_cycling",
+      "normalized_category": "pedestrian_link",
+      "records": 1
+    },
+    {
+      "source_key": "kitchener_cycling",
+      "normalized_category": "separate_crossride",
+      "records": 1
+    },
+    {
+      "source_key": "kitchener_cycling",
+      "normalized_category": "separated_bike_lane",
+      "records": 135
+    },
+    {
+      "source_key": "kitchener_cycling",
+      "normalized_category": "signed_route",
+      "records": 8
+    },
+    {
+      "source_key": "kitchener_cycling",
+      "normalized_category": "transition_to_bmut",
+      "records": 108
+    },
+    {
+      "source_key": "waterloo_cycling",
+      "normalized_category": "bike_lane",
+      "records": 662
+    },
+    {
+      "source_key": "waterloo_cycling",
+      "normalized_category": "buffered_bike_lane",
+      "records": 64
+    },
+    {
+      "source_key": "waterloo_cycling",
+      "normalized_category": "paved_shoulder",
+      "records": 16
+    },
+    {
+      "source_key": "waterloo_cycling",
+      "normalized_category": "raised_cycle_track",
+      "records": 57
+    },
+    {
+      "source_key": "waterloo_cycling",
+      "normalized_category": "separated_bike_lane",
+      "records": 38
+    },
+    {
+      "source_key": "waterloo_cycling",
+      "normalized_category": "signed_route",
+      "records": 187
+    }
+  ],
+  "source_attribution": [
+    {
+      "source_key": "cambridge_cycling",
+      "publisher": "City of Cambridge",
+      "arcgis_item_id": "423bf24abf76441cad8a1f4b8b982ede",
+      "attribution": "Contains information licensed under the Open Government Licence – City of Cambridge. The suitability of this dataset for any other uses beyond those specified in the Purpose section of this document is not guaranteed, and the user assumes all risk for such uses. The City of Cambridge, ON assumes no legal responsibility for works derived from this dataset.",
+      "licence_url": "https://maps.cambridge.ca/images/opendata/Open%20data%20licence.pdf"
+    },
+    {
+      "source_key": "kitchener_cycling",
+      "publisher": "City of Kitchener",
+      "arcgis_item_id": "18817096d9ee49cca89f6a0d6092c2e7",
+      "attribution": "City of Kitchener - Infrastructure Services - Transportation Services",
+      "licence_url": "https://www.kitchener.ca/council-and-city-administration/data-and-maps/open-data-licence/"
+    },
+    {
+      "source_key": "waterloo_cycling",
+      "publisher": "City of Waterloo",
+      "arcgis_item_id": "416741dbcb40451899b84ca7e10a80ee",
+      "attribution": "City of Waterloo",
+      "licence_url": null
+    }
+  ],
+  "unused_routing_traffic_rows": "0",
+  "backend_tests": "........................................................................ [ 30%]\n........................................................................ [ 60%]\n........................................................................ [ 90%]\n........................                                                 [100%]\n240 passed in 13.14s\n",
+  "ruff": "All checks passed!\n",
+  "finished_at": "2026-11-19T23:04:59.509382+00:00"
+}

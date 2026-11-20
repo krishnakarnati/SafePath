@@ -1,4 +1,4 @@
-"""Fetch and validate a local GeoJSON pilot from the two municipal cycling layers."""
+"""Fetch and validate municipal cycling infrastructure; full audit is in cycling_audit."""
 
 import argparse
 import json
@@ -12,7 +12,7 @@ from pyproj import Transformer
 from pyproj.exceptions import ProjError
 from shapely.geometry import LineString
 
-from pipeline.cycling import LAYERS, arcgis_json, check_layer
+from pipeline.cycling import LAYERS, arcgis_json, check_layer, object_id_field
 from safepath.config import PROCESSED_DIR
 
 logger = logging.getLogger(__name__)
@@ -20,13 +20,14 @@ OUTPUT = PROCESSED_DIR / "cycling_infrastructure_pilot.geojson"
 MUNICIPALITIES = {
     "waterloo": ("ASSET_ID", "ASSET_TYPE", "LIFECYCLESTATUS"),
     "kitchener": ("ACTIVETRANSPORTID", "SUBCATEGORY", "STATUS"),
+    "cambridge": ("ASSSET_ID", "TYPE", "STATUS"),
 }
 CLASSIFICATIONS = {
     "waterloo": {
         "buffered bike lane": "buffered_bike_lane",
         "conventional bike lane": "bike_lane",
         "paved shoulder": "paved_shoulder",
-        "raised cycle track": "cycle_track",
+        "raised cycle track": "raised_cycle_track",
         "separated bike lane": "separated_bike_lane",
         "signed route with mixed traffi": "signed_route",
     },
@@ -44,17 +45,27 @@ CLASSIFICATIONS = {
         "signed route": "signed_route",
         "transition to bmut": "transition_to_bmut",
     },
+    "cambridge": {
+        "bike lane": "bike_lane", "wide shared lane": "shared_lane",
+        "paved shoulder": "paved_shoulder", "signed route": "signed_route",
+        "multi-use primary": "multi_use_path", "multi-use secondary": "multi_use_path",
+        "park": "park_trail", "access": "access_link", "parking lot": "parking_lot_link",
+        "walkway": "walkway", "bridge": "bridge", "park road": "park_road",
+        "boardwalk structure": "boardwalk", "road": "road_link", "informal": "informal_trail",
+    },
 }
 
 
-def fetch_records(municipality: str, max_records: int, page_size: int = 100) -> list[tuple[dict, int]]:
+def fetch_records(municipality: str, max_records: int, page_size: int = 100,
+                  diagnostics: dict | None = None) -> list[tuple[dict, int]]:
     """Fetch a bounded, ordered snapshot of layer object IDs and reconcile each batch."""
     if max_records < 1 or page_size < 1:
         raise ValueError("Record limit and page size must be positive")
     url, required_fields = LAYERS[f"{municipality}_cycling"]
     metadata = check_layer(url, required_fields)
-    oid = metadata["objectIdField"]
-    if oid != "OBJECTID":
+    oid = object_id_field(metadata) if "fields" in metadata else metadata["objectIdField"]
+    expected_oid = "OBJECTID_1" if municipality == "cambridge" else "OBJECTID"
+    if oid != expected_oid:
         raise ValueError(f"Unexpected object ID field for {municipality}: {oid}")
     query = f"{url}/query"
     index = arcgis_json(query, where="1=1", returnIdsOnly="true")
@@ -65,13 +76,16 @@ def fetch_records(municipality: str, max_records: int, page_size: int = 100) -> 
     selected = sorted(set(ids))[:max_records]
     if len(set(ids)) != len(ids):
         logger.warning("%s: duplicate IDs in the ArcGIS index", municipality)
+    if diagnostics is not None:
+        diagnostics["duplicate_index_rows"] = len(ids) - len(set(ids))
+        diagnostics["duplicate_feature_rows"] = []
     records = []
     batch_size = min(page_size, metadata["maxRecordCount"], 100)
     for offset in range(0, len(selected), batch_size):
         batch = selected[offset:offset + batch_size]
         page = arcgis_json(query, objectIds=",".join(map(str, batch)), outFields="*",
                            returnGeometry="true", returnZ="false", returnM="false")
-        by_id, epsg = read_page(page, oid, set(batch))
+        by_id, epsg = read_page(page, oid, set(batch), diagnostics)
         records.extend((by_id[value], epsg) for value in batch)
     return records
 
@@ -85,7 +99,7 @@ def spatial_reference(reference: dict) -> int:
     return epsg
 
 
-def read_page(page: dict, oid: str, expected: set[int]) -> tuple[dict, int]:
+def read_page(page: dict, oid: str, expected: set[int], diagnostics: dict | None = None) -> tuple[dict, int]:
     features = page.get("features")
     if page.get("exceededTransferLimit") or not isinstance(features, list):
         raise ValueError("Incomplete ArcGIS feature response")
@@ -102,6 +116,8 @@ def read_page(page: dict, oid: str, expected: set[int]) -> tuple[dict, int]:
             if by_id[value] != feature:
                 raise ValueError(f"Conflicting ArcGIS records for object ID {value}")
             logger.warning("Ignoring repeated ArcGIS object ID %s in feature page", value)
+            if diagnostics is not None:
+                diagnostics.setdefault("duplicate_feature_rows", []).append(value)
         by_id[value] = feature
     if expected != by_id.keys():
         raise ValueError(f"Incomplete ArcGIS batch, missing object IDs: {sorted(expected - by_id.keys())}")
@@ -125,8 +141,8 @@ def wgs84_geometry(geometry: dict | None, epsg: int) -> dict:
                     or any(type(axis) not in (float, int) or not math.isfinite(axis) for axis in vertex)):
                 raise ValueError("Invalid two-dimensional polyline vertex")
             lon, lat = transformer.transform(*vertex, errcheck=True)
-            if not (-80.75 <= lon <= -80.30 and 43.32 <= lat <= 43.65):
-                raise ValueError(f"Coordinate outside the Waterloo–Kitchener validation bounds: {lon}, {lat}")
+            if not (-80.8 <= lon <= -80.15 and 43.2 <= lat <= 43.7):
+                raise ValueError(f"Coordinate outside broad KWC validation bounds: {lon}, {lat}")
             coords.append([lon, lat])
         if not LineString(coords).is_valid:
             raise ValueError("Invalid polyline part")
@@ -159,13 +175,15 @@ def validate_records(municipality: str, records: list[tuple[dict, int]]) -> tupl
     municipal_ids = Counter()
     for record, epsg in records:
         attributes = record["attributes"]
-        # Both published layers declare OBJECTID. Keep it separate from the civic asset ID.
-        object_id = attributes["OBJECTID"]
+        # Cambridge's true OID is OBJECTID_1; OBJECTID is only a double-valued attribute.
+        object_id = attributes["OBJECTID_1" if municipality == "cambridge" else "OBJECTID"]
         properties = classify(municipality, attributes)
         properties["arcgis_object_id"] = object_id
         raw_categories[str(properties["raw_category"])] += 1
         municipal_id = properties["municipal_record_id"]
-        municipal_ids[municipal_id if type(municipal_id) is int else None] += 1
+        valid_id = ((type(municipal_id) is int and municipal_id >= 0)
+                    or (isinstance(municipal_id, str) and bool(municipal_id.strip())))
+        municipal_ids[municipal_id if valid_id else None] += 1
         crs.add(epsg)
         try:
             geometry = wgs84_geometry(record.get("geometry"), epsg)
@@ -207,10 +225,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-records", type=int, default=30, help="Maximum records per municipality")
     parser.add_argument("--page-size", type=int, default=100, help="Maximum records per HTTP batch")
     parser.add_argument("--output", type=Path, default=OUTPUT)
+    parser.add_argument("--municipalities", nargs="+", choices=list(MUNICIPALITIES), default=["waterloo", "kitchener"])
     args = parser.parse_args(argv)
     features = []
     try:
-        for municipality in MUNICIPALITIES:
+        for municipality in args.municipalities:
             city_features, stats = validate_records(
                 municipality, fetch_records(municipality, args.max_records, args.page_size),
             )

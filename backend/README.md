@@ -83,6 +83,9 @@ gives that time for routing; returned routes are re-scored with the exact time a
 
 Without `DATABASE_URL`, feedback is written to `data/feedback/*.jsonl` for local development.
 
+The new `20261119000000_cycling_foundation.sql` migration is **prepared only** for Step 2B.1.
+Do not include it in a database push until the [cycling preflight checks](../docs/CYCLING_DATA.md#step-2b2-preflight--no-deployment-yet) are complete.
+
 ## Environment
 
 | var | default | |
