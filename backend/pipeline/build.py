@@ -26,6 +26,7 @@ from scipy.spatial import cKDTree
 from shapely import STRtree
 from shapely.geometry import shape
 
+from pipeline.segment_identity import compose_mappings, map_segments, persisted_mappings
 from safepath import opening_hours as oh
 from safepath.config import (
     BAR_AMENITIES,
@@ -202,6 +203,25 @@ def lit_fraction(lines, lamp_tree: cKDTree | None) -> np.ndarray:
 
 def main():
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
+    mappings_path = PROCESSED_DIR / "segment_id_mappings.json"
+    previous_store = None
+    previous_mappings = []
+    if FEATURE_ARRAYS_PATH.exists() and FEATURE_STORE_PATH.exists():
+        try:
+            from safepath.store import load_from_file
+
+            previous_store = load_from_file()
+        except (KeyError, ValueError, OSError):
+            # A corrupt or incompatible old local artifact is not a trusted mapping source.
+            previous_store = None
+        if mappings_path.exists():
+            previous_mappings = [
+                (r["source_segment_id"], r["current_segment_id"], r["status"], r["coverage"])
+                for r in orjson.loads(mappings_path.read_bytes())
+            ]
+    elif mappings_path.exists():
+        mappings_path.unlink()
+
     area_feature = json.loads(STUDY_AREA_PATH.read_text())
     area = shape(area_feature["geometry"])
 
@@ -276,6 +296,21 @@ def main():
 
     node_ids = np.array(sorted(nodes), dtype=np.int64)
     node_index = {n: i for i, n in enumerate(node_ids.tolist())}
+
+    if previous_store is not None:
+        old_segments = [
+            (previous_store.seg_id[i], shapely.linestrings(to_utm_xy(previous_store.segment_coords(i))))
+            for i in range(len(previous_store.seg_id))
+        ]
+        new_segments = [
+            (f"{s['u']}-{s['v']}", shapely.linestrings(to_utm_xy(np.asarray(s["coords"]))))
+            for s in segments
+        ]
+        current_mappings = map_segments(old_segments, new_segments)
+        mappings = compose_mappings(previous_mappings, current_mappings)
+    else:
+        mappings = []
+
     np.savez_compressed(
         FEATURE_ARRAYS_PATH,
         node_osm_id=node_ids,
@@ -312,6 +347,7 @@ def main():
     }
     with gzip.open(FEATURE_STORE_PATH, "wb") as f:
         f.write(orjson.dumps(doc))
+    mappings_path.write_bytes(orjson.dumps([mapping.__dict__ for mapping in persisted_mappings(mappings)]))
     size = (FEATURE_STORE_PATH.stat().st_size + FEATURE_ARRAYS_PATH.stat().st_size) / 1e6
     print(f"wrote {FEATURE_ARRAYS_PATH.name} + {FEATURE_STORE_PATH.name} ({size:.1f} MB)")
     print(f"  {meta['lit_length_share']:.1%} of network length is within {T.lit_radius_m:.0f} m of a light pole")

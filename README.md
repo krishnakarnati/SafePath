@@ -85,3 +85,12 @@ frontend, and study-mode tooling with an analysis script.
 Still needs people: finalising the study-area boundary, the Google Cloud project with restricted keys,
 the Supabase/Render/Vercel projects, the Waterloo streetlight data request, the ethics check, the field
 survey, and running the user study.
+
+### Segment identity across network refreshes
+
+Segment IDs are the sorted OSM endpoint-node pair (`<node-a>-<node-b>`), not an array position.
+Rebuilds compare old and new geometry and persist only changed aliases. Old segments that are
+covered at least 80% by a rebuilt segment map to it, including longer merged segments; splits map
+to each substantial child segment, while ambiguous or unmatched IDs remain stored explicitly.
+If an old ID returns to the network, it resolves directly to itself. Stable IDs are not stored
+as aliases.

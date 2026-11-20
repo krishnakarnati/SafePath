@@ -17,12 +17,15 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
-from . import feedback, router
+from . import ask, feedback, router
 from .buddy import BuddyService
 from .buddy import create_router as create_buddy_router
 from .config import (
+    ASK_MAX_AUDIO_BYTES,
+    ASK_MAX_CHARS,
+    ASK_MAX_SECONDS,
     ATTRIBUTION,
     AVOID_CLEARANCE_M,
     AVOID_RADIUS_M,
@@ -92,9 +95,24 @@ class StudyResponse(BaseModel):
     request_id: str | None = Field(None, max_length=64)
 
 
+class AskRequest(BaseModel):
+    """A spoken request (base64 `audio` and its MediaRecorder type) or, e.g. for tests, `text`."""
+    audio: str | None = Field(None, max_length=ASK_MAX_AUDIO_BYTES * 4 // 3 + 4)
+    audio_type: str = Field("", max_length=64)
+    text: str | None = Field(None, min_length=1, max_length=ASK_MAX_CHARS)
+    session_id: str = Field(min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def one_request(self):
+        if (self.audio is None) == (self.text is None):
+            raise ValueError("Send either audio or text")
+        return self
+
+
 class State:
     store: FeatureStore
     feedback: feedback.LocalStore | feedback.PostgresStore
+    segment_id_mappings: dict[str, list[str]] = {}
     cache = router.RouteCache()
     reports_loaded_at = 0.0
     lighting_payload: dict | None = None
@@ -108,7 +126,8 @@ def refresh_reports(force: bool = False):
         return
     try:
         night, day = feedback.report_penalties(
-            state.feedback.segment_reports(), state.store.seg_index, len(state.store.seg_id))
+            state.feedback.segment_reports(), state.store.seg_index, len(state.store.seg_id),
+            segment_mappings=state.segment_id_mappings)
         state.store.report_penalty_night, state.store.report_penalty_day = night, day
     except Exception:  # noqa: BLE001 — reports are a bonus factor; routing must keep working
         log.exception("could not refresh segment reports")
@@ -121,6 +140,7 @@ async def lifespan(_: FastAPI):
     state.buddies = BuddyService(state.store)
     state.lighting_payload = None
     state.feedback = feedback.open_store()
+    state.segment_id_mappings = state.feedback.segment_id_mappings()
     refresh_reports(force=True)
     log.info("feature store loaded: %s", state.store.meta["counts"])
     yield
@@ -152,6 +172,7 @@ def get_config():
         "disclaimer": DISCLAIMER,
         "attribution": ATTRIBUTION,
         "help_near_m": THRESHOLDS.help_near_m,
+        "ask": {"enabled": ask.enabled(), "max_seconds": ASK_MAX_SECONDS},
     }
 
 
@@ -174,6 +195,15 @@ def post_route(req: RouteRequest):
                    for r in result["routes"]},
     })
     return result
+
+
+@app.post("/ask")
+def post_ask(body: AskRequest):
+    """A spoken request turned into planner fields (#16). It is never stored or logged."""
+    try:
+        return ask.interpret(body.session_id, text=body.text, audio=body.audio, audio_type=body.audio_type)
+    except ask.AskError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from None
 
 
 @app.get("/layers/lighting")

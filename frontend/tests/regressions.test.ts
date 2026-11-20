@@ -5,6 +5,7 @@ import React, { act } from 'react'
 import { createServer } from 'vite'
 import { mockRoute } from '../src/mocks/routes.ts'
 import { mockConfig } from '../src/mocks/data.ts'
+import { MOCK_HEARD, mockAsk } from '../src/mocks/ask.ts'
 import { validateRouteResponse } from '../src/api/routeValidation.ts'
 import { quickPickTarget, routeTripKey } from '../src/lib/tripStops.ts'
 import type { Business, RouteRequest, RouteResponse } from '../src/api/types.ts'
@@ -526,6 +527,76 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
       await act(async () => document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
       await click('Add stop')
       assert.equal(map().getAttribute('data-pan-key'), '')
+    })
+    await reset()
+    pending.length = 0
+    await t.test('Reset clears spoken changes even when saved preferences are the defaults', async () => {
+      // A microphone, GPS and a saved Home, so "Get me home, avoid the bar strip" can run through the real dialog.
+      const nav = dom.window.navigator
+      const fakes = {
+        isSecureContext: [dom.window, true],
+        permissions: [nav, { query: async () => ({ state: 'granted' }) }],
+        geolocation: [nav, { getCurrentPosition: (ok: PositionCallback) => ok({ coords: { latitude: a.lat, longitude: a.lng } } as GeolocationPosition) }],
+        mediaDevices: [nav, { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) }],
+        MediaRecorder: [
+          globalThis,
+          class {
+            static isTypeSupported = () => true
+            state = 'inactive'
+            mimeType = 'audio/webm'
+            ondataavailable = (_: { data: Blob }) => {}
+            onstop = () => {}
+            start() {
+              this.state = 'recording'
+            }
+            stop() {
+              this.state = 'inactive'
+              this.ondataavailable({ data: new Blob(['voice']) })
+              this.onstop()
+            }
+          },
+        ],
+        AudioContext: [
+          globalThis,
+          class {
+            createAnalyser = () => ({ fftSize: 0, getFloatTimeDomainData() {} })
+            createMediaStreamSource = () => ({ connect() {} })
+            resume = async () => {}
+            close = async () => {}
+          },
+        ],
+      } as const
+      for (const [key, [target, value]] of Object.entries(fakes)) Object.defineProperty(target, key, { configurable: true, value })
+      dom.window.localStorage.setItem('safepath.home', JSON.stringify(c))
+      dom.window.localStorage.removeItem('safepath.weights') // saved preferences at their defaults
+      const originalAsk = api.postAsk
+      api.postAsk = async () => mockAsk(MOCK_HEARD)
+      try {
+        await mountPlanner()
+        await click('Say where you’re going')
+        await flush()
+        await click('Done')
+        await flush()
+        await flush(450)
+        assert.equal(pending.at(-1)!.request.weights!.bars, 3)
+        await settle()
+        assert.match(document.querySelector('[aria-label="Changed for this trip"]')!.textContent!, /Avoid late-night bar areas: A lot/)
+        await click('Preferences')
+        const bars = document.querySelector('[role="radiogroup"][aria-label="Avoid late-night bar areas"]')!
+        assert.equal(bars.querySelector('[aria-checked="true"]')!.textContent, 'A little', 'the saved value is the default')
+        assert.equal(button('Reset').disabled, false, 'saved preferences are the defaults, but the trip has spoken changes')
+        await click('Reset')
+        assert.equal(document.querySelector('[aria-label="Changed for this trip"]'), null)
+        await flush(450)
+        assert.equal(pending.at(-1)!.request.weights!.bars, mockConfig.factors.find((f) => f.key === 'bars')!.default_weight)
+        await settle()
+        assert.equal(button('Reset').disabled, true)
+      } finally {
+        api.postAsk = originalAsk
+        for (const [key, [target]] of Object.entries(fakes)) Reflect.deleteProperty(target, key)
+        dom.window.localStorage.removeItem('safepath.home')
+        dom.window.localStorage.removeItem('safepath.weights')
+      }
     })
     await reset()
     desktop = false

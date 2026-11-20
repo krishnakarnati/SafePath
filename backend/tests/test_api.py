@@ -86,3 +86,12 @@ def test_avoid_places_validation_and_unavailable_routes(client):
     assert client.post("/route", json=route_body(avoid_places=avoids * 21)).status_code == 422
     assert client.post("/route", json=route_body(avoid_places=[{"lat": 91, "lng": 0}])).status_code == 422
     assert client.post("/route", json=route_body(avoid_places=[{"lat": "bad", "lng": 0}])).status_code == 422
+
+
+def test_segment_mappings_are_cached_after_startup(client, monkeypatch):
+    monkeypatch.setattr(api.state.feedback, "segment_id_mappings",
+                        lambda: pytest.fail("mapping table should only be read at startup"))
+
+    api.refresh_reports(force=True)
+
+    assert api.state.segment_id_mappings == {}
