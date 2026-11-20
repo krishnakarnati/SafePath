@@ -137,7 +137,9 @@ def segment_state(store: FeatureStore, seg_idx: np.ndarray | None, eta_s: np.nda
     r, j = sub.row, sub.col
     at = slots[r]
     known = store.poi_hours_known[j]
-    open_then = known & store.poi_slots[j, at]
+    poi_open = store.poi_slots[j, at].copy()
+    _holiday_openings(store, dep, eta_s, r, j, poi_open)
+    open_then = known & poi_open
     kind = store.poi_kind[j]
     n = len(rows)
     open_count = np.bincount(r, weights=(kind == "business") & open_then, minlength=n)
@@ -145,7 +147,7 @@ def segment_state(store: FeatureStore, seg_idx: np.ndarray | None, eta_s: np.nda
     # Bars count during the late-night window; known hours must also say open.
     hour = (at % oh.SLOTS_PER_DAY) * oh.SLOT_MINUTES // 60
     intensity = scoring.bar_intensity(hour, at // oh.SLOTS_PER_DAY)
-    bar_active = (kind == "bar") & (~known | store.poi_slots[j, at])
+    bar_active = (kind == "bar") & (~known | poi_open)
     bar_count = np.bincount(r, weights=bar_active * intensity, minlength=n)
 
     penalties = {
@@ -276,14 +278,26 @@ def _path_segments(store: FeatureStore, nodes: list[int]) -> list[tuple[int, boo
     return out
 
 
-def _business_json(store: FeatureStore, j: int, slot: int, is_open: bool | None) -> dict:
+def poi_is_open(store: FeatureStore, j: int, when: datetime) -> bool:
+    if not store.poi_hours_known[j]:
+        return False
+    return oh.is_open_at(store.pois[j].get("opening_hours"), when) is True
+
+
+def _business_json(store: FeatureStore, j: int, slot: int, is_open: bool | None,
+                  when: datetime | None = None) -> dict:
     p = store.pois[j]
     known = bool(store.poi_hours_known[j])
+    opening_hours = p.get("opening_hours")
+    if known and when and opening_hours and "PH" in opening_hours and oh.is_public_holiday(when):
+        closes_at = oh.closes_at_at(opening_hours, when)
+    else:
+        closes_at = oh.closes_at(store.poi_slots[j], slot) if known else None
     return {
         "id": p["id"], "name": p.get("name"), "category": p["category"],
-        "lat": p["lat"], "lng": p["lng"], "opening_hours": p.get("opening_hours"),
+        "lat": p["lat"], "lng": p["lng"], "opening_hours": opening_hours,
         "open": bool(is_open) if known else None,
-        "closes_at": oh.closes_at(store.poi_slots[j], slot) if known else None,
+        "closes_at": closes_at,
     }
 
 
@@ -336,7 +350,8 @@ def build_route(store: FeatureStore, kind: str, nodes: list[int], dep: Departure
         if state.link_open[k]:
             seen.add(j)
             row = int(state.link_row[k])
-            item = _business_json(store, j, int(state.slots[row]), True)
+            item = _business_json(store, j, int(state.slots[row]), True,
+                                  at_elapsed(dep.when, float(eta[row])))
             item["passes_at"] = at_elapsed(dep.when, float(eta[row])).isoformat(timespec="minutes")
             businesses.append(item)
 
@@ -390,7 +405,7 @@ def _help_along(store: FeatureStore, idx: np.ndarray, geometry: list[list[float]
     for at_m, dist, j in sorted(found):
         when = at_elapsed(dep.when, at_m / WALK_SPEED_MPS)
         slot = oh.slot_of(when)
-        item = _business_json(store, j, slot, bool(store.poi_hours_known[j] and store.poi_slots[j, slot]))
+        item = _business_json(store, j, slot, poi_is_open(store, j, when))
         item["passes_at"] = when.isoformat(timespec="minutes")
         item["distance_m"] = round(dist)
         out.append(item)
@@ -611,12 +626,42 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
 def help_places(store: FeatureStore, when: datetime) -> list[dict]:
     """Police stations and hospitals, with ``open`` from OSM hours (usually unknown) at ``when``."""
     slot = oh.slot_of(when)
-    return [_business_json(store, int(j), slot, bool(store.poi_hours_known[j] and store.poi_slots[j, slot]))
+    return [_business_json(store, int(j), slot, poi_is_open(store, int(j), when))
             for j in np.flatnonzero(store.poi_kind == "help")]
 
 
 def businesses_at(store: FeatureStore, when: datetime) -> list[dict]:
     slot = oh.slot_of(when)
-    poi_open = store.poi_hours_known & store.poi_slots[:, slot]
-    return [_business_json(store, j, slot, poi_open[j])
+    poi_open = np.array([poi_is_open(store, j, when) for j in range(len(store.pois))])
+    return [_business_json(store, j, slot, poi_open[j], when)
             for j, p in enumerate(store.pois) if p["kind"] in ("business", "bar")]
+
+
+def _holiday_eta_windows(dep: Departure, eta_s: np.ndarray) -> list[tuple[float, float]]:
+    finite_eta = np.asarray(eta_s, dtype=float)
+    finite_eta = finite_eta[np.isfinite(finite_eta)]
+    if not finite_eta.size:
+        return []
+    last_day = at_elapsed(dep.when, max(0.0, float(finite_eta.max()))).date()
+    windows = []
+    day = dep.when.date()
+    while day <= last_day:
+        midnight = datetime.combine(day, datetime.min.time(), dep.when.tzinfo)
+        next_midnight = datetime.combine(day + timedelta(days=1), datetime.min.time(), dep.when.tzinfo)
+        if oh.is_public_holiday(midnight):
+            windows.append((midnight.timestamp() - dep.when.timestamp(),
+                            next_midnight.timestamp() - dep.when.timestamp()))
+        day += timedelta(days=1)
+    return windows
+
+
+def _holiday_openings(store: FeatureStore, dep: Departure, eta_s: np.ndarray,
+                      rows: np.ndarray, pois: np.ndarray, is_open: np.ndarray) -> None:
+    for start, end in _holiday_eta_windows(dep, eta_s):
+        affected = np.flatnonzero((eta_s[rows] >= start) & (eta_s[rows] < end))
+        for k in affected:
+            poi = int(pois[k])
+            opening_hours = store.pois[poi].get("opening_hours")
+            if store.poi_hours_known[poi] and opening_hours and "PH" in opening_hours:
+                when = at_elapsed(dep.when, float(eta_s[rows[k]]))
+                is_open[k] = oh.is_open_at(opening_hours, when) is True
