@@ -11,7 +11,7 @@ export interface RouteGroup {
   name: string
   highlight: string
   /**
-   * Shown only under "More options". People pick the fastest or the most comfortable route
+   * Shown only under "More options". People pick the fastest or the safest route
    * (issue #31), so Balanced is tucked away when it's a path of its own.
    */
   secondary: boolean
@@ -27,7 +27,7 @@ const MAIN_KINDS: readonly RouteKind[] = ['fastest', 'comfort']
 
 /**
  * Options in API order. Balanced is left out altogether when it's nearly the same walk as Fastest or
- * Most comfortable, so "More options" only appears when it offers something clearly different.
+ * Safest, so "More options" only appears when it offers something clearly different.
  */
 export function groupRoutes(routes: Route[], isNight = false): RouteGroup[] {
   const all: { kinds: RouteKind[]; route: Route }[] = []
@@ -37,7 +37,7 @@ export function groupRoutes(routes: Route[], isNight = false): RouteGroup[] {
     else all.push({ kinds: [r.kind], route: r })
   }
   const isMain = (g: { kinds: RouteKind[] }) => g.kinds.some((k) => MAIN_KINDS.includes(k))
-  // Most comfortable first: a lookalike that matches both options is closer in spirit to comfort.
+  // Safest first: a lookalike that matches both options is closer in spirit to comfort.
   const mains = all.filter(isMain).sort((a, b) => Number(b.kinds.includes('comfort')) - Number(a.kinds.includes('comfort')))
   const standsFor = new Map<{ kinds: RouteKind[]; route: Route }, RouteKind[]>()
   const groups = all.filter((g) => {
@@ -89,7 +89,7 @@ export function groupOf(groups: RouteGroup[], kind: RouteKind): RouteGroup | und
  */
 export function tradeOff(g: { kinds: RouteKind[]; route: Route }, fastest: Route | null, isNight: boolean): string | null {
   if (g.kinds.includes('fastest')) {
-    return g.kinds.includes('comfort') ? 'Shortest, and the most comfortable for your settings' : null
+    return g.kinds.includes('comfort') ? 'Shortest, and the safest for your settings' : null
   }
   if (!fastest) return null
   const r = g.route
