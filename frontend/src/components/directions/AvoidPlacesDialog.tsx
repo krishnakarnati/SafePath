@@ -85,7 +85,7 @@ export function AvoidPlacesDialog({
       open={open}
       onClose={close}
       title="Places to avoid"
-      description={`Balanced and most comfortable routes stay at least ${policy.radius_m} m from these places. The fastest route ignores this list.`}
+      description={`The most comfortable route (and Balanced, under More options) stays at least ${policy.radius_m} m from these places. The fastest route ignores this list.`}
     >
       <div className="space-y-4">
         <p className="text-sm text-muted">
