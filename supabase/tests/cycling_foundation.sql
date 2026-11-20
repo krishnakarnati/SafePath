@@ -1,4 +1,4 @@
--- Disposable PostGIS database ONLY, after applying 20261119000000_cycling_foundation.sql.
+-- Disposable PostGIS database ONLY, after explicitly applying the unapproved SQL in supabase/proposals/.
 -- Execute with psql -v ON_ERROR_STOP=1 -f supabase/tests/cycling_foundation.sql.
 -- All fixture changes roll back. Never use this as a production migration.
 begin;
@@ -9,7 +9,7 @@ declare table_count integer;
 begin
   select count(*) into table_count from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where n.nspname = 'cycling' and c.relkind = 'r' and c.relrowsecurity;
-  if table_count <> 9 then raise exception 'Expected RLS on all 9 cycling tables'; end if;
+  if table_count <> 3 then raise exception 'Expected RLS on all 3 cycling tables'; end if;
   if has_schema_privilege('anon', 'cycling', 'USAGE')
     or has_schema_privilege('authenticated', 'cycling', 'USAGE') then
     raise exception 'Browser roles must not access cycling schema';
@@ -25,9 +25,7 @@ end $$;
 
 insert into cycling.sources(source_key, publisher, dataset_kind, source_url)
 values ('test_city', 'Disposable fixture', 'infrastructure', 'https://example.invalid'),
-       ('test_city_2', 'Disposable fixture', 'infrastructure', 'https://example.invalid'),
-       ('test_graph', 'Disposable fixture', 'network', 'https://example.invalid'),
-       ('test_traffic', 'Disposable fixture', 'traffic', 'https://example.invalid');
+       ('test_city_2', 'Disposable fixture', 'infrastructure', 'https://example.invalid');
 
 insert into cycling.import_runs(import_id, source_key, completed_at, reported_count, fetched_count,
   unique_object_ids, retrieval_complete)
@@ -53,33 +51,10 @@ values ('test_city_2', '1', 1, '{"updated":true}', 'missing', '00000000-0000-000
 on conflict (source_key, source_record_id) do update
 set raw_attributes = excluded.raw_attributes, last_imported_at = now();
 
-insert into cycling.network_builds(network_id, source_key)
-values ('00000000-0000-0000-0000-000000000003', 'test_graph');
-insert into cycling.nodes(network_id, osm_node_id, geom)
-values ('00000000-0000-0000-0000-000000000003', 1, st_geomfromtext('POINT(-80.5 43.4)', 4326)),
-       ('00000000-0000-0000-0000-000000000003', 2, st_geomfromtext('POINT(-80.49 43.41)', 4326));
-insert into cycling.edges(network_id, edge_id, from_osm_node_id, to_osm_node_id, length_m, geom)
-values ('00000000-0000-0000-0000-000000000003', 'way:1:1:2:0', 1, 2, 1400,
-        st_geomfromtext('LINESTRING(-80.5 43.4,-80.49 43.41)', 4326)),
-       ('00000000-0000-0000-0000-000000000003', 'way:1:2:1:0', 2, 1, 1400,
-        st_geomfromtext('LINESTRING(-80.49 43.41,-80.5 43.4)', 4326));
-
-insert into cycling.edge_infrastructure_matches(network_id, edge_id, source_key, source_record_id, match_method)
-values ('00000000-0000-0000-0000-000000000003', 'way:1:1:2:0', 'test_city', '1', 'fixture'),
-       ('00000000-0000-0000-0000-000000000003', 'way:1:1:2:0', 'test_city', '2', 'fixture'),
-       ('00000000-0000-0000-0000-000000000003', 'way:1:2:1:0', 'test_city', '1', 'fixture');
-
-insert into cycling.traffic_observations(source_key, observation_key, road_segment_reference, aadt, count_year, flow_direction)
-values ('test_traffic', 'road1:2025:N', 'road1', 5000, 2025, 'N'),
-       ('test_traffic', 'road1:2026:S', 'road1', null, 2026, 'S');
-
 do $$
 begin
   if (select count(*) from cycling.infrastructure_features where source_key like 'test_city%') <> 3 then
     raise exception 'Upsert must preserve source scoping and duplicate civic IDs';
-  end if;
-  if (select count(*) from cycling.edge_infrastructure_matches where source_key = 'test_city') <> 3 then
-    raise exception 'Many-to-many matches must work';
   end if;
   if exists (select 1 from cycling.infrastructure_features where source_key like 'test_city%'
              and is_physically_protected is not null) then
@@ -90,11 +65,6 @@ begin
     values ('test_city', 'bad-run', '{}', 'missing', '00000000-0000-0000-0000-000000000002');
     raise exception 'Cross-source import foreign key unexpectedly accepted';
   exception when foreign_key_violation then null;
-  end;
-  begin
-    update cycling.traffic_observations set aadt = -1 where source_key = 'test_traffic';
-    raise exception 'Negative AADT unexpectedly accepted';
-  exception when check_violation then null;
   end;
   begin
     update cycling.import_runs set fetched_count = 1 where source_key = 'test_city';
@@ -135,13 +105,13 @@ begin
   select count(*) into index_count from pg_index i
     join pg_class c on c.oid = i.indexrelid join pg_namespace n on n.oid = c.relnamespace
     where n.nspname = 'cycling' and i.indisvalid and i.indisready;
-  if index_count <> 25 then raise exception 'Expected 25 valid/ready indexes, got %', index_count; end if;
+  if index_count <> 10 then raise exception 'Expected 10 valid/ready indexes, got %', index_count; end if;
   select count(*) into index_count from pg_class c
     join pg_namespace n on n.oid = c.relnamespace join pg_am a on a.oid = c.relam
     where n.nspname = 'cycling' and c.relkind = 'i' and a.amname = 'gist';
-  if index_count <> 4 then raise exception 'Expected 4 GiST spatial indexes'; end if;
+  if index_count <> 1 then raise exception 'Expected 1 GiST spatial index'; end if;
   if (select count(*) from pg_policies where schemaname = 'cycling'
-       and policyname = 'backend_only' and roles = array['service_role']::name[] and cmd = 'ALL') <> 9 then
+       and policyname = 'backend_only' and roles = array['service_role']::name[] and cmd = 'ALL') <> 3 then
     raise exception 'Expected a backend-only policy on each table';
   end if;
   if not exists (select 1 from cycling.infrastructure_features
@@ -199,22 +169,6 @@ begin
     update cycling.infrastructure_features set arcgis_object_id = 1 where source_key = 'test_city' and source_record_id = '2';
     raise exception 'Duplicate source-scoped OID unexpectedly accepted';
   exception when unique_violation then null;
-  end;
-  begin
-    update cycling.edges set to_osm_node_id = 999 where edge_id = 'way:1:1:2:0';
-    raise exception 'Orphan graph endpoint unexpectedly accepted';
-  exception when foreign_key_violation then null;
-  end;
-  begin
-    update cycling.edge_infrastructure_matches set source_record_id = 'absent'
-      where source_key = 'test_city' and source_record_id = '1' and edge_id = 'way:1:1:2:0';
-    raise exception 'Orphan infrastructure match unexpectedly accepted';
-  exception when foreign_key_violation then null;
-  end;
-  begin
-    update cycling.edges set length_m = 'NaN' where edge_id = 'way:1:1:2:0';
-    raise exception 'Nonfinite edge length unexpectedly accepted';
-  exception when check_violation then null;
   end;
 end $$;
 

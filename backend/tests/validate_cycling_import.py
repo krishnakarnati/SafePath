@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from pipeline.cycling_audit import capture, write_json
 from pipeline.cycling_import import TEST_DSN_ENV, connect_test, import_city
+from safepath.config import PROCESSED_DIR
 
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND = ROOT / 'backend'
@@ -87,7 +88,7 @@ def main():
             "CREATE ROLE service_role NOSUPERUSER NOBYPASSRLS; "
             f"CREATE ROLE cycling_importer LOGIN INHERIT NOSUPERUSER NOBYPASSRLS PASSWORD '{password}'; "
             "GRANT service_role TO cycling_importer;")
-        run('docker','cp',str(ROOT/'supabase/migrations/20261119000000_cycling_foundation.sql'),container+':/tmp/migration.sql')
+        run('docker','cp',str(ROOT/'supabase/proposals/20261119000000_cycling_foundation.sql'),container+':/tmp/migration.sql')
         run('docker','cp',str(ROOT/'supabase/tests/cycling_foundation.sql'),container+':/tmp/check.sql')
         unit_db, live_db = f'cycling_test_{token[:12]}_unit', f'cycling_test_{token[:12]}_live'
         for db in (unit_db, live_db):
@@ -147,9 +148,9 @@ def main():
                 assert actual == result['categories']
             report['source_attribution'] = conn.execute('select source_key,publisher,arcgis_item_id,attribution,licence_url '
                 'from cycling.sources order by source_key').fetchall()
-        report['unused_routing_traffic_rows'] = sql('SELECT (SELECT count(*) FROM cycling.nodes) + '
-            '(SELECT count(*) FROM cycling.edges) + (SELECT count(*) FROM cycling.traffic_observations);',live_db)
-        assert report['unused_routing_traffic_rows'] == '0'
+        report['cycling_tables'] = sql("SELECT string_agg(tablename, ',' ORDER BY tablename) "
+                                      "FROM pg_tables WHERE schemaname='cycling';",live_db)
+        assert report['cycling_tables'] == 'import_runs,infrastructure_features,sources'
         print('Running complete backend suite and Ruff...',flush=True)
         suite = run(sys.executable,'-m','pytest','-q','--tb=short',env=unit_env,allow_failure=True)
         lint = run(sys.executable,'-m','ruff','check','.',env=unit_env,allow_failure=True)
@@ -167,9 +168,9 @@ def main():
                 if owned['Config']['Labels'].get('safepath.cycling-test-token') == token:
                     report['cleanup'] = run('docker','rm','-f',owned['Id'],allow_failure=True).returncode == 0
         report['finished_at'] = datetime.now(UTC).isoformat()
-        write_json(ROOT/'docs/CYCLING_IMPORT_VALIDATION.json',report)
+        write_json(PROCESSED_DIR/'CYCLING_IMPORT_VALIDATION.json',report)
     print(json.dumps({'success':report['success'],'cleanup':report['cleanup'],
-                      'report':'docs/CYCLING_IMPORT_VALIDATION.json','error':report.get('error')},indent=2))
+                      'report':str(PROCESSED_DIR/'CYCLING_IMPORT_VALIDATION.json'),'error':report.get('error')},indent=2))
     return 0 if report['success'] and report['cleanup'] else 1
 
 

@@ -56,66 +56,66 @@ Dry-run connections enable server-enforced `default_transaction_read_only=on`. T
 
 From the repository root:
 
-```powershell
+```bash
 cd backend
 uv sync --extra pipeline
 uv run --locked python tests/validate_cycling_import.py
 ```
 
-The harness creates unique test resources, synthetic least-privileged roles and two databases (PostGIS in `public` and `extensions`), applies only the prepared cycling migration locally, runs SQL/RLS and importer integration tests, then performs real dry-run/pilot/repeat/update/full/repeat imports. It also runs the complete backend suite and Ruff. Passwords exist only in process memory/environment. The task-labelled container and its tmpfs databases are removed in `finally`, even on failure. Docker images are left alone; no volume/network/image pruning occurs. Results are written to `docs/CYCLING_IMPORT_VALIDATION.json` without credentials or raw feature downloads.
+The harness creates unique test resources, synthetic least-privileged roles and two databases (PostGIS in `public` and `extensions`), explicitly applies the unapproved three-table SQL from `supabase/proposals/`, runs SQL/RLS and importer integration tests, then performs real dry-run/pilot/repeat/update/full/repeat imports. It also runs the complete backend suite and Ruff. Passwords exist only in process memory/environment. The task-labelled container and its tmpfs databases are removed in `finally`, even on failure. Docker images are left alone; no volume/network/image pruning occurs. Results are written to the Git-ignored `backend/data/processed/CYCLING_IMPORT_VALIDATION.json` without credentials or raw feature downloads. Nothing is loaded into Supabase.
 
 Ordinary backend tests do not create containers or contact live datasets. PostgreSQL integration tests are skipped unless both the dedicated DSN and `SAFEPATH_CYCLING_TEST_CONTAINER` are explicitly set; their fixtures roll back. The harness supplies these only to its own test subprocesses.
 
 ## Manual disposable setup and importer commands
 
-The following is an alternative to the automatic harness. Run from the repository root in a fresh PowerShell terminal. Values are scoped to new test resources; no production URL is needed.
+The following is an alternative to the automatic harness. Run from the repository root in a bash shell (including Git Bash on Windows). Values are scoped to new test resources; no production URL is needed.
 
-```powershell
-$cyclingToken = [guid]::NewGuid().ToString('N')
-$cyclingName = "safepath-cycling-import-$($cyclingToken.Substring(0,12))"
-$cyclingDb = "cycling_test_$($cyclingToken.Substring(0,12))"
-$env:POSTGRES_PASSWORD = [guid]::NewGuid().ToString('N')
-docker run --name $cyclingName --label safepath.cycling-test=true --label "safepath.cycling-test-token=$cyclingToken" --tmpfs /var/lib/postgresql/data:rw,size=512m -p 127.0.0.1::5432 -e POSTGRES_PASSWORD -d postgis/postgis:16-3.5
-docker exec $cyclingName pg_isready -h 127.0.0.1 -U postgres
+```bash
+# Prevent Git Bash on Windows from rewriting paths inside the Docker container.
+export MSYS_NO_PATHCONV=1
+cycling_token="$(python -c 'import uuid; print(uuid.uuid4().hex)')"
+cycling_name="safepath-cycling-import-${cycling_token:0:12}"
+cycling_db="cycling_test_${cycling_token:0:12}"
+export POSTGRES_PASSWORD="$(python -c 'import secrets; print(secrets.token_hex(16))')"
+docker run --name "$cycling_name" --label safepath.cycling-test=true --label "safepath.cycling-test-token=$cycling_token" --tmpfs /var/lib/postgresql/data:rw,size=512m -p 127.0.0.1::5432 -e POSTGRES_PASSWORD -d postgis/postgis:16-3.5
+docker exec "$cycling_name" pg_isready -h 127.0.0.1 -U postgres
 # Continue only once TCP reports accepting connections; rerun pg_isready if necessary.
-@"
+docker exec -i "$cycling_name" psql -U postgres -v ON_ERROR_STOP=1 <<SQL
 CREATE ROLE anon NOSUPERUSER NOBYPASSRLS;
 CREATE ROLE authenticated NOSUPERUSER NOBYPASSRLS;
 CREATE ROLE service_role NOSUPERUSER NOBYPASSRLS;
-CREATE ROLE cycling_importer LOGIN INHERIT NOSUPERUSER NOBYPASSRLS PASSWORD '$env:POSTGRES_PASSWORD';
+CREATE ROLE cycling_importer LOGIN INHERIT NOSUPERUSER NOBYPASSRLS PASSWORD '$POSTGRES_PASSWORD';
 GRANT service_role TO cycling_importer;
-"@ | docker exec -i $cyclingName psql -U postgres -v ON_ERROR_STOP=1
-docker exec $cyclingName createdb -U postgres -T template0 $cyclingDb
-"COMMENT ON DATABASE $cyclingDb IS 'safepath disposable cycling test:$cyclingToken';" | docker exec -i $cyclingName psql -U postgres -v ON_ERROR_STOP=1
-docker cp supabase/migrations/20261119000000_cycling_foundation.sql "${cyclingName}:/tmp/migration.sql"
-docker exec $cyclingName psql -U postgres -d $cyclingDb -v ON_ERROR_STOP=1 -f /tmp/migration.sql
-$cyclingInfo = (docker inspect $cyclingName | ConvertFrom-Json)[0]
-$cyclingPort = $cyclingInfo.NetworkSettings.Ports.'5432/tcp'[0].HostPort
-$env:SAFEPATH_CYCLING_TEST_DATABASE_URL = "host=127.0.0.1 port=$cyclingPort dbname=$cyclingDb user=cycling_importer password=$env:POSTGRES_PASSWORD"
+SQL
+docker exec "$cycling_name" createdb -U postgres -T template0 "$cycling_db"
+printf "COMMENT ON DATABASE %s IS 'safepath disposable cycling test:%s';\n" "$cycling_db" "$cycling_token" | docker exec -i "$cycling_name" psql -U postgres -v ON_ERROR_STOP=1
+docker cp supabase/proposals/20261119000000_cycling_foundation.sql "${cycling_name}:/tmp/migration.sql"
+docker exec "$cycling_name" psql -U postgres -d "$cycling_db" -v ON_ERROR_STOP=1 -f /tmp/migration.sql
+cycling_port="$(docker inspect --format '{{(index (index .NetworkSettings.Ports "5432/tcp") 0).HostPort}}' "$cycling_name")"
+export SAFEPATH_CYCLING_TEST_DATABASE_URL="host=127.0.0.1 port=$cycling_port dbname=$cycling_db user=cycling_importer password=$POSTGRES_PASSWORD"
 cd backend
 ```
 
 Do not print the environment variable. With that test connection and container still running:
 
-```powershell
+```bash
 # Predict changes only; no database writes.
-uv run --locked python -m pipeline.cycling_import --docker-container $cyclingName --municipality all --limit 30 --dry-run
+uv run --locked python -m pipeline.cycling_import --docker-container "$cycling_name" --municipality all --limit 30 --dry-run
 # Small real import, then repeat to verify unchanged rows.
-uv run --locked python -m pipeline.cycling_import --docker-container $cyclingName --municipality all --limit 30 --batch-size 10
-uv run --locked python -m pipeline.cycling_import --docker-container $cyclingName --municipality all --limit 30 --batch-size 10
+uv run --locked python -m pipeline.cycling_import --docker-container "$cycling_name" --municipality all --limit 30 --batch-size 10
+uv run --locked python -m pipeline.cycling_import --docker-container "$cycling_name" --municipality all --limit 30 --batch-size 10
 # Full live capture, then repeat; no hardcoded source counts.
-uv run --locked python -m pipeline.cycling_import --docker-container $cyclingName --municipality all --full --batch-size 100
-uv run --locked python -m pipeline.cycling_import --docker-container $cyclingName --municipality all --full --batch-size 100
+uv run --locked python -m pipeline.cycling_import --docker-container "$cycling_name" --municipality all --full --batch-size 100
+uv run --locked python -m pipeline.cycling_import --docker-container "$cycling_name" --municipality all --full --batch-size 100
 ```
 
 `--municipality` also accepts `waterloo`, `kitchener` or `cambridge`. Default mode is a 30-record-per-city pilot. `--full` and `--limit` are mutually exclusive; SQL batch sizes are 1–1,000, while ArcGIS fetch batches retain the existing conservative cap of 100. `--report data/processed/cycling_import_local.json` saves a sanitized report in a Git-ignored location.
 
 After manual testing, remove only the container just created and clear the test credentials:
 
-```powershell
-docker rm -f $cyclingName
-Remove-Item Env:SAFEPATH_CYCLING_TEST_DATABASE_URL
-Remove-Item Env:POSTGRES_PASSWORD
+```bash
+docker rm -f "$cycling_name"
+unset SAFEPATH_CYCLING_TEST_DATABASE_URL POSTGRES_PASSWORD MSYS_NO_PATHCONV
 ```
 
 There are no persistent volumes to remove. Do not use Docker prune or delete unrelated containers.

@@ -205,15 +205,15 @@ def markdown(report):
     lines += ['## Municipal overlap checks', '', 'EPSG:26917 distances; no features were removed or matched to road edges.',
               'Near pairs can be legitimate parallel/bidirectional facilities. Pairwise overlap metres are not a deduplicated network length.', '',
               '```json', json.dumps(report['municipal_overlaps'], indent=2), '```', '',
-              'See `CYCLING_DATA.md` for regional coverage, licensing, schema decisions and Step 2B.2 readiness limitations.', '']
+              'See `docs/CYCLING_DATA.md` for regional coverage, licensing, schema decisions and Step 2B.2 readiness limitations.', '']
     return '\n'.join(lines)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--page-size', type=int, default=100)
-    parser.add_argument('--report', type=Path, default=ROOT / 'docs/CYCLING_AUDIT.json')
-    parser.add_argument('--markdown', type=Path, default=ROOT / 'docs/CYCLING_AUDIT.md')
+    parser.add_argument('--report', type=Path, default=PROCESSED_DIR / 'CYCLING_AUDIT.json')
+    parser.add_argument('--markdown', type=Path, default=PROCESSED_DIR / 'CYCLING_AUDIT.md')
     parser.add_argument('--output', type=Path, default=PROCESSED_DIR / 'cycling_infrastructure_kwc.geojson')
     parser.add_argument('--raw-dir', type=Path, default=RAW_DIR / 'cycling_audit')
     args = parser.parse_args(argv)

@@ -2,7 +2,7 @@
 
 All writes were performed in a new disposable local Docker container on **2026-11-19**. **No Supabase connection, migration or data write occurred.** The container and both tmpfs test databases were removed. The cached PostGIS image was retained; no unrelated containers, volumes, networks or images were removed.
 
-The reproducible evidence is [CYCLING_IMPORT_VALIDATION.json](CYCLING_IMPORT_VALIDATION.json). Commands, connection requirements, limitations and architecture are in [CYCLING_IMPORT.md](CYCLING_IMPORT.md).
+The reproducible evidence is `backend/data/processed/CYCLING_IMPORT_VALIDATION.json` (generated locally, not tracked). Commands, connection requirements, limitations and architecture are in [CYCLING_IMPORT.md](CYCLING_IMPORT.md).
 
 ## Files and tables
 
@@ -14,7 +14,7 @@ Added:
 - `backend/tests/validate_cycling_import.py`: complete disposable/live-source validation and scoped cleanup.
 - `docs/CYCLING_IMPORT.md` and this human/machine validation report.
 
-Extended `backend/pipeline/cycling_audit.py` with an explicitly incomplete pilot capture and added its regression test in `backend/tests/test_cycling_audit.py`. Updated `docs/CYCLING_DATA.md` to link the importer. No migration changes or existing pedestrian pipeline changes were necessary.
+Extended `backend/pipeline/cycling_audit.py` with an explicitly incomplete pilot capture and its regression tests. The current SQL is an unapproved three-table proposal under `supabase/proposals/`, excluded from automatic migration deployment. Generated JSON reports live under the ignored `backend/data/processed/` directory. Existing pedestrian pipelines are unchanged.
 
 Only `cycling.sources`, `cycling.import_runs` and `cycling.infrastructure_features` receive importer writes. No raw municipal records were inserted into walking, graph, matching or traffic tables.
 
@@ -52,7 +52,7 @@ PostgreSQL **16.9 / PostGIS 3.5.2**, image ID `sha256:94146ac37bc61e2322f8801605
 - All three sources retained municipal IDs, ArcGIS IDs/item IDs, raw attributes/native geometry/reference, source metadata and attribution. Cambridge's mandatory licence credit is retained; Waterloo's item-specific licence remains unverified/NULL.
 - No protection flags were inferred; all real imported values remained NULL.
 - Synthetic least-privileged `cycling_importer` used inherited `service_role` policies, with neither superuser nor BYPASSRLS rights and no table ownership. The SQL tests verified browser-role privilege denial and independent RLS rejection after temporary grants, all rolled back.
-- Network node, edge and traffic observation row counts remained **zero**.
+- The database contains exactly the three importer tables. Unused graph, match and traffic tables are not created.
 
 ## Controlled update and rollback
 
@@ -66,8 +66,8 @@ The final review added a library-entrypoint guard: arbitrary connections cannot 
 
 ## Test execution and cleanup
 
-- Initial focused disposable importer integration run: **7 passed**; the final suite includes the additional lost-commit-acknowledgement case, for **8 database integration cases**.
-- Complete final backend suite, including all database integration cases: **240 passed**.
+- Focused disposable importer integration run: **8 passed**, including the lost-commit-acknowledgement case.
+- Complete final backend suite, including all database integration cases: **242 passed**.
 - Ruff: **all checks passed**.
 - Migration/SQL RLS suite: **passed in both extension layouts**.
 - Real dry-run, pilot, repeat, controlled update/restore, full import and full repeat: **passed**.
@@ -79,7 +79,7 @@ The harness generates its temporary password in memory, redacts captured test ou
 
 From the repository root:
 
-```powershell
+```bash
 cd backend
 uv sync --extra pipeline
 uv run --locked python tests/validate_cycling_import.py
@@ -87,10 +87,10 @@ uv run --locked python tests/validate_cycling_import.py
 
 For individual importer invocations after the documented disposable setup:
 
-```powershell
-uv run --locked python -m pipeline.cycling_import --docker-container $cyclingName --municipality all --limit 30 --dry-run
-uv run --locked python -m pipeline.cycling_import --docker-container $cyclingName --municipality all --limit 30 --batch-size 10
-uv run --locked python -m pipeline.cycling_import --docker-container $cyclingName --municipality all --full --batch-size 100
+```bash
+uv run --locked python -m pipeline.cycling_import --docker-container "$cycling_name" --municipality all --limit 30 --dry-run
+uv run --locked python -m pipeline.cycling_import --docker-container "$cycling_name" --municipality all --limit 30 --batch-size 10
+uv run --locked python -m pipeline.cycling_import --docker-container "$cycling_name" --municipality all --full --batch-size 100
 ```
 
 **Ready for local controlled use and deployment review; intentionally not enabled for Supabase.** The dedicated importer currently rejects Supabase/nonlocal targets. A separate authorized deployment change must resolve actual migration history/older-schema state, production target verification, backend roles, provider ID update contracts, Waterloo licensing and staging/deployment procedures. Regional and traffic datasets remain excluded, and source-removal reconciliation remains disabled. Step 2B.2 stops here.

@@ -1,63 +1,49 @@
-# Cycling migration: disposable PostGIS validation
+# Cycling SQL proposal: disposable PostGIS validation
 
-Validated **2026-11-19**, completed at approximately **22:40 UTC**. This closes the local database-validation gap from Step 2B.1; it does **not** start Step 2B.2 or authorize a Supabase deployment.
+The current **three-table proposal** was revalidated using `backend/tests/validate_cycling_import.py`. It remains unapproved for deployment and is stored outside `supabase/migrations/`, so `supabase db push` cannot pick it up. No Supabase connection or deployment occurred.
 
-## Environment and isolation
+SQL tested: [`20261119000000_cycling_foundation.sql`](../supabase/proposals/20261119000000_cycling_foundation.sql).
 
-- Docker Server **29.9.2**, image `postgis/postgis:16-3.5`.
-- Image digest: `sha256:94146ac37bc61e2322f88016056c5920729cb8c64c8542ed590af8fc2abdac07`.
-- PostgreSQL **16.9**, PostGIS **3.5.2**, GEOS **3.9.0**, PROJ **7.2.1**.
-- New container: `safepath-cycling-check-1795127878347`, ID `4fa37c982fae`.
-- Network mode `none`, no host ports, no host/project mounts, no persistent volumes. PostgreSQL data used a dedicated 512 MB tmpfs mount.
-- Synthetic database roles `anon`, `authenticated`, `service_role` were all **NOSUPERUSER / NOBYPASSRLS**, with no owner-role membership. Backend policy tests therefore exercised RLS rather than bypassing it.
-- Only synthetic fixtures were inserted, inside transactions that rolled back. No municipal dataset ingestion, Supabase connection, application service startup or walking-table modification occurred.
+Proposal SHA-256: `3b93fff4398360d899151c68d10cbdbed300b742d7004b457be08cdc27ec6361` (file bytes at validation time).
 
-Migration tested: [`20261119000000_cycling_foundation.sql`](../supabase/migrations/20261119000000_cycling_foundation.sql).
+## Isolation and environment
 
-Migration SHA-256: `b1a2fe24aa4695b1179adbefd055bc1d0bac9dd40fa084b375674c36c1e7a65e` (file bytes at validation time).
+- Docker image `postgis/postgis:16-3.5`, PostgreSQL 16.9 / PostGIS 3.5.2.
+- A new uniquely named test container, loopback-only port, tmpfs PostgreSQL data, no project mounts or persistent volumes.
+- Two fresh `template0` databases: PostGIS installed by the proposal in `public`, and preinstalled in `extensions`.
+- The alternate-layout fixture grants the backend USAGE on its existing `extensions` schema. That is a test-environment prerequisite, not a production privilege change.
+- Synthetic `anon`, `authenticated`, `service_role` and importer roles. Backend checks use a non-owner role with neither superuser nor BYPASSRLS rights.
 
-## Execution results
+## Proposal execution
 
-Two fresh databases were created from `template0` inside the same disposable container:
+Both layouts passed the explicit SQL application and [rollback-only SQL checks](../supabase/tests/cycling_foundation.sql):
 
-| Database | Starting PostGIS placement | Migration | Expanded SQL checks |
-|---|---|---|---|
-| `cycling_plain` | Absent; migration installed it in `public` | PASS | PASS |
-| `cycling_extensions` | Preinstalled in `extensions` | PASS | PASS |
+| Object | Verified count |
+|---|---:|
+| Cycling tables | 3 |
+| Valid/ready indexes | 10 |
+| GiST spatial indexes | 1 |
+| Backend-only RLS policies | 3 |
 
-For the alternate-placement database, the fixture setup granted `service_role` USAGE on the existing `extensions` schema so it could resolve PostGIS functions, matching the expected backend environment. That is an environment prerequisite, not a privilege granted by this migration. No public tables were created in this alternate-placement database.
+Only `cycling.sources`, `cycling.import_runs` and `cycling.infrastructure_features` are created. The six unused graph, match and traffic tables have been removed from the proposal. The harness checks the exact table list after import.
 
-Each migration committed successfully with:
-
-- **9 cycling tables**, all with RLS enabled.
-- **25 valid/ready indexes**, including **4 GiST** spatial indexes.
-- **9 `backend_only` policies**, scoped to `service_role` for ALL operations.
-
-Reapplying the migration to the existing `cycling_plain` schema failed as intended with `schema "cycling" already exists`. The failed transaction left the 9 tables, 25 indexes and 9 policies intact. The migration is intentionally guarded against silently reusing a potentially incompatible old schema; it is not an idempotent script to rerun manually.
+The proposal uses `CREATE SCHEMA cycling` deliberately: a pre-existing schema requires review rather than silently reusing a possibly incompatible installation. Deployment must not be performed by manually rerunning this file against an unknown database.
 
 ## Checks executed
 
-The expanded, reproducible suite is [`supabase/tests/cycling_foundation.sql`](../supabase/tests/cycling_foundation.sql), run with `psql -v ON_ERROR_STOP=1`. It passed in both database configurations.
+- Source-scoped keys/OID uniqueness, duplicate civic IDs retained as distinct records, and repeatable upserts.
+- Completed-capture counts and source/import-run foreign keys.
+- Valid MultiLineString4326 storage, multipart retention, missing/rejected geometry, required rejection reasons, wrong SRID/type and empty-geometry rejection.
+- `ST_Intersects`, projected EPSG:26917 lengths, and GiST index usability verified with `EXPLAIN` (not a production performance benchmark).
+- Lifecycle and raw-JSON constraints; optional NULL values accepted; protection not inferred.
+- Backend SELECT/INSERT/UPDATE/DELETE through the existing role policy.
+- Browser-role ACL denial plus independent RLS SELECT/INSERT/UPDATE/DELETE rejection after temporary grants; all fixture grants/data roll back.
+- Eight importer integration cases, including a failed later batch rolling back its whole municipality, and explicit uncertainty when a COMMIT acknowledgement is lost.
 
-| Area | Verified behaviour |
-|---|---|
-| Source-scoped identity | The same record/OID in two sources coexists; duplicate OIDs within a source are rejected. Duplicate civic asset IDs remain separate records. |
-| Repeatable upserts | Three successive `ON CONFLICT` updates change attributes and import timestamps without increasing row count. |
-| Capture constraints | A completed run cannot retain inconsistent fetched/reported counts; a feature cannot reference another source's import run. |
-| Geometry | Valid single lines promoted to MultiLineString and multipart lines persist correctly. Empty geometry, missing geometry marked valid, wrong SRID and wrong geometry type are rejected. Rejected geometry requires a reason. |
-| Spatial queries | `ST_Intersects` returns the expected fixtures; `ST_Transform` to EPSG:26917 produces a plausible metre length. `EXPLAIN` confirms the bounding-box query can use `cycling_infrastructure_geom_idx` with sequential scanning disabled. This checks index usability, not production-scale performance. |
-| Data checks | Invalid lifecycle values, non-object raw JSON, negative AADT and nonfinite edge lengths are rejected; missing optional values are accepted. |
-| Relationships | Directed endpoint foreign keys and infrastructure-match foreign keys reject orphans. Multiple records can match one edge, and one record can match multiple edges. |
-| Traffic preparation | Separate synthetic year/direction observations can coexist; this exercises storage only, with no traffic acquisition or ingestion feature. |
-| Backend access | A non-owner, non-bypass `service_role` can read infrastructure and insert, update and delete a source through the explicit policy. |
-| Browser ACLs | Both `anon` and `authenticated` receive permission errors when attempting to read the private schema. |
-| Independent RLS enforcement | After temporary in-transaction schema/table grants, both browser roles still see zero rows, update/delete zero rows, and cannot insert. This proves row policies independently of ACL denial. |
-| Rollback | Fixtures and temporary grants roll back. Subsequent queries confirm zero source fixtures and no browser-role schema access. |
+The complete backend suite passed **242 tests**, and Ruff passed. Real municipal imports and full-repeat counts are summarized in [CYCLING_IMPORT_VALIDATION.md](CYCLING_IMPORT_VALIDATION.md). The generated machine report is local-only at `backend/data/processed/CYCLING_IMPORT_VALIDATION.json`.
 
-One negative test initially updated several match rows to the same absent record ID, hitting uniqueness before its intended foreign-key check. The fixture now targets one row. **No migration SQL changes were required.**
+## Cleanup and deployment limits
 
-## Cleanup and remaining limits
+The harness verifies its task token before removing its own container. Both tmpfs databases were removed with it, and follow-up listing found no task-labelled container. No existing container, volume, image or network was removed; cached images are retained. No walking/application tables or services were modified.
 
-The task-labelled container was verified before removal. Only that container and the previously absent `postgis/postgis:16-3.5` image downloaded for this test were removed. The tmpfs data disappeared with the container; no persistent volume or custom network had been created. Follow-up listings confirmed the test container and image were gone. No prune commands were used.
-
-The migration is validated for these local PostgreSQL/PostGIS configurations. Actual Supabase migration history, any manually installed older cycling schema, deployed extension privileges and backend role configuration remain unverified. Confirm those read-only preflight checks, licensing and deployment authorization before Step 2B.2. No Supabase migration or data operation was performed here.
+Actual Supabase migration history, any manually applied older cycling schema, deployed extension permissions, backend roles and licensing still require separate review and approval. This test does not authorize promotion into the deployment migration directory.

@@ -235,3 +235,20 @@ def test_successful_full_run_publishes_reports_and_keeps_native_raw_geometry(mon
     assert snapshot['records'][0]['response_epsg'] == 26917
     assert set(json.loads(report.read_text(encoding='utf8'))['municipalities']) == set(infrastructure.MUNICIPALITIES)
     assert 'Cambridge' in human.read_text(encoding='utf8')
+
+
+def test_default_audit_reports_stay_in_processed_data(monkeypatch, tmp_path):
+    processed = tmp_path / 'processed'
+    monkeypatch.setattr(cycling_audit, 'PROCESSED_DIR', processed)
+    monkeypatch.setattr(cycling_audit, 'ROOT', tmp_path)
+    # Empty but verified captures exercise publication without live HTTP or repository writes.
+    def capture(city, _):
+        proof = {**evidence(0), 'metadata': metadata(city),
+                 'object_id_field': 'OBJECTID_1' if city == 'cambridge' else 'OBJECTID'}
+        return [], proof
+
+    monkeypatch.setattr(cycling_audit, 'capture', capture)
+    assert cycling_audit.main(['--raw-dir', str(tmp_path / 'raw')]) == 0
+    assert (processed / 'CYCLING_AUDIT.json').exists()
+    assert (processed / 'CYCLING_AUDIT.md').exists()
+    assert not (tmp_path / 'docs').exists()

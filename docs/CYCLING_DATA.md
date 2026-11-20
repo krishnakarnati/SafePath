@@ -6,7 +6,7 @@ Step 2B.2 now adds a **disposable-local-only importer**; see [CYCLING_IMPORT.md]
 
 ## Verified full capture
 
-The **2026-11-19** capture retrieved **4,194 records**. [CYCLING_AUDIT.md](CYCLING_AUDIT.md) contains every original category/count, statuses, missing fields, geometry results and extents. [CYCLING_AUDIT.json](CYCLING_AUDIT.json) also records field definitions, duplicate groups, rejected IDs/reasons, source metadata, reconciliation evidence and ID-set hashes.
+The **2026-11-19** capture retrieved **4,194 records**. [CYCLING_AUDIT.md](CYCLING_AUDIT.md) contains every original category/count, statuses, missing fields, geometry results and extents. `backend/data/processed/CYCLING_AUDIT.json` (generated locally, not tracked) also records field definitions, duplicate groups, rejected IDs/reasons, source metadata, reconciliation evidence and ID-set hashes.
 
 | Municipality | Available / fetched / unique OIDs | Valid / rejected geometry | Missing/invalid municipal IDs | Duplicate asset groups / OID rows |
 |---|---:|---:|---:|---:|
@@ -49,7 +49,7 @@ Git-ignored local artifacts:
 - `backend/data/raw/cycling_audit/<UTC run>/{waterloo,kitchener,cambridge}.json`: full raw data and verification evidence.
 - `backend/data/processed/cycling_infrastructure_kwc.geojson`: 4,194 accepted WGS 84 features.
 
-Only small reports/source metadata are tracked. Final output files are individually replaced, not one atomic multi-file transaction; a disk/write failure requires checking timestamps and rerunning before consuming artifacts as a consistent set.
+Generated JSON reports are not tracked. The default audit writes `CYCLING_AUDIT.json` and `CYCLING_AUDIT.md` to the Git-ignored `backend/data/processed/` directory; the database harness writes `CYCLING_IMPORT_VALIDATION.json` there too. The regional research JSON is an optional local artifact, not a regional import. The checked-in Markdown documents retain the reviewable findings. Final output files are individually replaced, not one atomic multi-file transaction; a disk/write failure requires checking timestamps and rerunning before consuming artifacts as a consistent set.
 
 ## Cross-municipal and regional coverage
 
@@ -69,7 +69,7 @@ Read-only aggregate queries found **1,568 regional records**, all `In Service`:
 | Wilmot | 185 |
 | Woolwich | 211 |
 
-Observed `OTM_FacilityType`: Conventional Bicycle Lane **859**, Paved Shoulder **610**, Cycle Track **65**, Physically Separated Bicycle Lane **34**. Additional separation attributes include pavement markings, curbs and rolled-curb/bollard labels, plus NULLs. They provide potential evidence for later review; no protection flags were assigned here. [CYCLING_REGIONAL_SOURCE.json](CYCLING_REGIONAL_SOURCE.json) preserves provenance, actual aggregates and permitted-value domains; domains are not observed counts.
+Observed `OTM_FacilityType`: Conventional Bicycle Lane **859**, Paved Shoulder **610**, Cycle Track **65**, Physically Separated Bicycle Lane **34**. Additional separation attributes include pavement markings, curbs and rolled-curb/bollard labels, plus NULLs. They provide potential evidence for later review; no protection flags were assigned here. The local research artifact `backend/data/processed/CYCLING_REGIONAL_SOURCE.json` (not tracked) preserves provenance, actual aggregates and permitted-value domains; domains are not observed counts.
 
 There are **649 regional records in the four townships**, and the regional published extent extends beyond the three municipal extents. This is a candidate for rural/regional coverage. It is **not 1,568 guaranteed new facilities**: Kitchener already reports **546** municipal records with `OWNERSHIP=REGION`, Cambridge **155**. Kitchener also includes **16** `OWNERSHIP=WATERLOO` records. Ownership suggests overlap but is not a geometric match.
 
@@ -87,23 +87,17 @@ Missing values are measured field by field. Notable: Cambridge `TYPE` **1**, `SU
 
 ## Prepared PostGIS schema
 
-[`20261119000000_cycling_foundation.sql`](../supabase/migrations/20261119000000_cycling_foundation.sql) is **prepared only for deployment**. It has been applied only to disposable local test databases, which were removed afterward; no persistent local or remote application database was modified. Do not run `supabase db push` in Step 2B.1; it would include this pending migration.
+[`20261119000000_cycling_foundation.sql`](../supabase/proposals/20261119000000_cycling_foundation.sql) is an **unapproved proposal outside `supabase/migrations/`**. `supabase db push` cannot pick it up. The test harness applies it explicitly only to disposable local Docker databases, removed afterward. No persistent local or remote application database was modified. Deployment requires a separately approved change to promote the SQL into the migration directory after preflight checks.
 
 | Private table | Purpose / identity |
 |---|---|
 | `cycling.sources` | Source metadata, publisher, municipality, native SRID/fields, licence/attribution, revision and verification/update times. |
 | `cycling.import_runs` | Source-linked capture counts, hash and completion evidence; inconsistent counts cannot be marked complete. |
 | `cycling.infrastructure_features` | `(source_key, source_record_id)` primary key; source-scoped OID uniqueness; deliberately nonunique municipal asset IDs. Raw attributes/geometry/CRS, classifications/lifecycle, nullable protection/road reference, source/import/update times, nullable MultiLineString4326 with validation state/reason. |
-| `cycling.network_builds` | Future graph-build provenance, separate from municipal raw records. |
-| `cycling.nodes` | `(network_id, osm_node_id)` key, Point4326. |
-| `cycling.edges` | `(network_id, edge_id)` key, directed endpoint foreign keys within the build, OSM way IDs/tags, road class, length, LineString4326. |
-| `cycling.edge_infrastructure_matches` | Many-to-many edge/feature evidence with method, distance, overlap, confidence and timestamp. |
-| `cycling.traffic_observations` | Future source/observation key, nullable nonnegative AADT, year, direction, road reference/class, raw payload; separate years/directions stay separate. **No ingestion implemented.** |
-| `cycling.edge_traffic_matches` | Future many-to-many edge/traffic links. |
 
-Spatial fields have GiST indexes, with indexes on endpoints, OSM way IDs, source/import/asset/road references and category/status. Future ingestion should promote accepted single lines using `ST_Multi`. Missing/rejected geometry can remain raw with NULL normalized geometry, never falsely marked valid. Unknown values are nullable rather than fabricated false/zero values.
+The infrastructure geometry has a GiST index, with additional indexes on source/import/asset/road references and category/status. Accepted single lines are promoted using `ST_Multi` or equivalent serialization. Missing/rejected geometry can remain raw with NULL normalized geometry, never falsely marked valid. Unknown values are nullable rather than fabricated false/zero values. Only the three tables the importer currently writes are created; all six unused graph, matching and traffic tables are deferred until their code is implemented.
 
-All nine tables enable RLS. Schema/table privileges are revoked from `PUBLIC`, `anon` and `authenticated`; backend owner access and explicitly granted `service_role` access are supported. No browser policy or PostgREST schema exposure is introduced. Existing public walking/account/feedback tables remain untouched.
+All three tables enable RLS. Schema/table privileges are revoked from `PUBLIC`, `anon` and `authenticated`; backend owner access and explicitly granted `service_role` access are supported. No browser policy or PostgREST schema exposure is introduced. Existing public walking/account/feedback tables remain untouched.
 
 Future stable directed edge IDs should encode way/endpoints/repeatable discriminators inside a build, not just OSMnx's build-local edge key. Topology edits can change IDs and require rematching. No graph building or matching is implemented here.
 
@@ -111,13 +105,13 @@ Future stable directed edge IDs should encode way/endpoints/repeatable discrimin
 
 Repository history shows the older `20261118000000_cycling_foundation.sql` proposal in `31c021f`, removed/deferred by `ddd1832`. It is absent from the current migration set. No previous migration was rewritten; the new proposal has a new timestamp. Whether the old proposal was manually installed in **any** developer/staging/production database is **unknown**: repository history cannot establish remote applied state, and no remote database was contacted.
 
-The new migration initially passed PostgreSQL syntax parsing (**31 statements**). After Docker became available, it and the expanded [disposable SQL checks](../supabase/tests/cycling_foundation.sql) **passed on PostgreSQL 16.9 / PostGIS 3.5.2**, both with a fresh PostGIS installation in `public` and with PostGIS preinstalled in `extensions`. Execution verified 9 tables, 25 indexes, 9 RLS policies, spatial queries, constraints, repeated upserts and actual backend/browser-role behaviour. No migration fixes were required. See [the validation report](CYCLING_MIGRATION_VALIDATION.md) for exact versions, isolation, results, fixture correction and cleanup. This local validation does not establish remote Supabase applied state or role/extension configuration.
+The reduced SQL proposal and [disposable SQL checks](../supabase/tests/cycling_foundation.sql) are validated on PostgreSQL 16.9 / PostGIS 3.5.2, both with PostGIS in `public` and in `extensions`. The current scope is 3 tables, 10 indexes (including one GiST index) and 3 RLS policies, with spatial queries, constraints, repeated upserts and actual backend/browser-role behaviour tested. See [the validation report](CYCLING_MIGRATION_VALIDATION.md). This local validation does not establish remote Supabase applied state or role/extension configuration.
 
 ## Exact rerun commands
 
 From the repository root, following the backend README convention:
 
-```powershell
+```bash
 cd backend
 uv sync --extra pipeline
 uv run --locked python -m pipeline.cycling
@@ -130,7 +124,7 @@ The metadata CLI also checks existing Kitchener traffic metadata without fetchin
 
 The old bounded pilot remains available, defaulting to the original two cities for compatibility. To include Cambridge explicitly:
 
-```powershell
+```bash
 uv run --locked python -m pipeline.cycling_infrastructure --municipalities waterloo kitchener cambridge --max-records 30 --page-size 10
 ```
 
@@ -144,19 +138,13 @@ Acquisition/audit code is ready for the next step. Database deployment is condit
 2. Ask each database owner to inspect `supabase_migrations.schema_migrations` for versions `20261118000000`/`20261119000000`; read `select to_regnamespace('cycling');` and inspect any existing cycling tables/policies. If an earlier schema exists, compare it and prepare an additive reconciliation. Do not drop/reset it or relabel a migration as applied.
 3. **Local disposable validation completed successfully**; repeat it if the migration changes or when checking a different database environment. From the repository root, the following commands run the same SQL checks with synthetic Supabase roles:
 
-   ```powershell
-   docker run --name safepath-cycling-check -e POSTGRES_PASSWORD=local-test-only -d postgis/postgis:16-3.5
-   docker exec safepath-cycling-check pg_isready -U postgres
-   # Wait for accepting connections before continuing.
-   docker exec safepath-cycling-check psql -U postgres -v ON_ERROR_STOP=1 -c 'CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;'
-   docker cp supabase/migrations/20261119000000_cycling_foundation.sql safepath-cycling-check:/tmp/migration.sql
-   docker cp supabase/tests/cycling_foundation.sql safepath-cycling-check:/tmp/check.sql
-   docker exec safepath-cycling-check psql -U postgres -v ON_ERROR_STOP=1 -f /tmp/migration.sql
-   docker exec safepath-cycling-check psql -U postgres -v ON_ERROR_STOP=1 -f /tmp/check.sql
-   docker rm -f safepath-cycling-check
+   ```bash
+   cd backend
+   uv sync --extra pipeline
+   uv run --locked python tests/validate_cycling_import.py
    ```
 
-   This is a dedicated test container with no host port, existing volumes or production credentials; the removal command affects only that named test container. Never substitute a production Supabase URL.
+   The harness creates a unique test container with a loopback-only mapped port and tmpfs data, applies the proposal explicitly, runs SQL and importer tests, and removes only its own container in `finally`. Never substitute a production Supabase URL.
 
 4. Review extension placement/roles in staging and obtain Step 2B.2 deployment authorization before applying anything. The new SQL supports PostGIS in `public` or `extensions` and deliberately fails if `cycling` already exists rather than masking an incompatible schema.
 5. The Step 2B.2 [local importer](CYCLING_IMPORT.md) implements transactional upserts, raw-record retention, identity checks and import/source timestamps. It refuses Supabase and other unverified targets. Review a separately authorized deployment policy before using it outside disposable testing. Missing-record retirement remains unimplemented; partial imports never delete data.

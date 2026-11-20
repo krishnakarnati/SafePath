@@ -39,7 +39,7 @@ WGS 84 extent [west, south, east, north]: `[-80.616612705, 43.4371781070001, -80
 
 All other inspected attributes have zero missing values. Unknown numeric sentinels are not reinterpreted as NULL.
 
-Full field-null counts, duplicate groups, rejected IDs/reasons, CRS and licence metadata are in `CYCLING_AUDIT.json`.
+Full field-null counts, duplicate groups, rejected IDs/reasons, CRS and licence metadata are in the locally generated `backend/data/processed/CYCLING_AUDIT.json`.
 
 ## Kitchener
 
@@ -97,7 +97,7 @@ WGS 84 extent [west, south, east, north]: `[-80.560602921448, 43.3539670275112, 
 
 All other inspected attributes have zero missing values. Unknown numeric sentinels are not reinterpreted as NULL.
 
-Full field-null counts, duplicate groups, rejected IDs/reasons, CRS and licence metadata are in `CYCLING_AUDIT.json`.
+Full field-null counts, duplicate groups, rejected IDs/reasons, CRS and licence metadata are in the locally generated `backend/data/processed/CYCLING_AUDIT.json`.
 
 ## Cambridge
 
@@ -147,7 +147,7 @@ WGS 84 extent [west, south, east, north]: `[-80.40877109575638, 43.3326481977908
 
 All other inspected attributes have zero missing values. Unknown numeric sentinels are not reinterpreted as NULL.
 
-Full field-null counts, duplicate groups, rejected IDs/reasons, CRS and licence metadata are in `CYCLING_AUDIT.json`.
+Full field-null counts, duplicate groups, rejected IDs/reasons, CRS and licence metadata are in the locally generated `backend/data/processed/CYCLING_AUDIT.json`.
 
 ## Municipal overlap checks
 

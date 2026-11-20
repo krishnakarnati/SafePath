@@ -1,5 +1,7 @@
 import json
+import re
 from contextlib import nullcontext
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -171,3 +173,13 @@ def test_library_entrypoint_cannot_bypass_target_verification():
     records, proof = captured()
     with pytest.raises(importer.SafetyError, match='connect_test'):
         importer.import_city(None, 'waterloo', records, proof)
+
+
+def test_unapproved_proposal_cannot_be_picked_up_by_db_push():
+    root = Path(__file__).resolve().parents[2]
+    name = '20261119000000_cycling_foundation.sql'
+    assert not (root / 'supabase/migrations' / name).exists()
+    proposal = (root / 'supabase/proposals' / name).read_text(encoding='utf8')
+    assert set(re.findall(r'create table cycling\.(\w+)', proposal)) == {
+        'sources', 'import_runs', 'infrastructure_features',
+    }
