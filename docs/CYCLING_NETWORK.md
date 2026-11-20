@@ -1,5 +1,7 @@
 # KWC cycling network — Step 3A
 
+Step 3B now adds backend-only distance routing over this cache; see [CYCLING_ROUTING.md](CYCLING_ROUTING.md) for the algorithm, node-snapping limitations, real route results and commands. The Step 3A graph and access policy are unchanged.
+
 This standalone preparation pipeline builds and validates a directed OpenStreetMap cycling graph. It adds no cycling routing, comfort weights, API, frontend, traffic ingestion or municipal-feature matching. It never opens a database connection or applies the pending SQL proposal. Walking acquisition, graph files, feature processing and SciPy routing remain unchanged.
 
 ## Architecture and sources

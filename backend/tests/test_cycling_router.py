@@ -1,0 +1,344 @@
+"""Distance-only cycling queries on tiny, deterministic source-derived graphs."""
+import json
+from dataclasses import replace
+
+import networkx as nx
+import pytest
+from shapely.geometry import LineString, box, mapping
+
+from pipeline import cycling_network as network
+from pipeline import cycling_route as cli
+from safepath import cycling_router as cycling
+
+PLACES = {1: (-80.54, 43.45), 2: (-80.539, 43.45), 3: (-80.538, 43.45),
+          4: (-80.537, 43.45), 5: (-80.54, 43.451)}
+
+
+def location(node):
+    lng, lat = PLACES[node]
+    return lat, lng
+
+
+def document():
+    return dict(type='FeatureCollection', features=[dict(type='Feature',
+        properties=dict(municipality=city, osm_id=relation),
+        geometry=mapping(box(-80.56, 43.43, -80.50, 43.49))) for city, relation in network.CITIES.items()])
+
+
+def graph(edges=None):
+    raw = nx.MultiDiGraph(crs='EPSG:4326')
+    edges = [(1, 2, {}), (2, 3, {})] if edges is None else edges
+    for i, (u, v, data) in enumerate(edges):
+        for node in (u, v):
+            lng, lat = PLACES[node]
+            raw.add_node(node, x=lng, y=lat, street_count=2)
+        raw.add_edge(u, v, osmid=100 + i, highway='residential', **data)
+    raw.graph['cycling_metadata'] = json.dumps(dict(schema_version=network.SCHEMA,
+        source_direction='osmnx_all_oneway', boundary_hash=network.boundary_hash(document())))
+    return network.build_graph(raw)
+
+
+def router(edges=None):
+    return cycling.CyclingRouter(graph(edges), document())
+
+
+def test_minimum_distance_uses_correct_parallel_edges_and_not_csr_sums():
+    long_curve = LineString([PLACES[1], (-80.5395, 43.451), PLACES[2]])
+    direct_detour = LineString([PLACES[1], (-80.539, 43.452), PLACES[3]])
+    r = router([(1, 2, {'geometry': long_curve}), (1, 2, {}), (2, 3, {}), (1, 3, {'geometry': direct_detour})])
+    result = r.route(location(1), location(3))
+    assert result['node_ids'] == [1, 2, 3]
+    assert [e['osm_way_id'] for e in result['edges']] == [101, 102]
+    assert result['edge_count'] == 2
+    assert result['network_distance_m'] == pytest.approx(sum(e['length_m'] for e in result['edges']))
+    assert len(r.edges) == 8 and r.csr.nnz == 6
+    assert result['geometry']['coordinates'] == [list(PLACES[i]) for i in (1, 2, 3)]
+    assert result == r.route(location(1), location(3))
+
+
+def test_equal_parallel_edges_have_a_stable_selected_identity():
+    r = router([(1, 2, {}), (1, 2, {})])
+    first = r.route(location(1), location(2))
+    assert first['edges'][0]['osm_way_id'] == 100
+    assert first == r.route(location(1), location(2))
+
+
+def test_oneway_is_not_made_bidirectional():
+    r = router([(1, 2, {'oneway': 'yes'})])
+    assert r.route(location(1), location(2))['node_ids'] == [1, 2]
+    with pytest.raises(cycling.NoDirectedCyclingRoute):
+        r.route(location(2), location(1))
+
+
+def test_bicycle_contraflow_from_step3a_is_traversed_in_reverse():
+    r = router([(1, 2, {'oneway': 'yes', 'oneway:bicycle': 'no'})])
+    result = r.route(location(2), location(1))
+    assert result['node_ids'] == [2, 1]
+    assert result['edges'][0]['cycling_edge_id'].endswith(':-1')
+    assert result['geometry']['coordinates'] == [list(PLACES[2]), list(PLACES[1])]
+
+
+def test_short_prohibited_link_never_becomes_a_shortcut():
+    r = router([(1, 2, {}), (2, 3, {}), (1, 3, {'bicycle': 'no'})])
+    assert r.route(location(1), location(3))['node_ids'] == [1, 2, 3]
+
+
+def test_curves_and_intermediate_vertices_are_preserved():
+    coords = [PLACES[1], (-80.5398, 43.4501), (-80.5395, 43.4503), PLACES[2]]
+    r = router([(1, 2, {'geometry': LineString(coords)})])
+    forward = r.route(location(1), location(2))
+    backward = r.route(location(2), location(1))
+    assert forward['geometry']['coordinates'] == [list(c) for c in coords]
+    assert backward['geometry']['coordinates'] == [list(c) for c in coords[::-1]]
+    assert forward['network_distance_m'] == pytest.approx(network.line_length(LineString(coords)))
+
+
+def test_geometry_helper_reverses_actual_shape_and_rejects_missing_or_wrong_endpoints():
+    coords = [PLACES[1], (-80.5395, 43.4503), PLACES[2]]
+    assert cycling.oriented_geometry(LineString(coords[::-1]), PLACES[1], PLACES[2]) == coords
+    for value in (None, LineString([PLACES[4], PLACES[5]])):
+        with pytest.raises(cycling.CyclingCacheInvalid):
+            cycling.oriented_geometry(value, PLACES[1], PLACES[2])
+
+
+def test_discontinuity_is_not_filled_with_a_fictional_connector():
+    r = router()
+    index = r.edge_for_pair[r.node_index[2], r.node_index[3]]
+    edge = r.edges[index]
+    shifted = LineString([(-80.539 + 1e-9, 43.45), PLACES[3]])
+    edges = list(r.edges)
+    edges[index] = replace(edge, geometry=shifted)
+    r.edges = tuple(edges)
+    with pytest.raises(cycling.CyclingCacheInvalid, match='discontinuous'):
+        r.route(location(1), location(3))
+
+
+def test_identical_request_has_no_trip_and_valid_point_geometry():
+    r = router()
+    off_node = (43.45001, -80.54)
+    route = r.route(off_node, off_node)
+    assert route['network_distance_m'] == route['connector_distance_m'] == route['distance_m'] == 0
+    assert route['snapped_origin']['distance_m'] > 0
+    assert route['geometry'] == dict(type='Point', coordinates=list(PLACES[1]))
+    assert route['node_ids'] == [1] and not route['edges']
+
+
+def test_different_points_on_same_node_include_both_connector_distances():
+    r = router()
+    route = r.route((43.45001, -80.54), (43.45002, -80.54))
+    assert route['same_snapped_location']
+    assert route['network_distance_m'] == 0
+    assert route['distance_m'] == route['snapped_origin']['distance_m'] + route['snapped_destination']['distance_m']
+
+
+def test_connectors_are_reported_but_never_drawn_as_cycling_links():
+    r = router()
+    route = r.route((43.45001, -80.54), (43.45002, -80.538))
+    assert route['distance_m'] > route['network_distance_m'] > 0
+    assert route['connector_distance_m'] > 0
+    assert route['geometry']['coordinates'][0] == list(PLACES[1])
+    assert route['geometry']['coordinates'][-1] == list(PLACES[3])
+    assert route['snapped_origin']['connector_access_verified'] is False
+
+
+def test_nearby_disconnected_path_does_not_resnap_to_a_connected_node():
+    r = router([(1, 2, {}), (3, 4, {})])
+    with pytest.raises(cycling.DisconnectedCyclingNetwork, match='no alternative snap'):
+        r.route(location(1), location(4))
+
+
+def test_nearby_snap_candidates_expose_parallel_component_ambiguity():
+    g = graph([(1, 2, {}), (3, 4, {})])
+    g.nodes[3].update(x=-80.54, y=43.45001)
+    # Rebuild geometry/length so the close parallel component is a valid source-derived edge.
+    for u, v, data in g.edges(data=True):
+        if 3 in (u, v):
+            geometry = LineString([(g.nodes[n]['x'], g.nodes[n]['y']) for n in (u, v)])
+            data.update(geometry=geometry, length=network.line_length(geometry))
+    r = cycling.CyclingRouter(g, document())
+    _, snap = r.snap(location(1), endpoint='Origin', max_snap_m=150)
+    assert snap['node_id'] == 1
+    assert len({c['weak_component'] for c in snap['nearby_node_candidates']}) == 2
+
+
+@pytest.mark.parametrize('value', [None, (), (43,), (43, -80, 2), (91, -80), (43, -181),
+    (float('nan'), -80), (43, float('inf')), (True, -80), ('43.45', '-80.54'), {'lat': 43}, {'x': -80, 'y': 43}])
+def test_invalid_coordinates_rejected_before_loading(value, monkeypatch):
+    def forbidden():
+        raise AssertionError('Malformed input must not load the graph')
+    monkeypatch.setattr(cycling, 'get_cycling_router', forbidden)
+    with pytest.raises(cycling.InvalidCoordinates):
+        cycling.calculate_cycling_route(value, location(1))
+
+
+def test_latitude_longitude_dict_convention_and_swapped_coordinates():
+    r = router()
+    route = r.route({'lat': 43.45, 'lng': -80.54}, {'lat': 43.45, 'lng': -80.539})
+    assert route['node_ids'] == [1, 2]
+    with pytest.raises(cycling.OutsideCyclingArea, match='Origin'):
+        r.route((-80.54, 43.45), location(2))
+    with pytest.raises(cycling.OutsideCyclingArea, match='Destination'):
+        r.route(location(1), (44, -81))
+
+
+def test_snap_limit_and_invalid_configuration():
+    r = router()
+    with pytest.raises(cycling.SnapTooFar, match='Origin'):
+        r.route((43.46, -80.54), location(2), max_snap_m=5)
+    for limit in (-1, True, float('nan'), float('inf')):
+        with pytest.raises(cycling.InvalidCoordinates):
+            r.route(location(1), location(2), max_snap_m=limit)
+    assert r.route(location(1), location(2), max_snap_m=0)['network_distance_m'] > 0
+
+
+@pytest.mark.parametrize('kind', ['negative', 'zero', 'nan', 'infinite', 'missing_length', 'missing_geometry', 'access', 'schema'])
+def test_bad_graph_data_is_not_routed(kind):
+    g = graph()
+    data = g[1][2][0]
+    if kind == 'missing_length':
+        del data['length']
+    elif kind == 'missing_geometry':
+        del data['geometry']
+    elif kind == 'access':
+        data['osm_tags']['bicycle'] = 'no'
+    elif kind == 'schema':
+        metadata = json.loads(g.graph['cycling_metadata'])
+        metadata['schema_version'] = 999
+        g.graph['cycling_metadata'] = json.dumps(metadata)
+    else:
+        data['length'] = {'negative': -1, 'zero': 0, 'nan': float('nan'), 'infinite': float('inf')}[kind]
+    with pytest.raises(cycling.CyclingCacheInvalid):
+        cycling.CyclingRouter(g, document())
+
+
+def test_missing_and_corrupt_cache_errors_are_distinct(tmp_path):
+    path, boundary = tmp_path / 'graph.graphml', tmp_path / 'cities.json'
+    with pytest.raises(cycling.CyclingDataUnavailable, match='build --rebuild'):
+        cycling.CyclingRouter.from_cache(path, boundary)
+    path.write_text('not xml')
+    boundary.write_text(json.dumps(document()))
+    with pytest.raises(cycling.CyclingCacheInvalid, match='Cannot load'):
+        cycling.CyclingRouter.from_cache(path, boundary)
+
+
+def test_real_graphml_loading_preserves_response_and_cache_provenance(tmp_path):
+    path, boundary = tmp_path / 'graph.graphml', tmp_path / 'cities.json'
+    original = graph()
+    network.save_graph(original, path)
+    boundary.write_text(json.dumps(document()))
+    r = cycling.CyclingRouter.from_cache(path, boundary)
+    assert r.validation == network.audit(original, document())
+    assert r.validation == network.audit(network.load_graph(path), document())
+    result = r.route(location(1), location(3))
+    assert result['node_ids'] == [1, 2, 3]
+    assert result['graph']['cache']['path'] == str(path.resolve())
+    assert result['graph']['provenance']['graph_kind'] == 'cycling_riding'
+    assert json.loads(json.dumps(result)) == result
+
+
+@pytest.mark.parametrize('damage', ['undirected', 'duplicate_edge', 'duplicate_node', 'unknown_element', 'dangling_node', 'default'])
+def test_streaming_reader_rejects_incompatible_or_lossy_graphml(tmp_path, damage):
+    path, boundary = tmp_path / 'graph.graphml', tmp_path / 'cities.json'
+    network.save_graph(graph(), path)
+    boundary.write_text(json.dumps(document()))
+    text = path.read_text(encoding='utf-8')
+    if damage == 'undirected':
+        text = text.replace('edgedefault="directed"', 'edgedefault="undirected"')
+    elif damage == 'duplicate_edge':
+        start, end = text.index('<edge '), text.index('</edge>') + len('</edge>')
+        text = text[:end] + text[start:end] + text[end:]
+    elif damage == 'duplicate_node':
+        start, end = text.index('<node '), text.index('</node>') + len('</node>')
+        text = text[:end] + text[start:end] + text[end:]
+    elif damage == 'unknown_element':
+        text = text.replace('</graph>', '<hyperedge id="x"/></graph>')
+    elif damage == 'dangling_node':
+        text = text.replace('target="2"', 'target="999"', 1)
+    else:
+        text = text.replace('attr.type="string" />', 'attr.type="string"><default>x</default></key>', 1)
+    path.write_text(text, encoding='utf-8')
+    with pytest.raises(cycling.CyclingCacheInvalid):
+        cycling.CyclingRouter.from_cache(path, boundary)
+
+
+def test_graph_cache_reuse_and_file_replacement_invalidation(tmp_path, monkeypatch):
+    path, boundary = tmp_path / 'graph.graphml', tmp_path / 'cities.json'
+    path.write_text('first')
+    boundary.write_text('cities')
+    calls = []
+    def fake_load(cls, *args):
+        calls.append(args)
+        return object()
+    monkeypatch.setattr(cycling.CyclingRouter, 'from_cache', classmethod(fake_load))
+    cycling._cached_router.cache_clear()
+    try:
+        first = cycling.get_cycling_router(path, boundary)
+        assert cycling.get_cycling_router(path, boundary) is first
+        path.write_text('a replacement of different size')
+        assert cycling.get_cycling_router(path, boundary) is not first
+        assert len(calls) == 2
+    finally:
+        cycling._cached_router.cache_clear()
+
+
+def test_selected_edge_permission_is_checked_again_before_returning():
+    r = router()
+    r.edges[0].osm_tags['bicycle'] = 'no'
+    with pytest.raises(cycling.CyclingCacheInvalid, match='permission changed'):
+        r.route(location(1), location(3))
+
+
+def test_cli_returns_complete_json_without_an_api_or_database(monkeypatch, capsys):
+    r = router()
+    monkeypatch.setattr(cli, 'calculate_cycling_route', lambda origin, destination, **kwargs: r.route(origin, destination))
+    monkeypatch.setattr('sys.argv', ['cycling_route', '--origin', '43.45', '-80.54', '--destination', '43.45', '-80.538'])
+    cli.main()
+    assert json.loads(capsys.readouterr().out)['node_ids'] == [1, 2, 3]
+
+
+def test_invalid_snap_limit_is_checked_before_loading(monkeypatch):
+    def forbidden():
+        raise AssertionError('Invalid configuration must not load a graph')
+    monkeypatch.setattr(cycling, 'get_cycling_router', forbidden)
+    with pytest.raises(cycling.InvalidCoordinates):
+        cycling.calculate_cycling_route(location(1), location(2), max_snap_m=float('nan'))
+
+
+def test_distance_matches_independent_networkx_multigraph_reference():
+    curve = LineString([PLACES[1], (-80.5395, 43.451), PLACES[2]])
+    g = graph([(1, 2, {'geometry': curve}), (1, 2, {}), (2, 3, {'oneway': 'yes'}),
+               (3, 4, {}), (4, 5, {}), (5, 1, {})])
+    r = cycling.CyclingRouter(g, document())
+    for u in g:
+        expected = nx.single_source_dijkstra_path_length(g, u, weight='length')
+        for v, distance in expected.items():
+            result = r.route(location(u), location(v))
+            assert result['network_distance_m'] == pytest.approx(distance)
+
+
+def test_validation_driver_computes_failures_and_successes_without_loading_another_graph(tmp_path, monkeypatch):
+    r = router([(1, 2, {'oneway': 'yes'})])
+    locations = tmp_path / 'locations.json'
+    locations.write_text(json.dumps(dict(locations={str(n): dict(zip(('lat', 'lng'), location(n), strict=True)) for n in (1, 2)})))
+    monkeypatch.setattr(cli, 'TRIPS', [('forward', '1', '2'), ('backward', '2', '1')])
+    def forbidden():
+        raise AssertionError('The validation driver must reuse the supplied router')
+    monkeypatch.setattr(cli, 'get_cycling_router', forbidden)
+    report = cli.validate_kwc(r, locations, tmp_path / 'results.json', cache_reused=True)
+    assert report['results'][0]['success']
+    assert report['results'][0]['network_distance_m'] > 0
+    assert not report['results'][1]['success']
+    assert report['results'][1]['error_code'] == 'no_directed_cycling_route'
+    assert (tmp_path / 'route_forward.geojson').exists()
+
+
+def test_replacement_during_loading_does_not_publish_a_stale_router(tmp_path, monkeypatch):
+    path, boundary = tmp_path / 'graph.graphml', tmp_path / 'cities.json'
+    path.write_text('placeholder')
+    boundary.write_text(json.dumps(document()))
+    def replaced(_path):
+        path.write_text('different file size after load')
+        return graph()
+    monkeypatch.setattr(cycling, 'load_graph', replaced)
+    with pytest.raises(cycling.CyclingCacheInvalid, match='changed while loading'):
+        cycling.CyclingRouter.from_cache(path, boundary)
