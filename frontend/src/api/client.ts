@@ -17,6 +17,7 @@ import type {
   RouteRequest,
   RouteResponse,
   SegmentFeedbackRequest,
+  SegmentFeedbackResponse,
   StudyResponseRequest,
   StudyTripsResponse,
 } from './types'
@@ -168,7 +169,7 @@ export const api = {
   postSegmentFeedback: (body: SegmentFeedbackRequest) =>
     call(
       (m) => m.segmentFeedback(body),
-      () => http<CreatedResponse>('POST', '/feedback/segment', body),
+      () => http<SegmentFeedbackResponse>('POST', '/feedback/segment', body),
     ),
 
   getStudyTrips: (opts?: RequestOptions) =>

@@ -1,36 +1,36 @@
 import { useMap } from '@vis.gl/react-google-maps'
 import { useState } from 'react'
 import type { LatLng } from '../../api/types'
+import { currentPosition } from '../../lib/geolocation'
 import { mapButton } from '../ui/buttons'
 import { Icon } from '../ui/Icon'
 
-/** Bottom-right stack: my location, then zoom in/out (replaces Google's default controls). */
-export function MapControls({ onLocated }: { onLocated: (p: LatLng) => void }) {
+interface MapControlsProps {
+  onLocated: (p: LatLng) => void
+  /** While a route is open: report what you notice where you are (#57). */
+  onReport?: () => void
+  reporting?: boolean
+}
+
+/** Bottom-right stack: report (on a route), my location, then zoom in/out (replaces Google's default controls). */
+export function MapControls({ onLocated, onReport, reporting = false }: MapControlsProps) {
   const map = useMap()
   const [locating, setLocating] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const locate = () => {
-    if (!('geolocation' in navigator)) {
-      setError('Location is not available')
-      return
-    }
     setLocating(true)
     setError(null)
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setLocating(false)
-        const p = { lat: pos.coords.latitude, lng: pos.coords.longitude }
-        onLocated(p)
-        map?.panTo(p)
-        if ((map?.getZoom() ?? 0) < 15) map?.setZoom(16)
-      },
-      (err) => {
-        setLocating(false)
-        setError(err.code === err.PERMISSION_DENIED ? 'Location permission denied' : "Couldn't find you")
-      },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 },
-    )
+    void currentPosition().then((r) => {
+      setLocating(false)
+      if (!r.ok) {
+        setError(r.reason === 'denied' ? 'Location permission denied' : "Couldn't find you")
+        return
+      }
+      onLocated(r.position)
+      map?.panTo(r.position)
+      if ((map?.getZoom() ?? 0) < 15) map?.setZoom(16)
+    })
   }
 
   const zoom = (d: number) => map?.setZoom((map.getZoom() ?? 14) + d)
@@ -42,6 +42,7 @@ export function MapControls({ onLocated }: { onLocated: (p: LatLng) => void }) {
           {error}
         </p>
       )}
+      {onReport && <ReportButton onClick={onReport} busy={reporting} />}
       <button
         type="button"
         className={mapButton}
@@ -72,5 +73,21 @@ export function MapControls({ onLocated }: { onLocated: (p: LatLng) => void }) {
         </button>
       </div>
     </div>
+  )
+}
+
+/** "Report" pill for reporting where you are while on a route (#57). */
+export function ReportButton({ onClick, busy }: { onClick: () => void; busy: boolean }) {
+  return (
+    <button
+      type="button"
+      className="pointer-events-auto inline-flex h-11 items-center gap-2 rounded-full bg-surface pr-4 pl-3 text-[15px] font-medium text-fg shadow-float transition-colors duration-150 hover:bg-surface-2 disabled:opacity-70"
+      onClick={onClick}
+      disabled={busy}
+      aria-label="Report what you notice where you are"
+    >
+      <Icon name="flag" size={18} className={busy ? 'animate-pulse text-accent' : undefined} />
+      {busy ? 'Finding you…' : 'Report'}
+    </button>
   )
 }

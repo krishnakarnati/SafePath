@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { SCORE_GRADIENT_CSS } from '../../lib/colors'
 import type { RouteGroup } from '../../lib/routeGroups'
 import { formatDistance, formatDuration } from '../../lib/time'
@@ -10,10 +11,12 @@ interface RouteListProps {
   onSelect: (g: RouteGroup) => void
   onDetails: () => void
   updating: boolean
+  /** Shown under the selected route's reason (e.g. "Reroute around it"). */
+  selectedExtra?: ReactNode
 }
 
 /** Google-Maps-style route options: one row per distinct path; the selected one expands. */
-export function RouteList({ groups, selected, onSelect, onDetails, updating }: RouteListProps) {
+export function RouteList({ groups, selected, onSelect, onDetails, updating, selectedExtra }: RouteListProps) {
   return (
     <div
       role="radiogroup"
@@ -58,6 +61,7 @@ export function RouteList({ groups, selected, onSelect, onDetails, updating }: R
             {isSel && (
               <div className="-mt-1 pb-3.5">
                 <p className="text-[15px] leading-snug text-fg">{g.route.reason}</p>
+                {selectedExtra && <div className="mt-1">{selectedExtra}</div>}
                 <div className="mt-2.5 flex items-center gap-2 text-[13px] text-muted">
                   <span
                     className="h-1.5 w-10 shrink-0 rounded-full"

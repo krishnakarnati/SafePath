@@ -36,5 +36,8 @@ export function validateRouteResponse(
       503,
       'The SafePath server needs an update to support places to avoid. Please update the backend and try again.',
     )
+  // An older backend would ignore avoid_areas and quietly return the same routes.
+  if (request.avoid_areas?.length && response.routes?.some((r) => !Array.isArray(r.reported_areas)))
+    throw new ApiError(503, 'The SafePath server needs an update to reroute around reported places. Please try again later.')
   return response
 }

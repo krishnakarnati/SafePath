@@ -18,6 +18,7 @@ from . import opening_hours as oh
 from . import scoring
 from .config import (
     ATTRIBUTION,
+    AVOID_AREA_FACTOR,
     AVOID_CLEARANCE_M,
     AVOID_RADIUS_M,
     BALANCED_SCALE,
@@ -27,8 +28,11 @@ from .config import (
     DISCLAIMER,
     FACTOR_KEYS,
     LOCKED_INDOOR_FACTOR,
+    MAX_AVOID_AREAS,
     MAX_AVOID_PLACES,
     MAX_SNAP_DISTANCE_M,
+    RECENT_REPORT_AREA_M,
+    RECENT_REPORT_PENALTY,
     REPORT_WEIGHT,
     SERVICE_AREA_NAME,
     TZ,
@@ -38,6 +42,8 @@ from .config import THRESHOLDS as T
 from .store import FeatureStore, project_points
 
 KINDS = ("fastest", "balanced", "comfort")
+# Added to the reason line when a route passes somewhere people nearby reported recently (#57).
+RECENT_REPORT_REASON = "People nearby reported feeling uncomfortable on part of this route recently."
 _LOCATION = LocationInfo("Waterloo", "Canada", "America/Toronto", CITY_LAT, CITY_LNG)
 
 
@@ -153,7 +159,9 @@ def segment_state(store: FeatureStore, seg_idx: np.ndarray | None, eta_s: np.nda
         "businesses": scoring.businesses(open_count, store.length[rows]),
         "police": scoring.help_point(store.help_dist[rows]),
         "bars": scoring.bars(bar_count),
-        "reports": np.where(night, store.report_penalty_night[rows], store.report_penalty_day[rows]),
+        "reports": np.maximum(
+            np.where(night, store.report_penalty_night[rows], store.report_penalty_day[rows]),
+            np.where(store.recent.active(rows, dep.when.timestamp() + eta_s), RECENT_REPORT_PENALTY, 0.0)),
     }
     return SegmentState(penalties, open_count, night, slots, r, j, open_then)
 
@@ -343,6 +351,13 @@ def build_route(store: FeatureStore, kind: str, nodes: list[int], dep: Departure
     def share(mask):
         return float(lengths[mask].sum() / total) if total else 0.0
 
+    reached = dep.when.timestamp() + eta
+    area_hits = []
+    for area in store.recent.areas:
+        inside = np.isin(idx, area.segments)
+        if inside.any() and np.any((area.start <= reached[inside]) & (reached[inside] < area.until)):
+            area_hits.append(area)
+
     return {
         "kind": kind,
         "same_as": [],
@@ -362,6 +377,7 @@ def build_route(store: FeatureStore, kind: str, nodes: list[int], dep: Departure
         "_nodes": nodes,
         "_dark": bool(state.night.any()),
         "_low_streets": _low_comfort_streets(store, idx, scores, lengths),
+        "_area_hits": area_hits,
     }
 
 
@@ -411,7 +427,13 @@ def _minutes(seconds: float) -> int:
 
 
 def explain(route: dict, fastest: dict) -> str:
-    """One-line reason for a route, compared with the fastest one."""
+    """One-line reason for a route, compared with the fastest one, plus a note when it passes
+    somewhere people nearby reported feeling uncomfortable recently."""
+    text = _explain_route(route, fastest)
+    return f"{text} {RECENT_REPORT_REASON}" if route.get("reported_areas") else text
+
+
+def _explain_route(route: dict, fastest: dict) -> str:
     via = route["main_streets"][0] if route["main_streets"] else None
     if route["kind"] == "fastest":
         text = f"Shortest walk: {_minutes(route['duration_s'])} min"
@@ -467,13 +489,20 @@ class RouteCache:
 def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[float, float],
          departure: datetime | None, weights: dict[str, float],
          waypoints: list[tuple[float, float]] | None = None,
-         avoid_places: list[tuple[float, float]] | None = None) -> dict:
+         avoid_places: list[tuple[float, float]] | None = None,
+         avoid_areas: list[tuple[float, float]] | None = None) -> dict:
+    """``avoid_places`` are hard exclusions (the person's saved places). ``avoid_areas`` are spots
+    to keep away from on this trip only (#57): nearby streets cost much more, so a route can still
+    start or end inside one and goes through only when there's no other way."""
     t0 = time.perf_counter()
     when = local_time(departure)
     waypoints = waypoints or []
     avoid_places = avoid_places or []
+    avoid_areas = avoid_areas or []
     if len(avoid_places) > MAX_AVOID_PLACES:
         raise ValueError(f"A maximum of {MAX_AVOID_PLACES} places can be avoided.")
+    if len(avoid_areas) > MAX_AVOID_AREAS:
+        raise ValueError(f"A maximum of {MAX_AVOID_AREAS} areas can be avoided on one trip.")
     if len(waypoints) > 5:
         raise ValueError("A trip supports at most 5 intermediate stops.")
     points = [origin, *waypoints, destination]
@@ -507,6 +536,8 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
     # Exclude complete street geometries, not merely their nodes or midpoints.
     # A one-metre margin covers projection/coordinate rounding at the 200 m boundary.
     blocked, avoid_xy = store.avoided_segments(avoid_places, AVOID_CLEARANCE_M)
+    in_area, _ = store.avoided_segments(avoid_areas, RECENT_REPORT_AREA_M)
+    area_cost = np.where(in_area, AVOID_AREA_FACTOR, 1.0)
     avoided_legs = []
     avoidance_failed = False
     if avoid_places:
@@ -549,7 +580,7 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
                                                   locked_estimate(store, dist, leg_dep), leg_dep)
             elif len(fast_nodes) > 1:
                 state = segment_state(store, None, eta_estimate(store, dist), leg_dep)
-                cost = scoring.edge_costs(store.length, state.penalties, _weights(user_w, kind))
+                cost = scoring.edge_costs(store.length, state.penalties, _weights(user_w, kind)) * area_cost
                 bound = known_hops.get(index, avoided_legs[index])
                 if blocked[bound].any():
                     bound = avoided_legs[index]
@@ -575,6 +606,14 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
         route.update(legs=legs, cost=round(total_cost, 1))
         routes.append(route)
 
+    # Recent areas the trip starts, stops or ends in can't be walked around, so they aren't listed.
+    trip_xy = project_points(points)
+    for r in routes:
+        r["reported_areas"] = []
+        for area in r["_area_hits"]:
+            centre = project_points([(area.lat, area.lng)])[0]
+            if np.linalg.norm(trip_xy - centre, axis=1).min() > RECENT_REPORT_AREA_M:
+                r["reported_areas"].append({"lat": round(area.lat, 6), "lng": round(area.lng, 6)})
     for r in routes:
         r["same_as"] = [o["kind"] for o in routes if o is not r and o["_nodes"] == r["_nodes"]]
     fastest = routes[0]
@@ -585,6 +624,7 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
         r.pop("_nodes")
         r.pop("_low_streets")
         r.pop("_dark")
+        r.pop("_area_hits")
 
     return {
         "request_id": uuid.uuid4().hex,

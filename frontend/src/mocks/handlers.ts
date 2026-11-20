@@ -12,6 +12,7 @@ import type {
   RouteRequest,
   RouteResponse,
   SegmentFeedbackRequest,
+  SegmentFeedbackResponse,
   StudyResponseRequest,
   StudyTripsResponse,
 } from '../api/types'
@@ -43,7 +44,12 @@ export const mockApi = {
     return { places: helpPlacesAt(at), time: toTorontoIso(at) }
   },
   routeFeedback: (body: RouteFeedbackRequest): CreatedResponse => created('POST /feedback/route', body),
-  segmentFeedback: (body: SegmentFeedbackRequest): CreatedResponse => created('POST /feedback/segment', body),
+  // A report sent from your location gets the street it was matched to (the mock just says a street name).
+  segmentFeedback: (body: SegmentFeedbackRequest): SegmentFeedbackResponse => ({
+    ...created('POST /feedback/segment', body),
+    segment_id: body.segment_id ?? 'mock-nearest',
+    name: body.location ? 'King Street North' : null,
+  }),
   studyTrips: (): StudyTripsResponse => ({ trips: clone(mockStudyTrips) }),
   studyResponse: (body: StudyResponseRequest): CreatedResponse => created('POST /study/response', body),
   health: (): HealthResponse => ({
