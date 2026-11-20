@@ -3,14 +3,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import platform
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
 
+from shapely.geometry import shape
+
 from pipeline import cycling_network as network
-from safepath.cycling_router import CyclingError, calculate_cycling_route, get_cycling_router
+from safepath.cycling_router import CyclingError, CyclingRouter, calculate_cycling_route, get_cycling_router
 
 LOCATIONS = network.OUTPUT / 'routing_locations.json'
 VALIDATION = network.OUTPUT / 'routing_validation.json'
@@ -107,6 +110,7 @@ def validate_kwc(router, locations_path=LOCATIONS, output=VALIDATION, *, cache_r
             route = calculate_cycling_route({k: origin[k] for k in ('lat', 'lng')},
                                             {k: destination[k] for k in ('lat', 'lng')}, router=router)
             initial_ms = (perf_counter() - started) * 1000
+            verify_route(router, route)
             timings = []
             for _ in range(5):
                 tick = perf_counter()
@@ -141,6 +145,32 @@ def validate_kwc(router, locations_path=LOCATIONS, output=VALIDATION, *, cache_r
     return report
 
 
+def verify_route(router, route):
+    """Independently check exported distances, selected arcs and continuity."""
+    coords = []
+    for edge in route['edges']:
+        u, v = router.node_index[edge['u']], router.node_index[edge['v']]
+        lookup = router.endpoint_best if edge['access_scope'] == 'endpoint' else router.edge_for_pair
+        selected = router.edges[lookup[u, v]]
+        if (edge['key'], edge['cycling_edge_id']) != (selected.key, selected.identifier):
+            raise ValueError('Route lost its exact directed edge identity')
+        points = edge['geometry']['coordinates']
+        if coords and coords[-1] != points[0]:
+            raise ValueError('Exported route has a geometry gap')
+        coords.extend(points if not coords else points[1:])
+        if not math.isclose(network.line_length(shape(edge['geometry'])), edge['length_m'], abs_tol=1e-5):
+            raise ValueError('Exported edge distance disagrees with its geometry')
+    if coords and coords != route['geometry']['coordinates']:
+        raise ValueError('Exported route geometry disagrees with selected edges')
+    if not math.isclose(sum(edge['length_m'] for edge in route['edges']), route['network_distance_m'], abs_tol=1e-5):
+        raise ValueError('Exported network distance disagrees with selected edges')
+    for endpoint in ('origin', 'destination'):
+        requested, snapped = route[endpoint], route['snapped_' + endpoint]
+        distance = network.GEOD.inv(requested['lng'], requested['lat'], snapped['lng'], snapped['lat'])[2]
+        if not math.isclose(distance, snapped['distance_m'], abs_tol=1e-5):
+            raise ValueError('Snap distance disagrees with the actual coordinates')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--origin', type=float, nargs=2, metavar=('LAT', 'LNG'))
@@ -148,6 +178,7 @@ def main():
     parser.add_argument('--max-snap-m', type=float, default=150)
     parser.add_argument('--verify-locations', action='store_true', help='explicitly geocode and cache real KWC test places')
     parser.add_argument('--validate-kwc', action='store_true', help='run real trips using locally cached verified locations')
+    parser.add_argument('--full-audit', action='store_true', help='explicitly re-audit GraphML and refresh the local runtime cache')
     parser.add_argument('--output', type=Path, help='write a single route response or validation report')
     args = parser.parse_args()
     if args.verify_locations:
@@ -156,10 +187,12 @@ def main():
     if args.validate_kwc:
         if not LOCATIONS.exists():
             parser.error('Verify real locations first: python -m pipeline.cycling_route --verify-locations')
-        router = get_cycling_router()
-        result = validate_kwc(router, output=args.output or VALIDATION, cache_reused=get_cycling_router() is router)
+        router = CyclingRouter.from_cache(full_audit=True) if args.full_audit else get_cycling_router()
+        reused = None if args.full_audit else get_cycling_router() is router
+        result = validate_kwc(router, output=args.output or VALIDATION, cache_reused=reused)
     elif args.origin and args.destination:
-        result = calculate_cycling_route(args.origin, args.destination, max_snap_m=args.max_snap_m)
+        options = dict(router=CyclingRouter.from_cache(full_audit=True)) if args.full_audit else {}
+        result = calculate_cycling_route(args.origin, args.destination, max_snap_m=args.max_snap_m, **options)
         if args.output:
             network.write_json(args.output, result)
     else:
