@@ -289,8 +289,8 @@ A route's `help_places` lists the ones within `help_near_m` (`/config`) of it, i
 
 Send either `segment_id` (a street tapped on the map) or `location: {lat, lng}` (where the person
 is, for reporting while walking). A `location` is matched to the nearest street within 50 m, or
-422 if there's none; it is kept, rounded to about 1 m, so the report still finds its street after
-the map data is rebuilt.
+422 if there's none; it is kept, rounded to about 10 m (4 decimal places), so the report still
+finds its street after the map data is rebuilt.
 
 → `201 { "ok": true, "id": "…", "segment_id": "123456-789012", "name": "King Street North" }`
 (the street the report was saved on; `name` is null for unnamed paths). Shared reports are never

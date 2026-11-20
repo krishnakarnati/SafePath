@@ -174,7 +174,7 @@ def test_report_by_location_finds_the_street_and_keeps_the_location(client, tmp_
     assert res.status_code == 201
     assert res.json()["segment_id"] == "1-2" and res.json()["name"] == "Park trail"
     saved = (tmp_path / "segment_reports.jsonl").read_text()
-    assert '"segment_id": "1-2"' in saved and f'"lat": {round(TRAIL_MIDDLE["lat"], 5)}' in saved
+    assert '"segment_id": "1-2"' in saved and f'"lat": {round(TRAIL_MIDDLE["lat"], 4)}' in saved
 
     far = {"lat": A[0] + 0.005, "lng": A[1]}  # ~550 m from any street
     assert client.post("/feedback/segment", json={"location": far, "category": "few_people",

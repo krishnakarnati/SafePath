@@ -265,8 +265,8 @@ def post_segment_report(body: SegmentReport):
         if distance > REPORT_LOCATION_MAX_M:
             raise HTTPException(status_code=422, detail="No street close enough to this location")
         segment_id = s.seg_id[i]
-        # Kept so the report still finds its street after the map data is rebuilt (#53).
-        lat, lng = round(body.location.lat, 5), round(body.location.lng, 5)
+        # Kept (to about 10 m) so the report still finds its street after the map data is rebuilt (#53).
+        lat, lng = round(body.location.lat, 4), round(body.location.lng, 4)
     elif body.segment_id in s.seg_index:
         segment_id, lat, lng = body.segment_id, None, None
     else:
