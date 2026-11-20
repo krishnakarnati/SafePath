@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { useBackClose } from '../../hooks/useBackClose'
 import { iconButton } from './buttons'
 import { Icon } from './Icon'
 
@@ -8,14 +9,17 @@ interface DialogProps {
   onClose: () => void
   children: ReactNode
   description?: string
-  /** False while something must finish first: Esc, the backdrop and × don't close it. */
+  /** False while something must finish first: Esc, Back, the backdrop and × don't close it. */
   dismissible?: boolean
 }
 
-/** Modal built on the native <dialog> element (focus trapping, Esc to close, backdrop). */
+/** Modal built on the native <dialog> element (focus trapping, Esc or Back to close, backdrop). */
 export function Dialog({ open, title, description, onClose, children, dismissible = true }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
+  useBackClose(open, () => {
+    if (dismissible) onClose()
+  })
 
   useEffect(() => {
     const el = ref.current

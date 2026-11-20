@@ -160,6 +160,9 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
     },
   }
   const server = await createServer({
+    // A cache of its own (test files run side by side) and no dependency scan, so the dev server's cache is left alone.
+    cacheDir: 'node_modules/.vite-test/regressions',
+    optimizeDeps: { noDiscovery: true, include: [] },
     server: { middlewareMode: true },
     appType: 'custom',
     ssr: { noExternal: ['@vis.gl/react-google-maps'] },
@@ -834,7 +837,7 @@ test('badges stacked north–south use the map projection, so they never overlap
   assert.equal(splitBadges([a, place('far', latAt(y + 40), -80.5225)], zoom).badges.length, 2)
 })
 
-test('fastest and most comfortable are the main options; a distinct balanced route waits under More options', () => {
+test('fastest and safest are the main options; a distinct balanced route waits under More options', () => {
   const [fastest, balanced, comfort] = mockRoute({ origin: a, destination: c }).routes
   const route = (base: typeof fastest, kind: typeof fastest.kind, same_as: (typeof fastest.kind)[]) => ({
     ...base,
@@ -852,21 +855,21 @@ test('fastest and most comfortable are the main options; a distinct balanced rou
     [
       ['Fastest', false],
       ['Balanced', true],
-      ['Most comfortable', false],
+      ['Safest', false],
     ],
   )
   // A different path that walks almost the same as a main option isn't offered at all.
   const lookalike = { ...middle, duration_s: 820, lit_share: 0.68, open_businesses: 5 }
   assert.deepEqual(
     groupRoutes([fast, lookalike, cosy]).map((g) => g.name),
-    ['Fastest', 'Most comfortable'],
+    ['Fastest', 'Safest'],
   )
   // Picked Balanced, then a settings change made it a lookalike: the selection follows it to the
   // option it matched, instead of jumping to the first row (Fastest).
   assert.equal(groupOf(three, 'balanced')?.name, 'Balanced')
   const recalculated = groupRoutes([fast, lookalike, cosy])
   assert.equal(groupOf(recalculated, 'balanced')?.primary, 'comfort')
-  // A lookalike of Fastest goes to Fastest; one matching both goes to Most comfortable.
+  // A lookalike of Fastest goes to Fastest; one matching both goes to Safest.
   const nearFast = { ...lookalike, duration_s: 640, lit_share: 0.32, open_businesses: 4 }
   assert.equal(groupOf(groupRoutes([fast, nearFast, cosy]), 'balanced')?.primary, 'fastest')
   const sameAll = groupRoutes([fast, { ...fast, kind: 'balanced' as const }, { ...fast, kind: 'comfort' as const }])
@@ -881,16 +884,16 @@ test('fastest and most comfortable are the main options; a distinct balanced rou
     merged.map((g) => [g.name, g.primary, g.secondary]),
     [
       ['Fastest', 'fastest', false],
-      ['Most comfortable', 'comfort', false],
+      ['Safest', 'comfort', false],
     ],
   )
-  // Balanced sharing Most comfortable's path: the row is selected and rated as Most comfortable.
+  // Balanced sharing Safest's path: the row is selected and rated as Safest.
   const withComfort = groupRoutes([fast, route(comfort, 'balanced', ['comfort']), route(comfort, 'comfort', ['balanced'])])
   assert.deepEqual(
     withComfort.map((g) => [g.name, g.primary]),
     [
       ['Fastest', 'fastest'],
-      ['Most comfortable', 'comfort'],
+      ['Safest', 'comfort'],
     ],
   )
   const one = groupRoutes([
@@ -899,8 +902,8 @@ test('fastest and most comfortable are the main options; a distinct balanced rou
     route(fastest, 'comfort', ['fastest', 'balanced']),
   ])
   assert.equal(one.length, 1)
-  assert.equal(one[0].name, 'Fastest · Most comfortable')
-  assert.equal(one[0].highlight, 'Shortest, and the most comfortable for your settings')
+  assert.equal(one[0].name, 'Fastest · Safest')
+  assert.equal(one[0].highlight, 'Shortest, and the safest for your settings')
 })
 
 test('the comfort option states its trade-off against the fastest route in one line', () => {

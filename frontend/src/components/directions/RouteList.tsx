@@ -19,7 +19,7 @@ interface RouteListProps {
 }
 
 /**
- * Route options: one row per distinct path; the selected one expands. Fastest and Most comfortable
+ * Route options: one row per distinct path; the selected one expands. Fastest and Safest
  * are always listed; Balanced only after "More options" (issue #31).
  */
 export function RouteList({
@@ -55,11 +55,13 @@ export function RouteList({
                 aria-checked={isSel}
                 aria-label={`${g.name}, ${formatDuration(g.route.duration_s)}, ${formatDistance(g.route.distance_m)}. ${g.highlight}`}
                 onClick={() => onSelect(g)}
-                className="relative flex w-full items-start gap-3 py-3.5 text-left"
+                // Its focus outline goes inside, or the list would cut off the first row's at the top. The row reaches 4px past
+                // its text at each side, into the list's padding, so the outline stays clear of the text.
+                className="relative -mx-1 flex w-[calc(100%+0.5rem)] items-start gap-3 px-1 py-3.5 text-left focus-visible:-outline-offset-2"
               >
                 <span
                   aria-hidden="true"
-                  className={`absolute top-3 bottom-3 -left-4 w-1 rounded-r-full transition-colors duration-150 ${isSel ? 'bg-accent' : 'bg-transparent'}`}
+                  className={`absolute top-3 bottom-3 -left-3 w-1 rounded-r-full transition-colors duration-150 ${isSel ? 'bg-accent' : 'bg-transparent'}`}
                 />
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -118,7 +120,9 @@ export function RouteSummary({ group, onExpand }: { group: RouteGroup; onExpand:
     <button
       type="button"
       onClick={onExpand}
-      className="flex w-full items-start gap-3 py-2 text-left"
+      // As on the route rows: the focus outline inside, in the 4px the button reaches past its text (it's the top of the
+      // phone sheet's list).
+      className="-mx-1 flex w-[calc(100%+0.5rem)] items-start gap-3 px-1 py-2 text-left focus-visible:-outline-offset-2"
       aria-label={`${group.name}, ${formatDuration(group.route.duration_s)}. Show route options`}
     >
       <span className="min-w-0 flex-1">

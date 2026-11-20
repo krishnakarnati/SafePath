@@ -1,13 +1,15 @@
 /** Report while walking (#57): where you are, the nearest help, and matching reported areas. */
 import type { Business, LatLng } from '../api/types'
 import { haversineM } from './geo'
-import { currentPosition } from './geolocation'
+import { getFix, LocationError } from './location'
 
 /** Added to a route's reason when it passes a recently reported place (same text as the backend's). */
 export const REPORTED_LINE = 'People nearby recently reported problems on part of this route.'
 
 /** A location less precise than this can't tell which street you're on, so you tap it instead. */
 export const REPORT_ACCURACY_M = 50
+/** A report needs where you are now, so it reuses a fix only from the last few seconds. */
+const REPORT_MAX_AGE_MS = 5000
 /** Reported areas closer than this are the same place (the backend may shift a centre as reports come in). */
 const SAME_AREA_M = 40
 
@@ -15,9 +17,12 @@ export type HereResult = { ok: true; position: LatLng } | { ok: false; reason: '
 
 /** Where you are now, only when it's precise enough to tell which street you're on. */
 export async function locateForReport(): Promise<HereResult> {
-  const r = await currentPosition(5000)
-  if (!r.ok) return r
-  return r.accuracy > REPORT_ACCURACY_M ? { ok: false, reason: 'imprecise' } : { ok: true, position: r.position }
+  try {
+    const fix = await getFix(REPORT_MAX_AGE_MS)
+    return fix.accuracy > REPORT_ACCURACY_M ? { ok: false, reason: 'imprecise' } : { ok: true, position: fix.position }
+  } catch (err) {
+    return { ok: false, reason: err instanceof LocationError && err.denied ? 'denied' : 'unavailable' }
+  }
 }
 
 /** Nearest police station or hospital that isn't known to be closed, with its distance in metres. */

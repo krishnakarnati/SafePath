@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Bounds, LatLng } from '../../api/types'
 import { formatLatLng } from '../../lib/geo'
+import { getPosition, type LocationError } from '../../lib/location'
 import { useMapsAvailable } from '../../lib/mapsAvailable'
 import { PlaceSearch } from '../search/PlaceSearch'
 import { btnPrimary, btnSecondary } from '../ui/buttons'
@@ -8,7 +9,18 @@ import { Dialog } from '../ui/Dialog'
 import { Icon } from '../ui/Icon'
 
 /** Choose home: search for it, or use where you are now. Only the coordinates are kept, on this device. */
-export function HomeForm({ onSave, center, bounds }: { onSave: (home: LatLng) => void; center: LatLng; bounds: Bounds | null }) {
+export function HomeForm({
+  onSave,
+  center,
+  bounds,
+  offerHere = true,
+}: {
+  onSave: (home: LatLng) => void
+  center: LatLng
+  bounds: Bounds | null
+  /** Offers "I'm at home now"; false leaves only the search. */
+  offerHere?: boolean
+}) {
   const maps = useMapsAvailable()
   const [locating, setLocating] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -24,24 +36,23 @@ export function HomeForm({ onSave, center, bounds }: { onSave: (home: LatLng) =>
     if (live.current) onSave(home)
   }
   const locate = () => {
-    if (!('geolocation' in navigator)) {
-      setError('Location is not available in this browser.')
-      return
-    }
     setLocating(true)
     setError(null)
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
+    void getPosition().then(
+      (p) => {
         if (!live.current) return
         setLocating(false)
-        save({ lat: pos.coords.latitude, lng: pos.coords.longitude })
+        save(p)
       },
-      (err) => {
+      (err: LocationError) => {
         if (!live.current) return
         setLocating(false)
-        setError(err.code === err.PERMISSION_DENIED ? 'Location permission was denied.' : "Couldn't get your location.")
+        setError(
+          err.denied
+            ? 'Location is off for SafePath. Turn it on in your settings, or search for your home.'
+            : "Couldn't get your location.",
+        )
       },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 },
     )
   }
   return (
@@ -56,10 +67,12 @@ export function HomeForm({ onSave, center, bounds }: { onSave: (home: LatLng) =>
           bounds={bounds}
         />
       )}
-      <button type="button" className={btnSecondary} disabled={locating} onClick={locate}>
-        <Icon name="locate" size={18} />
-        {locating ? 'Finding you…' : "I'm at home now"}
-      </button>
+      {offerHere && (
+        <button type="button" className={btnSecondary} disabled={locating} onClick={locate}>
+          <Icon name="locate" size={18} />
+          {locating ? 'Finding you…' : "I'm at home now"}
+        </button>
+      )}
       {error && (
         <p role="alert" className="text-sm text-danger">
           {error}

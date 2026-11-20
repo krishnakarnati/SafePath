@@ -85,7 +85,7 @@ export function AvoidPlacesDialog({
       open={open}
       onClose={close}
       title="Places to avoid"
-      description={`The most comfortable route (and Balanced, under More options) stays at least ${policy.radius_m} m from these places. The fastest route ignores this list.`}
+      description={`The safest route (and Balanced, under More options) stays at least ${policy.radius_m} m from these places. The fastest route ignores this list.`}
     >
       <div className="space-y-4">
         <p className="text-sm text-muted">
@@ -135,7 +135,9 @@ export function AvoidPlacesDialog({
               />
             </label>
             <details open={maps ? undefined : true}>
-              <summary className="cursor-pointer text-sm text-accent-strong">Enter coordinates</summary>
+              <summary className="cursor-pointer py-3 text-sm text-accent-strong focus-visible:rounded-xl">
+                Enter coordinates
+              </summary>
               <div className="mt-2 grid grid-cols-2 gap-2">
                 <label className="text-sm">
                   Latitude

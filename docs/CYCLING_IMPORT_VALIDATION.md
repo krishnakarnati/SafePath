@@ -14,7 +14,7 @@ Added:
 - `backend/tests/validate_cycling_import.py`: complete disposable/live-source validation and scoped cleanup.
 - `docs/CYCLING_IMPORT.md` and this human/machine validation report.
 
-Extended `backend/pipeline/cycling_audit.py` with an explicitly incomplete pilot capture and its regression tests. The current SQL is an unapproved three-table proposal under `supabase/proposals/`, excluded from automatic migration deployment. Generated JSON reports live under the ignored `backend/data/processed/` directory. Existing pedestrian pipelines are unchanged.
+Extended `backend/pipeline/cycling_audit.py` with an explicitly incomplete pilot capture and its regression tests. The current three-table SQL is not approved for deployment and exists only under `supabase/proposals/`, the validation harness's explicit local target. It is excluded from `supabase db push`. Generated JSON reports live under the ignored `backend/data/processed/` directory. Existing pedestrian pipelines are unchanged.
 
 Only `cycling.sources`, `cycling.import_runs` and `cycling.infrastructure_features` receive importer writes. No raw municipal records were inserted into walking, graph, matching or traffic tables.
 
@@ -67,7 +67,7 @@ The final review added a library-entrypoint guard: arbitrary connections cannot 
 ## Test execution and cleanup
 
 - Focused disposable importer integration run: **8 passed**, including the lost-commit-acknowledgement case.
-- Complete final backend suite, including all database integration cases: **242 passed**.
+- Complete backend suite against the three-table schema, including all database integration cases: **254 passed**.
 - Ruff: **all checks passed**.
 - Migration/SQL RLS suite: **passed in both extension layouts**.
 - Real dry-run, pilot, repeat, controlled update/restore, full import and full repeat: **passed**.

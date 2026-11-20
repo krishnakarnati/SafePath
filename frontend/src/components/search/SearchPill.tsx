@@ -17,13 +17,15 @@ interface SearchPillProps {
   onAsk?: () => void
 }
 
-const PILL_INPUT = 'h-12 w-full bg-transparent text-base text-fg placeholder:text-muted focus:outline-none'
+// The search box shows focus as a ring around the whole pill, like the stop fields. Only the box does: the mic and ⋯
+// have outlines of their own, and on Android a tap focuses them.
+const PILL_INPUT = 'h-12 w-full bg-transparent text-base text-fg placeholder:text-muted focus:outline-hidden'
 
 /** Idle state: one search pill ("Where to?") with the SafePath mark, the microphone and the ⋯ menu. */
 export function SearchPill({ value, onChange, biasCenter, bounds, menu, onAsk }: SearchPillProps) {
   const mapsAvailable = useMapsAvailable()
   return (
-    <div className="pointer-events-auto flex h-12 items-center gap-2 rounded-full bg-surface pr-0.5 pl-2.5 shadow-float">
+    <div className="pointer-events-auto flex h-12 items-center gap-2 rounded-full bg-surface pr-0.5 pl-2.5 shadow-float has-[input:focus]:ring-2 has-[input:focus]:ring-accent/30">
       <Logo size={30} />
       <div className="min-w-0 flex-1">
         {mapsAvailable ? (

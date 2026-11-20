@@ -2,8 +2,10 @@ import { useMapsLibrary } from '@vis.gl/react-google-maps'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import type { Bounds, LatLng } from '../../api/types'
+import { useBackClose } from '../../hooks/useBackClose'
 import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { SEARCH_BIAS_RADIUS_M, type PlaceValue } from '../../lib/places'
+import { onViewportChange, visibleViewport } from '../../lib/sheet'
 import { input } from '../ui/buttons'
 
 interface PlaceSearchProps {
@@ -53,6 +55,8 @@ export function PlaceSearch({
   const [active, setActive] = useState(-1)
   const [suggestions, setSuggestions] = useState<Suggestion[]>([])
   const [error, setError] = useState<string | null>(null)
+  // Bumped to search again once the connection is back.
+  const [retry, setRetry] = useState(0)
   const tokenRef = useRef<google.maps.places.AutocompleteSessionToken | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null)
@@ -125,7 +129,15 @@ export function PlaceSearch({
     return () => {
       cancelled = true
     }
-  }, [places, query, wantSuggestions, biasCenter, bounds])
+  }, [places, query, wantSuggestions, biasCenter, bounds, retry])
+
+  // A search that failed (say, offline) runs again when the connection comes back.
+  useEffect(() => {
+    if (!error) return
+    const again = () => setRetry((n) => n + 1)
+    window.addEventListener('online', again)
+    return () => window.removeEventListener('online', again)
+  }, [error])
 
   async function choose(s: Suggestion) {
     const version = ++selection.current
@@ -148,19 +160,24 @@ export function PlaceSearch({
     }
   }
 
-  const showList = open && wantSuggestions && suggestions.length > 0
+  // A message shows where the suggestions would, so it never stretches the field (the search pill is one line tall).
+  const showList = open && wantSuggestions && suggestions.length > 0 && !error
+  const floating = showList || error !== null
+  useBackClose(showList, () => setOpen(false))
 
   // Render outside scrollable stop rows so suggestions are never clipped.
   useLayoutEffect(() => {
-    if (!showList) return
+    if (!floating) return
     setPortalTarget(inputRef.current?.closest('dialog') ?? null)
     const position = () => {
       const rect = inputRef.current?.getBoundingClientRect()
       if (!rect) return
+      // Room is measured in the visible part of the window, so the list stays above an on-screen keyboard.
+      const view = visibleViewport()
       const width = Math.min(Math.max(rect.width, 280), window.innerWidth - 16)
-      const below = window.innerHeight - rect.bottom - 12
-      const above = below < 180 && rect.top > below
-      const maxHeight = Math.max(80, Math.min(320, above ? rect.top - 12 : below))
+      const below = view.top + view.height - rect.bottom - 12
+      const above = below < 180 && rect.top - view.top > below
+      const maxHeight = Math.max(80, Math.min(320, above ? rect.top - view.top - 12 : below))
       setListPosition({
         left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
         ...(above ? { bottom: window.innerHeight - rect.top + 4 } : { top: rect.bottom + 4 }),
@@ -169,13 +186,13 @@ export function PlaceSearch({
       })
     }
     position()
-    window.addEventListener('resize', position)
+    const stopWatching = onViewportChange(position)
     window.addEventListener('scroll', position, true)
     return () => {
-      window.removeEventListener('resize', position)
+      stopWatching()
       window.removeEventListener('scroll', position, true)
     }
-  }, [showList])
+  }, [floating])
 
   return (
     <div className="relative">
@@ -191,6 +208,11 @@ export function PlaceSearch({
         aria-autocomplete="list"
         aria-activedescendant={showList && active >= 0 ? `${listId}-${active}` : undefined}
         autoComplete="off"
+        // Place names aren't dictionary words: no red underlines, no autocorrect changing them as they're typed (iPhone),
+        // and capitals where a name has them.
+        spellCheck={false}
+        autoCorrect="off"
+        autoCapitalize="words"
         placeholder={places ? placeholder : 'Loading search…'}
         className={inputClassName}
         ref={inputRef}
@@ -248,7 +270,7 @@ export function PlaceSearch({
             id={listId}
             role="listbox"
             aria-label={`${label} suggestions`}
-            className="fixed z-50 overflow-auto rounded-2xl bg-surface py-2 shadow-float"
+            className="fixed z-50 overflow-auto overscroll-contain rounded-2xl bg-surface py-2 shadow-float"
             style={listPosition}
           >
             {suggestions.map((s, i) => (
@@ -275,7 +297,17 @@ export function PlaceSearch({
           </div>,
           portalTarget ?? document.body,
         )}
-      {error && <p className="mt-1 px-1 text-[13px] text-danger">{error}</p>}
+      {error &&
+        createPortal(
+          <p
+            role="status"
+            className="fixed z-50 rounded-2xl bg-surface px-4 py-3 text-[13px] text-danger shadow-float"
+            style={listPosition}
+          >
+            {error}
+          </p>,
+          portalTarget ?? document.body,
+        )}
     </div>
   )
 }

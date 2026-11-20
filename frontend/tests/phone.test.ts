@@ -1,0 +1,780 @@
+import assert from 'node:assert/strict'
+import { after, before, test } from 'node:test'
+import { JSDOM } from 'jsdom'
+import React, { act, type ReactNode } from 'react'
+import type { Root } from 'react-dom/client'
+import { createServer, type ViteDevServer } from 'vite'
+
+// One page for the whole file: the Back stack is module state, so it has to see the same window throughout.
+const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost/study' })
+Object.assign(globalThis, {
+  window: dom.window,
+  document: dom.window.document,
+  HTMLElement: dom.window.HTMLElement,
+  Element: dom.window.Element,
+  IS_REACT_ACT_ENVIRONMENT: true,
+})
+Object.defineProperty(globalThis, 'navigator', { configurable: true, value: dom.window.navigator })
+dom.window.HTMLDialogElement.prototype.showModal = function () {
+  this.open = true
+}
+dom.window.HTMLDialogElement.prototype.close = function () {
+  this.open = false
+}
+// A menu's cover holds on to the pointer that presses it, which jsdom can't.
+dom.window.Element.prototype.setPointerCapture = function () {}
+// A phone: narrower than the desktop layout, and not an installed app.
+dom.window.matchMedia = ((query: string) => ({
+  matches: false,
+  media: query,
+  addEventListener() {},
+  removeEventListener() {},
+})) as typeof dom.window.matchMedia
+Object.assign(globalThis, {
+  ResizeObserver: class {
+    observe() {}
+    disconnect() {}
+  },
+})
+const { history } = dom.window
+const globals = globalThis as typeof globalThis & { __phonePlaces?: unknown }
+
+let server: ViteDevServer
+let root: Root
+let useBackClose: (open: boolean, onClose: () => void) => void
+
+before(async () => {
+  server = await createServer({
+    // A cache of its own (test files run side by side) and no dependency scan, so the dev server's cache is left alone.
+    cacheDir: 'node_modules/.vite-test/phone',
+    optimizeDeps: { noDiscovery: true, include: [] },
+    server: { middlewareMode: true },
+    appType: 'custom',
+    ssr: { noExternal: ['@vis.gl/react-google-maps'] },
+    plugins: [
+      {
+        name: 'phone-test-maps',
+        enforce: 'pre',
+        resolveId(id) {
+          if (id === '@vis.gl/react-google-maps') return '\0phone-maps'
+          if (id === './map/MapView') return '\0phone-map-view'
+        },
+        load(id) {
+          if (id === '\0phone-maps')
+            return `export const useMapsLibrary = () => globalThis.__phonePlaces; export const useMap = () => null;
+            export const ColorScheme = {}; export const Map = () => null; export const AdvancedMarker = () => null;`
+          // A map that only shows what's laid over it (controls, notices).
+          if (id === '\0phone-map-view')
+            return `import React from 'react'; export const MapView = (p) => React.createElement('div', null, p.children);`
+        },
+      },
+    ],
+  })
+  ;({ useBackClose } = await server.ssrLoadModule('/src/hooks/useBackClose.ts'))
+  const { createRoot } = await import('react-dom/client')
+  root = createRoot(document.getElementById('root')!)
+})
+
+after(async () => {
+  await act(async () => root.unmount())
+  await server.close()
+  dom.window.close()
+})
+
+/** Lets the scheduled history update, the browser's traversal and any re-render that follows finish. */
+const settle = () =>
+  act(async () => {
+    for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 2))
+  })
+const render = async (node: ReactNode) => {
+  await act(async () => root.render(node))
+  await settle()
+}
+const back = async () => {
+  history.back()
+  await settle()
+}
+/** How many layer entries the page is on: one per open layer. */
+const depth = () => (history.state as { safepathLayer?: number } | null)?.safepathLayer ?? 0
+const button = (name: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === name)!
+/** A button by its label or text, or undefined when there's none. */
+const named = (name: string) =>
+  [...document.querySelectorAll<HTMLElement>('button, [role="button"]')].find(
+    (b) => b.getAttribute('aria-label') === name || b.textContent?.trim() === name,
+  )
+const click = async (name: string) => {
+  await act(async () => named(name)!.click())
+  await settle()
+}
+const text = () => document.body.textContent ?? ''
+
+/** Layers a, b and c: each shows its name while open, and Back closes it. */
+let setOpen: (update: (open: string[]) => string[]) => void = () => {}
+function Layers() {
+  const [open, set] = React.useState<string[]>([])
+  React.useEffect(() => {
+    setOpen = set
+  }, [])
+  return ['a', 'b', 'c'].map((name) =>
+    React.createElement(Layer, {
+      key: name,
+      name,
+      open: open.includes(name),
+      onClose: () => set((names) => names.filter((n) => n !== name)),
+    }),
+  )
+}
+function Layer({ name, open, onClose }: { name: string; open: boolean; onClose: () => void }) {
+  useBackClose(open, onClose)
+  return open ? React.createElement('p', null, name) : null
+}
+const shown = () => [...document.querySelectorAll('p')].map((p) => p.textContent)
+const show = async (name: string) => {
+  await act(async () => setOpen((names) => [...names, name]))
+  await settle()
+}
+const hide = async (name: string) => {
+  await act(async () => setOpen((names) => names.filter((n) => n !== name)))
+  await settle()
+}
+
+test('opening a layer pushes one entry with the same URL, and Back closes it', async () => {
+  await render(React.createElement(Layers))
+  assert.equal(history.length, 1)
+  await show('a')
+  assert.equal(history.length, 2, 'one entry for the open layer')
+  assert.equal(depth(), 1)
+  assert.equal(dom.window.location.pathname, '/study', 'the route stays')
+  await back()
+  assert.deepEqual(shown(), [])
+  assert.equal(depth(), 0, 'back on the page’s own entry, so the next Back leaves')
+  await render(null)
+})
+
+test('Back closes only the top layer, one at a time', async () => {
+  await render(React.createElement(Layers))
+  await show('a')
+  await show('b')
+  await show('c')
+  assert.equal(depth(), 3)
+  await back()
+  assert.deepEqual(shown(), ['a', 'b'])
+  assert.equal(depth(), 2)
+  await back()
+  assert.deepEqual(shown(), ['a'])
+  await back()
+  assert.deepEqual(shown(), [])
+  assert.equal(depth(), 0)
+  await render(null)
+})
+
+test('closing a layer on the page gives its entry back and leaves the others open', async () => {
+  await render(React.createElement(Layers))
+  await show('a')
+  await show('b')
+  await hide('a') // the one underneath
+  assert.deepEqual(shown(), ['b'])
+  assert.equal(depth(), 1, 'one entry for the one open layer')
+  await back()
+  assert.deepEqual(shown(), [])
+  assert.equal(depth(), 0)
+
+  await show('a')
+  await show('b')
+  await show('c')
+  await hide('c') // the top one
+  assert.deepEqual(shown(), ['a', 'b'])
+  assert.equal(depth(), 2)
+  await back()
+  assert.deepEqual(shown(), ['a'], 'Back now closes the next layer down')
+  await hide('a')
+  assert.equal(depth(), 0)
+  await render(null)
+})
+
+test('a layer opened while SafePath is still going back over a closed one stays open', async () => {
+  await render(React.createElement(Layers))
+  await show('a')
+  // Hold SafePath's own step back over a's entry, so that b opens before the browser gets there.
+  const go = history.go.bind(history)
+  let arrive = () => {}
+  history.go = (delta?: number) => {
+    arrive = () => go(delta)
+  }
+  try {
+    await hide('a')
+  } finally {
+    history.go = go
+  }
+  await show('b')
+  arrive()
+  await settle()
+  assert.deepEqual(shown(), ['b'])
+  assert.equal(depth(), 1)
+  await back()
+  assert.deepEqual(shown(), [])
+  await render(null)
+})
+
+test('a layer that closes as another opens hands its entry over without moving in history', async () => {
+  await render(React.createElement(Layers))
+  await show('a')
+  const length = history.length
+  let moves = 0
+  const count = () => moves++
+  dom.window.addEventListener('popstate', count)
+  try {
+    await act(async () => setOpen(() => ['b']))
+    await settle()
+    assert.deepEqual(shown(), ['b'])
+    assert.equal(history.length, length)
+    assert.equal(moves, 0)
+    assert.equal(depth(), 1)
+  } finally {
+    dom.window.removeEventListener('popstate', count)
+  }
+  await back()
+  assert.deepEqual(shown(), [])
+  await render(null)
+})
+
+test('a menu item that opens a dialog reuses the menu’s entry, and Back closes the dialog', async () => {
+  const { Popover } = await server.ssrLoadModule('/src/components/ui/Popover.tsx')
+  const { Dialog } = await server.ssrLoadModule('/src/components/ui/Dialog.tsx')
+  function Menu() {
+    const [about, setAbout] = React.useState(false)
+    return React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(
+        Popover,
+        {
+          label: 'Menu',
+          trigger: ({ toggle }: { toggle: () => void }) =>
+            React.createElement('button', { type: 'button', onClick: toggle }, 'Menu'),
+        },
+        (close: () => void) =>
+          React.createElement(
+            'button',
+            {
+              type: 'button',
+              onClick: () => {
+                close()
+                setAbout(true)
+              },
+            },
+            'About',
+          ),
+      ),
+      React.createElement(Dialog, { open: about, title: 'About SafePath', onClose: () => setAbout(false) }, 'Data sources'),
+    )
+  }
+  await render(React.createElement(Menu))
+  await act(async () => button('Menu').click())
+  await settle()
+  assert.ok(document.querySelector('[role="dialog"][aria-label="Menu"]'))
+  assert.equal(depth(), 1)
+  const length = history.length
+  await act(async () => button('About').click())
+  await settle()
+  assert.equal(document.querySelector('[role="dialog"][aria-label="Menu"]'), null)
+  assert.equal(document.querySelector('h2')?.textContent, 'About SafePath')
+  assert.equal(history.length, length)
+  assert.equal(depth(), 1)
+  await back()
+  assert.equal(document.querySelector('h2'), null)
+  assert.equal(depth(), 0)
+  await render(null)
+})
+
+test('a dialog that must finish first stays open on Back and keeps its entry', async () => {
+  const { Dialog } = await server.ssrLoadModule('/src/components/ui/Dialog.tsx')
+  // Like deleting an account: not dismissible while the request runs.
+  function Deleting({ busy }: { busy: boolean }) {
+    const [open, setOpen] = React.useState(true)
+    return React.createElement(Dialog, { open, dismissible: !busy, title: 'Deleting', onClose: () => setOpen(false) }, 'Wait')
+  }
+  await render(React.createElement(Deleting, { busy: true }))
+  assert.equal(depth(), 1)
+  await back()
+  assert.equal(document.querySelector('h2')?.textContent, 'Deleting')
+  assert.equal(depth(), 1, 'its entry is back, so the next Back can’t leave either')
+  await render(React.createElement(Deleting, { busy: false }))
+  await back()
+  assert.equal(document.querySelector('h2'), null)
+  assert.equal(depth(), 0)
+  await render(null)
+})
+
+const coverSelector = '.fixed.inset-0[aria-hidden="true"]'
+/** Opens a menu with one item, and returns the cover over the rest of the page. */
+async function openMenu() {
+  const { Popover } = await server.ssrLoadModule('/src/components/ui/Popover.tsx')
+  await render(
+    React.createElement(
+      Popover,
+      {
+        label: 'Menu',
+        trigger: ({ toggle }: { toggle: () => void }) =>
+          React.createElement('button', { type: 'button', onClick: toggle }, 'Menu'),
+      },
+      () => React.createElement('button', { type: 'button' }, 'About'),
+    ),
+  )
+  await click('Menu')
+  // While it's open, a cover over the whole page takes the press that closes it, so the map underneath never gets it.
+  const cover = document.querySelector<HTMLElement>(coverSelector)
+  assert.ok(cover)
+  return cover
+}
+const pointer = async (el: HTMLElement, type: string, pointerType = 'touch') => {
+  await act(async () => void el.dispatchEvent(new dom.window.PointerEvent(type, { bubbles: true, pointerType })))
+  await settle()
+}
+
+test('the tap that closes a menu goes no further than the menu', async () => {
+  const cover = await openMenu()
+  await pointer(cover, 'pointerdown')
+  assert.ok(!named('About'), 'the menu closes as the finger lands')
+  assert.ok(cover.isConnected, 'and the cover stays until it lifts')
+  // The tap's click would come once the cover is gone, and land on the map.
+  const touch = new dom.window.TouchEvent('touchstart', { bubbles: true, cancelable: true })
+  assert.equal(cover.dispatchEvent(touch), false, 'so the tap sends none')
+  await pointer(cover, 'pointerup')
+  assert.equal(cover.isConnected, false)
+  assert.equal(depth(), 0)
+  await render(null)
+})
+
+test('the drag that closes a menu doesn’t move the map, and the next press reaches it', async () => {
+  // A touch the system takes over (an edge swipe, say) ends in pointercancel, with no pointerup.
+  for (const [pointerType, end] of [
+    ['touch', 'pointerup'],
+    ['mouse', 'pointerup'],
+    ['touch', 'pointercancel'],
+  ]) {
+    const cover = await openMenu()
+    await pointer(cover, 'pointerdown', pointerType)
+    assert.ok(!named('About'), 'the menu closes as the drag starts')
+    for (let i = 0; i < 3; i++) await pointer(cover, 'pointermove', pointerType)
+    assert.ok(cover.isConnected, `the ${pointerType} drag stays on the cover`)
+    await pointer(cover, end, pointerType)
+    assert.ok(!document.querySelector(coverSelector), `the cover is gone after ${end}`)
+    assert.equal(depth(), 0)
+    await render(null)
+  }
+})
+
+test('a wheel turn or pinch over the page closes a menu and goes no further, and the next one reaches the map', async () => {
+  // A trackpad pinch is a wheel event with ctrlKey, which would zoom the whole page.
+  for (const ctrlKey of [false, true]) {
+    const cover = await openMenu()
+    const wheel = new dom.window.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -120, ctrlKey })
+    await act(async () => void cover.dispatchEvent(wheel))
+    await settle()
+    assert.equal(wheel.defaultPrevented, true, 'no map zoom, page scroll or page zoom')
+    assert.ok(!named('About'), 'the menu closes')
+    assert.equal(cover.isConnected, false, 'and nothing is left over the map for the next turn')
+    assert.equal(depth(), 0)
+    await render(null)
+  }
+})
+
+test('Escape closes a menu and puts focus back on its button', async () => {
+  await openMenu()
+  named('About')!.focus()
+  await act(async () => void document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+  await settle()
+  assert.ok(!named('About'), 'the menu closes')
+  assert.ok(document.activeElement === button('Menu'), 'so the keyboard carries on from there, not from the top of the page')
+  assert.equal(depth(), 0)
+  await render(null)
+})
+
+test('a menu that doesn’t fit below its button opens above it when there’s more room there, and scrolls only when it still doesn’t fit', async () => {
+  const { Popover } = await server.ssrLoadModule('/src/components/ui/Popover.tsx')
+  const box = (top: number, bottom: number) => () => new dom.window.DOMRect(0, top, 44, bottom - top)
+  // Every panel is 300px tall; jsdom has no layout.
+  Object.defineProperty(dom.window.HTMLElement.prototype, 'scrollHeight', {
+    configurable: true,
+    get() {
+      return this.getAttribute('role') === 'dialog' ? 300 : 0
+    },
+  })
+  Object.defineProperty(dom.window, 'innerHeight', { configurable: true, value: 800 })
+  const viewport = Object.assign(new dom.window.EventTarget(), { height: 800, offsetTop: 0, scale: 1 })
+  Object.defineProperty(dom.window, 'visualViewport', { configurable: true, value: viewport })
+  const menu = (inList = false) =>
+    React.createElement(
+      'div',
+      // The phone sheet's list clips what's in it.
+      { style: inList ? { overflowY: 'auto' } : undefined },
+      React.createElement(
+        Popover,
+        {
+          label: 'Menu',
+          trigger: ({ toggle }: { toggle: () => void }) =>
+            React.createElement('button', { type: 'button', onClick: toggle }, 'Menu'),
+        },
+        () => React.createElement('button', { type: 'button' }, 'About'),
+      ),
+    )
+  /** Opens the menu with its button at `top`-`bottom`, and returns which way the panel went and how tall it can be. */
+  const open = async (top: number, bottom: number) => {
+    button('Menu').parentElement!.getBoundingClientRect = box(top, bottom)
+    await click('Menu')
+    return shownAt()
+  }
+  const shownAt = () => {
+    const panel = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Menu"]')!
+    return {
+      side: panel.classList.contains('top-full') ? 'below' : 'above',
+      maxHeight: panel.style.maxHeight,
+      // A scrolling panel clips sideways too, so one that fits doesn't scroll.
+      scrolls: panel.classList.contains('overflow-y-auto'),
+    }
+  }
+  try {
+    await render(menu())
+    // Near the bottom of the screen (under a tall From/To card): 136px below, 580px above.
+    assert.deepEqual(await open(600, 644), { side: 'above', maxHeight: '580px', scrolls: false })
+    await click('Menu')
+    assert.deepEqual(await open(100, 144), { side: 'below', maxHeight: '636px', scrolls: false })
+    // The keyboard opens: it's capped to what's still visible, and scrolls, but stays where it is.
+    Object.assign(viewport, { height: 400 })
+    await act(async () => viewport.dispatchEvent(new dom.window.Event('resize')))
+    assert.deepEqual(shownAt(), { side: 'below', maxHeight: '236px', scrolls: true })
+    await click('Menu')
+    Object.assign(viewport, { height: 800 })
+
+    // In the sheet's list, only the room inside the list counts: none above, so it stays below and scrolls.
+    await render(menu(true))
+    button('Menu').parentElement!.parentElement!.getBoundingClientRect = box(500, 800)
+    assert.deepEqual(await open(520, 564), { side: 'below', maxHeight: '216px', scrolls: true })
+  } finally {
+    await render(null)
+    Reflect.deleteProperty(dom.window.HTMLElement.prototype, 'scrollHeight')
+    Reflect.deleteProperty(dom.window, 'visualViewport')
+  }
+})
+
+/** The planner on a phone, with made-up settings and routes. */
+async function phonePlanner() {
+  const { api } = await server.ssrLoadModule('/src/api/client.ts')
+  const { mockConfig } = await server.ssrLoadModule('/src/mocks/data.ts')
+  const { mockRoute } = await server.ssrLoadModule('/src/mocks/routes.ts')
+  api.getConfig = async () => mockConfig
+  api.postRoute = async (request: unknown) => mockRoute(request)
+  const { MapsAvailableContext } = await server.ssrLoadModule('/src/lib/mapsAvailable.ts')
+  const { PlannerPage } = await server.ssrLoadModule('/src/components/PlannerPage.tsx')
+  await render(
+    React.createElement(
+      MapsAvailableContext.Provider,
+      { value: true },
+      React.createElement(PlannerPage, { theme: { preference: 'light', resolved: 'light', set() {}, cycle() {} } }),
+    ),
+  )
+}
+/** Plans Uptown → UW DC and waits for its routes. */
+const planTrip = async () => {
+  await click('Uptown')
+  await click('UW DC')
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 450)))
+  await settle()
+}
+/** Steps the bottom sheet on, as its handle does with Enter: peek → half → full → peek. */
+const stepSheet = async () => {
+  const handle = document.querySelector<HTMLElement>('section[aria-label="Route options"] [role="button"]')!
+  await act(async () => handle.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  await settle()
+}
+
+test('on a phone, Back cancels picking a place on the map before it closes directions', async () => {
+  await phonePlanner()
+  await click('Uptown')
+  assert.equal(depth(), 1)
+  await click('Choose start on the map')
+  assert.match(text(), /Tap the map to set the start/)
+  assert.equal(depth(), 2)
+  await back()
+  assert.doesNotMatch(text(), /Tap the map to set/)
+  assert.match(text(), /Walking directions/, 'the trip stays')
+  assert.equal(depth(), 1)
+  await back()
+  assert.doesNotMatch(text(), /Walking directions/)
+  assert.equal(depth(), 0)
+  await render(null)
+})
+
+test('on a phone, Back skips route details while a peek sheet hides them', async () => {
+  await phonePlanner()
+  await planTrip()
+  await stepSheet() // half
+  await click('Details')
+  assert.ok(named('Back to route options'), 'the details fill the sheet')
+  assert.equal(depth(), 2)
+  await stepSheet() // full → peek: the route summary shows instead
+  assert.equal(named('Back to route options'), undefined)
+  assert.equal(depth(), 1, 'Back would close directions, which is what’s on screen')
+  await stepSheet() // half: the details are back
+  assert.ok(named('Back to route options'))
+  assert.equal(depth(), 2)
+  await back()
+  assert.equal(named('Back to route options'), undefined)
+  assert.match(text(), /Walking directions/)
+  assert.equal(depth(), 1)
+  await render(null)
+})
+
+test('on a phone, the map’s buttons and notices stay where they can be seen and tapped', async () => {
+  const denied = { code: 1, PERMISSION_DENIED: 1 }
+  let online = true
+  Object.defineProperty(dom.window.navigator, 'geolocation', {
+    configurable: true,
+    value: { getCurrentPosition: (_found: unknown, failed: (err: typeof denied) => void) => failed(denied) },
+  })
+  Object.defineProperty(dom.window.navigator, 'onLine', { configurable: true, get: () => online })
+  // The map button's message has no close button; it goes after a few seconds.
+  const later: (() => void)[] = []
+  const setTimeout = dom.window.setTimeout
+  dom.window.setTimeout = ((fn: () => void, ms?: number) =>
+    ms === 6000 ? later.push(fn) : setTimeout(fn, ms)) as typeof dom.window.setTimeout
+  const located = () =>
+    [...document.querySelectorAll('[role="status"]')].find((el) => /Location is off for SafePath/.test(el.textContent ?? ''))
+  try {
+    await phonePlanner()
+    await click('Show my location')
+    assert.equal(located()?.textContent?.trim(), 'Location is off for SafePath. Turn it on in your settings.')
+    assert.equal(located()!.parentElement!.contains(named('Show my location')!), false, 'with the notices, not on the buttons')
+    await act(async () => later.splice(0).forEach((fn) => fn()))
+    assert.equal(located(), undefined)
+
+    await planTrip()
+    assert.ok(named('Show my location'), 'at peek')
+    await stepSheet() // half
+    assert.equal(named('Show my location'), undefined, 'above a taller sheet they would sit under the card')
+    await stepSheet() // full
+    online = false
+    await act(async () => dom.window.dispatchEvent(new dom.window.Event('offline')))
+    const offline = [...document.querySelectorAll('[role="status"]')].filter((el) => /You're offline/.test(el.textContent ?? ''))
+    assert.equal(offline.length, 1)
+    assert.ok(document.querySelector('section[aria-label="Route options"]')!.contains(offline[0]), 'in the full sheet')
+    online = true
+    await act(async () => dom.window.dispatchEvent(new dom.window.Event('online')))
+  } finally {
+    await render(null)
+    dom.window.setTimeout = setTimeout
+    Reflect.deleteProperty(dom.window.navigator, 'geolocation')
+    Reflect.deleteProperty(dom.window.navigator, 'onLine')
+  }
+})
+
+test('on a phone the map’s data credit folds away after a few seconds, and About links OpenStreetMap’s licence', async () => {
+  const later: (() => void)[] = []
+  const setTimeout = dom.window.setTimeout
+  dom.window.setTimeout = ((fn: () => void, ms?: number) =>
+    ms === 5000 ? later.push(fn) : setTimeout(fn, ms)) as typeof dom.window.setTimeout
+  const credit = () => [...document.querySelectorAll('p')].find((p) => p.textContent?.startsWith('© OpenStreetMap contributors'))
+  try {
+    await phonePlanner()
+    assert.ok(credit(), 'on the map when SafePath opens')
+    await act(async () => later.splice(0).forEach((fn) => fn()))
+    assert.equal(credit(), undefined)
+    await click('Menu')
+    await click('About & data sources')
+    const link = document.querySelector<HTMLAnchorElement>('a[href="https://www.openstreetmap.org/copyright"]')
+    assert.equal(link?.textContent, '© OpenStreetMap contributors')
+  } finally {
+    await render(null)
+    dom.window.setTimeout = setTimeout
+  }
+})
+
+test('after a reload with layers open, the first Back leaves', async () => {
+  // The browser keeps the layer entries and their state, but the page comes back with nothing open.
+  const reloaded = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/privacy.html' })
+  const entries = reloaded.window.history
+  entries.pushState(null, '', '/')
+  entries.pushState({ safepathLayer: 1 }, '')
+  entries.pushState({ safepathLayer: 2 }, '')
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 20))
+  Object.assign(globalThis, { window: reloaded.window })
+  try {
+    // A copy of its own, run as the reloaded page starts.
+    await import('../src/hooks/useBackClose.ts?reloaded')
+    await wait()
+    assert.equal(entries.state, null, 'back on the page’s own entry')
+    assert.equal(reloaded.window.location.pathname, '/')
+    entries.back()
+    await wait()
+    assert.equal(reloaded.window.location.pathname, '/privacy.html', 'the first Back leaves SafePath')
+  } finally {
+    Object.assign(globalThis, { window: dom.window })
+    reloaded.window.close()
+  }
+})
+
+test('sheet heights follow the visible part of the window, above the on-screen keyboard, but not pinch-zoom', async () => {
+  const { snapHeight, useViewportHeight, visibleViewport } = await server.ssrLoadModule('/src/lib/sheet.ts')
+  Object.defineProperty(dom.window, 'innerHeight', { configurable: true, value: 800 })
+  assert.deepEqual(visibleViewport(), { top: 0, height: 800 }, 'without visualViewport: the whole window')
+  const viewport = Object.assign(new dom.window.EventTarget(), { height: 800, offsetTop: 0, scale: 1 })
+  Object.defineProperty(dom.window, 'visualViewport', { configurable: true, value: viewport })
+  function Probe() {
+    return React.createElement('output', null, useViewportHeight())
+  }
+  const height = () => Number(document.querySelector('output')!.textContent)
+  try {
+    await render(React.createElement(Probe))
+    assert.equal(height(), 800)
+    // The keyboard opens: the window keeps its size, the visible part shrinks and is scrolled down a little.
+    Object.assign(viewport, { height: 450, offsetTop: 120 })
+    await act(async () => viewport.dispatchEvent(new dom.window.Event('resize')))
+    assert.equal(height(), 450)
+    assert.deepEqual(visibleViewport(), { top: 120, height: 450 })
+    assert.equal(snapHeight('half', height()), 248)
+    assert.equal(snapHeight('peek', height()), 156, 'peek keeps its minimum')
+    Object.assign(viewport, { height: 800, offsetTop: 0 })
+    await act(async () => viewport.dispatchEvent(new dom.window.Event('resize')))
+    assert.equal(height(), 800)
+    // Zoomed in twice as far: the visible part is half as tall in page pixels, and the sheet stays as it is.
+    Object.assign(viewport, { height: 400, offsetTop: 200, scale: 2 })
+    await act(async () => viewport.dispatchEvent(new dom.window.Event('resize')))
+    assert.equal(height(), 800)
+  } finally {
+    await render(null)
+    Reflect.deleteProperty(dom.window, 'visualViewport')
+  }
+})
+
+test('place suggestions open above the on-screen keyboard, and below again once it closes', async () => {
+  globals.__phonePlaces = {
+    AutocompleteSessionToken: class {},
+    AutocompleteSuggestion: {
+      fetchAutocompleteSuggestions: async () => ({
+        suggestions: [
+          {
+            placePrediction: {
+              placeId: 'up',
+              mainText: { text: 'Uptown' },
+              secondaryText: { text: '' },
+              text: { text: 'Uptown' },
+            },
+          },
+        ],
+      }),
+    },
+  }
+  const rect = dom.window.HTMLElement.prototype.getBoundingClientRect
+  dom.window.HTMLElement.prototype.getBoundingClientRect = function () {
+    return { top: 300, bottom: 344, left: 20, right: 320, width: 300, height: 44, x: 20, y: 300, toJSON() {} }
+  }
+  Object.defineProperty(dom.window, 'innerHeight', { configurable: true, value: 800 })
+  // The keyboard covers everything below 420px.
+  const viewport = Object.assign(new dom.window.EventTarget(), { height: 420, offsetTop: 0 })
+  Object.defineProperty(dom.window, 'visualViewport', { configurable: true, value: viewport })
+  try {
+    const { PlaceSearch } = await server.ssrLoadModule('/src/components/search/PlaceSearch.tsx')
+    const place = { lat: 43.46, lng: -80.52 }
+    await render(
+      React.createElement(PlaceSearch, {
+        label: 'To',
+        placeholder: 'To',
+        value: null,
+        onChange() {},
+        biasCenter: place,
+        bounds: null,
+      }),
+    )
+    const field = document.querySelector('input')!
+    await act(async () => field.focus())
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!.call(field, 'Upt')
+      field.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300))
+    })
+    await settle()
+    const list = document.querySelector('[role="listbox"]') as HTMLElement
+    assert.ok(list)
+    assert.equal(list.style.top, '')
+    assert.equal(list.style.bottom, '504px', 'its bottom edge sits just above the field')
+    assert.equal(list.style.maxHeight, '288px', 'and it fits between the top of the screen and the field')
+    Object.assign(viewport, { height: 800 })
+    await act(async () => viewport.dispatchEvent(new dom.window.Event('resize')))
+    assert.equal(list.style.bottom, '')
+    assert.equal(list.style.top, '348px')
+    assert.equal(list.style.maxHeight, '320px')
+  } finally {
+    await render(null)
+    Reflect.deleteProperty(dom.window, 'visualViewport')
+    dom.window.HTMLElement.prototype.getBoundingClientRect = rect
+    delete globals.__phonePlaces
+  }
+})
+
+test('Back closes place suggestions first, and a search that failed offline runs again once back online', async () => {
+  let offline = true
+  globals.__phonePlaces = {
+    AutocompleteSessionToken: class {},
+    AutocompleteSuggestion: {
+      fetchAutocompleteSuggestions: async () => {
+        if (offline) throw new TypeError('Failed to fetch')
+        return {
+          suggestions: [
+            {
+              placePrediction: {
+                placeId: 'dc',
+                mainText: { text: 'Davis Centre' },
+                secondaryText: { text: '' },
+                text: { text: 'Davis Centre' },
+              },
+            },
+          ],
+        }
+      },
+    },
+  }
+  try {
+    const { PlaceSearch } = await server.ssrLoadModule('/src/components/search/PlaceSearch.tsx')
+    await render(
+      React.createElement(PlaceSearch, {
+        label: 'To',
+        placeholder: 'To',
+        value: null,
+        onChange() {},
+        biasCenter: { lat: 43.46, lng: -80.52 },
+        bounds: null,
+      }),
+    )
+    const field = document.querySelector('input')!
+    await act(async () => field.focus())
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!.call(field, 'Davis')
+      field.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300))
+    })
+    await settle()
+    const message = document.querySelector('[role="status"]')!
+    assert.equal(message.textContent, 'Search is unavailable right now.')
+    assert.equal(field.parentElement!.contains(message), false, 'it floats under the field instead of stretching it')
+    assert.equal(document.querySelector('[role="listbox"]'), null)
+
+    offline = false
+    await act(async () => dom.window.dispatchEvent(new dom.window.Event('online')))
+    await settle()
+    assert.equal(document.querySelector('[role="status"]'), null)
+    assert.ok(document.querySelector('[role="listbox"]'), 'the same search ran again')
+    assert.equal(depth(), 1, 'the suggestions hold an entry of their own')
+    await back()
+    assert.equal(document.querySelector('[role="listbox"]'), null)
+    assert.equal(field.value, 'Davis', 'what was typed stays')
+    assert.equal(depth(), 0)
+  } finally {
+    await render(null)
+    delete globals.__phonePlaces
+  }
+})

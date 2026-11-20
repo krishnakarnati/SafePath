@@ -20,6 +20,9 @@ test('buddy menu and consent/session interactions', async (t) => {
   })
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: dom.window.navigator })
   const server = await createServer({
+    // A cache of its own (test files run side by side) and no dependency scan, so the dev server's cache is left alone.
+    cacheDir: 'node_modules/.vite-test/buddy',
+    optimizeDeps: { noDiscovery: true, include: [] },
     server: { middlewareMode: true },
     appType: 'custom',
     ssr: { noExternal: ['@vis.gl/react-google-maps'] },

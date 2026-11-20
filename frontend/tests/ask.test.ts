@@ -4,7 +4,19 @@ import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createServer } from 'vite'
 import type { AskResponse, FactorKey, Weights } from '../src/api/types.ts'
-import { askedRoute, findPlaces, homePlace, needsHome, plausibleMatch, quotedList, tripFromAsk } from '../src/lib/ask.ts'
+import {
+  askedRoute,
+  findPlaces,
+  findPlace,
+  homePlace,
+  namedPreset,
+  needsHome,
+  plausibleMatch,
+  quotedList,
+  searchCentre,
+  tripFromAsk,
+  unfilledNotice,
+} from '../src/lib/ask.ts'
 import { storedHome, storeHome } from '../src/lib/home.ts'
 import type { PlaceValue, TripStop } from '../src/lib/places.ts'
 import { pauseDetector, startRecording, toBase64 } from '../src/lib/recorder.ts'
@@ -132,6 +144,170 @@ test('a map search result only counts when it shares a word with what was asked 
   assert.equal(plausibleMatch('University of Waterloo', 'UW', ''), true, 'nothing specific to check')
 })
 
+test('a popular place named outright is used as it is, before map search', () => {
+  // Map search ranks a restaurant in Uptown above Uptown itself.
+  assert.equal(namedPreset('Uptown Waterloo')?.label, 'Uptown Waterloo Public Square')
+  assert.equal(namedPreset('Wilfrid Laurier University')?.id, 'wlu')
+  assert.equal(namedPreset('kitchener city hall')?.id, 'kch')
+  assert.equal(namedPreset('Cambridge City Hall')?.id, 'cch', 'the town counts here')
+  assert.equal(namedPreset('Uptown Waterloo coffee'), null, 'more than the name: a different place')
+  assert.equal(namedPreset('Waterloo Public Library'), null)
+  assert.equal(namedPreset('DC'), null, 'nothing to go by')
+  // A short name, or the whole name in any order, with its town.
+  assert.equal(namedPreset('Laurier')?.id, 'wlu')
+  assert.equal(namedPreset('UW DC')?.id, 'uw-dc')
+  assert.equal(namedPreset('city hall, Kitchener')?.id, 'kch')
+})
+
+test('part of a popular place’s name names no place in particular, so it’s left to map search', () => {
+  for (const query of ['city hall', 'University', 'centre', 'the Centre', 'plaza', 'UW', 'Waterloo', 'public square']) {
+    assert.equal(namedPreset(query), null, query)
+  }
+})
+
+test('a popular place’s own town can come with its name, and small words too; another town is another place', () => {
+  assert.equal(namedPreset('Laurier, Waterloo')?.id, 'wlu')
+  assert.equal(namedPreset('Uptown Waterloo, ON')?.id, 'uptown')
+  assert.equal(namedPreset('Kitchener’s City Hall')?.id, 'kch')
+  assert.equal(namedPreset('city hall in Kitchener, Ontario')?.id, 'kch')
+  // Laurier has a Kitchener campus; there's no Uptown in Kitchener or Cambridge.
+  for (const query of ['Laurier Kitchener', 'Wilfrid Laurier University, Kitchener', 'Uptown Kitchener', 'Uptown Cambridge']) {
+    assert.equal(namedPreset(query), null, query)
+  }
+})
+
+test('places are looked for around the device when the walk will start there, else the trip’s start, else where it last was', async () => {
+  const HERE = { lat: 43.4655, lng: -80.523 }
+  const START = { lat: 43.45, lng: -80.49 }
+  const LAST = { lat: 43.36, lng: -80.31 }
+  const calls: string[] = []
+  const device = (allowed: boolean, found: boolean) => ({
+    allowed: async () => (calls.push('allowed?'), allowed),
+    position: async () => (calls.push('position'), found ? HERE : Promise.reject(new Error('no fix'))),
+  })
+  const city = { kind: 'place', query: 'city hall' } as const
+  const fromHere = answer({ origin: { kind: 'current_location' }, destination: city })
+  const toCity = answer({ destination: city })
+
+  assert.deepEqual(await searchCentre(fromHere, START, LAST, device(false, true)), HERE, '“from here”, even before it’s allowed')
+  assert.deepEqual(calls.splice(0), ['position'])
+  assert.deepEqual(await searchCentre(toCity, null, LAST, device(true, true)), HERE, 'no start yet, location allowed')
+  assert.deepEqual(await searchCentre(toCity, null, LAST, device(false, true)), LAST, 'not allowed: nobody is asked')
+  assert.deepEqual(calls.splice(0), ['allowed?', 'position', 'allowed?'])
+  assert.deepEqual(await searchCentre(toCity, START, LAST, device(true, true)), START, 'the trip already starts somewhere')
+  assert.deepEqual(await searchCentre(answer({ origin: city }), START, LAST, device(true, true)), START, 'its own start')
+  assert.deepEqual(calls.splice(0), [])
+  assert.deepEqual(await searchCentre(fromHere, null, LAST, device(true, false)), LAST, 'no fix to be had')
+  assert.equal(await searchCentre(toCity, null, null, device(false, true)), null, 'nothing to go by')
+})
+
+test('with no point to search around, a name that fits places far apart is left for the person to choose', async () => {
+  const REGION = { south: 43.3324, west: -80.6261, north: 43.5312, east: -80.2515 }
+  const CENTER = { lat: 43.46, lng: -80.52 }
+  const result = (displayName: string, lat: number, lng: number) => ({
+    displayName,
+    formattedAddress: '',
+    location: { toJSON: () => ({ lat, lng }) },
+  })
+  let results: ReturnType<typeof result>[] = []
+  const places = { Place: { searchByText: async () => ({ places: results }) } } as unknown as google.maps.PlacesLibrary
+  const halls = [result('Kitchener City Hall', 43.451, -80.4925), result('Waterloo City Hall', 43.4655, -80.523)]
+
+  const label = (found: unknown) => (found as { label?: string } | null)?.label ?? found
+  results = halls
+  assert.equal(await findPlace('city hall', null, places, REGION, CENTER), 'several')
+  assert.equal(
+    label(await findPlace('city hall', CENTER, places, REGION, CENTER)),
+    'Kitchener City Hall',
+    'around a point: its top result',
+  )
+  results = [result('Davis Centre', 43.4728, -80.5421), result('Davis Centre Library', 43.4729, -80.542)]
+  assert.equal(label(await findPlace('Davis Centre', null, places, REGION, CENTER)), 'Davis Centre', 'one place')
+  results = [result('Kitchener Market', 43.4495, -80.4875), result('St. Jacobs Farmers’ Market', 43.5137, -80.5544)]
+  assert.equal(
+    label(await findPlace('Kitchener Market', null, places, REGION, CENTER)),
+    'Kitchener Market',
+    'one fits every word',
+  )
+
+  results = halls
+  const found = await findPlaces(answer({ destination: { kind: 'place', query: 'city hall' } }), null, (q, near) =>
+    findPlace(q, near, places, REGION, CENTER),
+  )
+  assert.deepEqual(found.destination, { unclear: 'city hall' })
+  const trip2 = tripFromAsk(trip(null, null), found, newId)
+  assert.deepEqual([trip2.stops[1].place, trip2.unclear, trip2.missing], [null, ['city hall'], []])
+  assert.equal(unfilledNotice([], ['city hall']), 'There’s more than one “city hall”. Choose the one you mean above.')
+  assert.equal(
+    unfilledNotice(['Nowhere St'], ['city hall', 'library']),
+    'Couldn’t find “Nowhere St” on the map. Choose it above. There’s more than one “city hall” or “library”. Choose the ones you mean above.',
+  )
+  assert.equal(unfilledNotice([], []), null)
+})
+
+test('what the walk goes on to is looked for near its start: the start the request names, else the trip’s', async () => {
+  const START = { lat: 43.45, lng: -80.49 }
+  const LAURIER: PlaceValue = { position: { lat: 43.4738, lng: -80.5275 }, label: 'Laurier', source: 'search' }
+  const asked: [string, unknown][] = []
+  const find = async (query: string, near: unknown) => {
+    asked.push([query, near])
+    return query === 'Laurier' ? LAURIER : DC
+  }
+  const city = { kind: 'place', query: 'city hall' } as const
+  await findPlaces(answer({ origin: { kind: 'place', query: 'Laurier' }, destination: city }), null, find, START)
+  assert.deepEqual(asked.splice(0), [
+    ['Laurier', START],
+    ['city hall', LAURIER.position],
+  ])
+  await findPlaces(answer({ destination: city, stops: [{ kind: 'place', query: 'coffee' }] }), null, find, START)
+  assert.deepEqual(asked.splice(0), [
+    ['city hall', START],
+    ['coffee', START],
+  ])
+  await findPlaces(answer({ origin: { kind: 'current_location' }, destination: city }), null, find, null)
+  assert.deepEqual(asked.splice(0), [['city hall', null]], 'no start known yet: anywhere in the region')
+})
+
+test('map search looks around the start when there is one, and only results inside the region count', async () => {
+  const REGION = { south: 43.3324, west: -80.6261, north: 43.5312, east: -80.2515 } // the service area's box
+  const CENTER = { lat: 43.46, lng: -80.52 }
+  const START = { lat: 43.36, lng: -80.31 } // in Cambridge
+  const result = (displayName: string, lat: number, lng: number) => ({
+    displayName,
+    formattedAddress: '',
+    location: { toJSON: () => ({ lat, lng }) },
+  })
+  const asked: Record<string, unknown>[] = []
+  const places = {
+    Place: {
+      searchByText: async (request: Record<string, unknown>) => {
+        asked.push(request)
+        // Around a point, map search can rank one beyond the region first.
+        return { places: [result('Guelph City Hall', 43.5434, -80.2482), result('Cambridge City Hall', 43.3594, -80.3137)] }
+      },
+    },
+  } as unknown as google.maps.PlacesLibrary
+  const area = ({ textQuery, fields, maxResultCount, ...where }: Record<string, unknown>) => {
+    assert.deepEqual([textQuery, fields, maxResultCount], ['city hall', ['location', 'displayName', 'formattedAddress'], 5])
+    return where
+  }
+
+  assert.deepEqual(await findPlace('city hall', START, places, REGION, CENTER), {
+    position: { lat: 43.3594, lng: -80.3137 },
+    label: 'Cambridge City Hall',
+    source: 'search',
+  })
+  assert.deepEqual(area(asked.pop()!), { locationBias: { center: START, radius: 5000 } })
+  await findPlace('city hall', null, places, REGION, CENTER)
+  assert.deepEqual(area(asked.pop()!), { locationRestriction: REGION }, 'no start: anywhere in the region')
+  await findPlace('city hall', { lat: 43.65, lng: -79.38 }, places, REGION, CENTER)
+  assert.deepEqual(area(asked.pop()!), { locationRestriction: REGION }, 'a start outside the region: anywhere in it')
+  await findPlace('city hall', null, places, null, CENTER)
+  assert.deepEqual(area(asked.pop()!), { locationBias: { center: CENTER, radius: 25000 } })
+  assert.equal((await findPlace('Kitchener City Hall', START, places, REGION, CENTER))?.source, 'preset')
+  assert.equal(asked.length, 0, 'a popular place named outright needs no search')
+})
+
 test('preferences alone select the most comfortable route, since the fastest ignores them', () => {
   assert.equal(askedRoute(answer({ weights: { bars: 3 } })), 'comfort')
   assert.equal(askedRoute(answer({ weights: { bars: 3 }, route: 'balanced' })), 'balanced')
@@ -246,7 +422,13 @@ test('closing Home before the location arrives saves nothing; Preferences replac
     navigator: dom.window.navigator,
     IS_REACT_ACT_ENVIRONMENT: true,
   })
-  const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' })
+  const server = await createServer({
+    // A cache of its own (test files run side by side) and no dependency scan, so the dev server's cache is left alone.
+    cacheDir: 'node_modules/.vite-test/ask',
+    optimizeDeps: { noDiscovery: true, include: [] },
+    server: { middlewareMode: true },
+    appType: 'custom',
+  })
   const { createRoot } = await import('react-dom/client')
   const root = createRoot(dom.window.document.getElementById('root')!)
   const buttons = (text: string, within: ParentNode = dom.window.document) =>
@@ -258,7 +440,14 @@ test('closing Home before the location arrives saves nothing; Preferences replac
     const home = (open: boolean) =>
       act(async () =>
         root.render(
-          React.createElement(HomeDialog, { open, onClose() {}, home: null, onChange: (h: unknown) => saved.push(h), center: HOME, bounds: null }),
+          React.createElement(HomeDialog, {
+            open,
+            onClose() {},
+            home: null,
+            onChange: (h: unknown) => saved.push(h),
+            center: HOME,
+            bounds: null,
+          }),
         ),
       )
     await home(true)

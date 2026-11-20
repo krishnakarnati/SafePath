@@ -10,9 +10,11 @@ interface AboutDialogProps {
   attribution: string[]
 }
 
+const OSM_CREDIT = '© OpenStreetMap contributors'
+
 /** Full disclaimer, data sources and licences (kept out of the main UI). */
 export function AboutDialog({ open, onClose, disclaimer, attribution }: AboutDialogProps) {
-  const sources = Array.from(new Set(['© OpenStreetMap contributors', ...attribution]))
+  const sources = Array.from(new Set([OSM_CREDIT, ...attribution]))
   return (
     <Dialog open={open} onClose={onClose} title="About SafePath">
       <div className="space-y-4 text-[15px] leading-relaxed">
@@ -35,7 +37,21 @@ export function AboutDialog({ open, onClose, disclaimer, attribution }: AboutDia
           <h3 className="mb-1 font-semibold">Data sources &amp; licences</h3>
           <ul className="list-disc space-y-0.5 pl-5 text-muted">
             {sources.map((s) => (
-              <li key={s}>{s}</li>
+              <li key={s}>
+                {/* On a phone the map's own credit folds away, so this is where OpenStreetMap's licence is linked. */}
+                {s === OSM_CREDIT ? (
+                  <a
+                    href="https://www.openstreetmap.org/copyright"
+                    target="_blank"
+                    rel="noopener"
+                    className="text-accent-strong underline"
+                  >
+                    {s}
+                  </a>
+                ) : (
+                  s
+                )}
+              </li>
             ))}
             <li>Map and place details: Google Maps Platform. Place details are fetched live and never stored.</li>
           </ul>

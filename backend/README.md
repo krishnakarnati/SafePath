@@ -83,9 +83,11 @@ gives that time for routing; returned routes are re-scored with the exact time a
 
 Without `DATABASE_URL`, feedback is written to `data/feedback/*.jsonl` for local development.
 
-The cycling SQL is an **unapproved proposal** in [`supabase/proposals/`](../supabase/proposals/),
-outside the automatic migration list. The importer only supports disposable local Docker databases;
-this work does not load data into Supabase. See the [cycling preflight checks](../docs/CYCLING_DATA.md#step-2b2-preflight--no-deployment-yet).
+The [cycling SQL proposal](../supabase/proposals/20261119000000_cycling_foundation.sql) is **not approved
+for deployment** and stays outside `supabase/migrations/`, so `supabase db push` cannot apply it.
+It is validated explicitly only in disposable local Docker databases. Promotion into the migration
+directory requires approval and the [cycling preflight checks](../docs/CYCLING_DATA.md#step-2b2-preflight--no-deployment-yet).
+The importer continues to reject Supabase and other nonlocal targets.
 
 ## Environment
 
@@ -93,7 +95,7 @@ this work does not load data into Supabase. See the [cycling preflight checks](.
 |-----|---------|-|
 | `DATABASE_URL` | – | Supabase Postgres (use the session pooler URL on Render) |
 | `SAFEPATH_DATA_SOURCE` | `file` | `postgres` to load the feature store from Supabase |
-| `CORS_ORIGINS` | `*` | comma-separated, e.g. your Vercel URL |
+| `CORS_ORIGINS` | `*` | comma-separated origins, e.g. the web app's `https://safepath-web.onrender.com` (no path, no trailing slash) |
 | `SAFEPATH_DATA_DIR` | `backend/data` | |
 | `GEMINI_API_KEY` | – | turns on spoken requests (the map's microphone); keep it in `backend/.env` (gitignored) or Render's environment, never in the frontend |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | any Gemini 3 or later model (thinking is set to minimal) |

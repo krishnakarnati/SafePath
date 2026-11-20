@@ -58,7 +58,8 @@ async function http<T>(method: 'GET' | 'POST', path: string, body?: unknown, opt
     })
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') throw err
-    throw new ApiError(0, `Can't reach the SafePath server at ${env.apiUrl}.`)
+    console.warn(`[SafePath] Can't reach the API at ${env.apiUrl}${path}`, err)
+    throw new ApiError(0, "Can't reach SafePath right now. Check your connection and try again.")
   }
   const text = await res.text()
   let parsed: unknown = null
