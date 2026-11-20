@@ -15,6 +15,11 @@ export interface RouteGroup {
    * (issue #31), so Balanced is tucked away when it's a path of its own.
    */
   secondary: boolean
+  /**
+   * Kinds left out because they walk nearly the same as this option (a Balanced lookalike). A
+   * selection of one of them lands here, not on the first row, when routes are recalculated.
+   */
+  standsFor: RouteKind[]
 }
 
 /** The two options people actually choose between; Balanced only names a group it shares with neither. */
@@ -32,8 +37,15 @@ export function groupRoutes(routes: Route[], isNight = false): RouteGroup[] {
     else all.push({ kinds: [r.kind], route: r })
   }
   const isMain = (g: { kinds: RouteKind[] }) => g.kinds.some((k) => MAIN_KINDS.includes(k))
-  const mains = all.filter(isMain)
-  const groups = all.filter((g) => isMain(g) || !mains.some((m) => nearlySame(g.route, m.route)))
+  // Most comfortable first: a lookalike that matches both options is closer in spirit to comfort.
+  const mains = all.filter(isMain).sort((a, b) => Number(b.kinds.includes('comfort')) - Number(a.kinds.includes('comfort')))
+  const standsFor = new Map<{ kinds: RouteKind[]; route: Route }, RouteKind[]>()
+  const groups = all.filter((g) => {
+    if (isMain(g)) return true
+    const twin = mains.find((m) => nearlySame(g.route, m.route))
+    if (twin) standsFor.set(twin, [...(standsFor.get(twin) ?? []), ...g.kinds])
+    return !twin
+  })
   const fastest = routes.find((r) => r.kind === 'fastest') ?? null
   return groups.map((g, i) => {
     const main = g.kinds.filter((k) => MAIN_KINDS.includes(k))
@@ -51,6 +63,7 @@ export function groupRoutes(routes: Route[], isNight = false): RouteGroup[] {
           i,
         ),
       secondary: main.length === 0,
+      standsFor: standsFor.get(g) ?? [],
     }
   })
 }
@@ -65,8 +78,9 @@ function nearlySame(a: Route, b: Route): boolean {
   )
 }
 
+/** The option showing `kind`: its own row, or the row it was left out as a lookalike of. */
 export function groupOf(groups: RouteGroup[], kind: RouteKind): RouteGroup | undefined {
-  return groups.find((g) => g.kinds.includes(kind))
+  return groups.find((g) => g.kinds.includes(kind)) ?? groups.find((g) => g.standsFor.includes(kind))
 }
 
 /**

@@ -12,7 +12,7 @@ import type { Business, RouteRequest, RouteResponse } from '../src/api/types.ts'
 import { journeyMetrics } from '../src/mocks/metrics.ts'
 import { BUSINESS_SEEDS } from '../src/mocks/geodata.ts'
 import { mercatorPx, splitBadges } from '../src/lib/businessMarkers.ts'
-import { groupRoutes, tradeOff } from '../src/lib/routeGroups.ts'
+import { groupOf, groupRoutes, tradeOff } from '../src/lib/routeGroups.ts'
 
 const a = { lat: 43.4728, lng: -80.5421 }
 const b = { lat: 43.4643, lng: -80.5204 }
@@ -536,7 +536,13 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
       const fakes = {
         isSecureContext: [dom.window, true],
         permissions: [nav, { query: async () => ({ state: 'granted' }) }],
-        geolocation: [nav, { getCurrentPosition: (ok: PositionCallback) => ok({ coords: { latitude: a.lat, longitude: a.lng } } as GeolocationPosition) }],
+        geolocation: [
+          nav,
+          {
+            getCurrentPosition: (ok: PositionCallback) =>
+              ok({ coords: { latitude: a.lat, longitude: a.lng } } as GeolocationPosition),
+          },
+        ],
         mediaDevices: [nav, { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) }],
         MediaRecorder: [
           globalThis,
@@ -566,7 +572,8 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
           },
         ],
       } as const
-      for (const [key, [target, value]] of Object.entries(fakes)) Object.defineProperty(target, key, { configurable: true, value })
+      for (const [key, [target, value]] of Object.entries(fakes))
+        Object.defineProperty(target, key, { configurable: true, value })
       dom.window.localStorage.setItem('safepath.home', JSON.stringify(c))
       dom.window.localStorage.removeItem('safepath.weights') // saved preferences at their defaults
       const originalAsk = api.postAsk
@@ -580,7 +587,10 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
         await flush(450)
         assert.equal(pending.at(-1)!.request.weights!.bars, 3)
         await settle()
-        assert.match(document.querySelector('[aria-label="Changed for this trip"]')!.textContent!, /Avoid late-night bar areas: A lot/)
+        assert.match(
+          document.querySelector('[aria-label="Changed for this trip"]')!.textContent!,
+          /Avoid late-night bar areas: A lot/,
+        )
         await click('Preferences')
         const bars = document.querySelector('[role="radiogroup"][aria-label="Avoid late-night bar areas"]')!
         assert.equal(bars.querySelector('[aria-checked="true"]')!.textContent, 'A little', 'the saved value is the default')
@@ -851,6 +861,16 @@ test('fastest and most comfortable are the main options; a distinct balanced rou
     groupRoutes([fast, lookalike, cosy]).map((g) => g.name),
     ['Fastest', 'Most comfortable'],
   )
+  // Picked Balanced, then a settings change made it a lookalike: the selection follows it to the
+  // option it matched, instead of jumping to the first row (Fastest).
+  assert.equal(groupOf(three, 'balanced')?.name, 'Balanced')
+  const recalculated = groupRoutes([fast, lookalike, cosy])
+  assert.equal(groupOf(recalculated, 'balanced')?.primary, 'comfort')
+  // A lookalike of Fastest goes to Fastest; one matching both goes to Most comfortable.
+  const nearFast = { ...lookalike, duration_s: 640, lit_share: 0.32, open_businesses: 4 }
+  assert.equal(groupOf(groupRoutes([fast, nearFast, cosy]), 'balanced')?.primary, 'fastest')
+  const sameAll = groupRoutes([fast, { ...fast, kind: 'balanced' as const }, { ...fast, kind: 'comfort' as const }])
+  assert.equal(groupOf(sameAll, 'balanced')?.primary, 'comfort')
   // Balanced sharing a path with a main option just disappears into it, without renaming it.
   const merged = groupRoutes([
     route(fastest, 'fastest', ['balanced']),
