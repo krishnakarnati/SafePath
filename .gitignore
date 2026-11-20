@@ -1,7 +1,7 @@
 # Python
 __pycache__/
 *.pyc
-.venv/
+.venv*/
 .pytest_cache/
 .ruff_cache/
 
@@ -20,6 +20,10 @@ dist/
 
 # Env
 .env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
 .env.local
 *.local
 
@@ -30,5 +34,6 @@ backend/data/raw_mvp/
 # OSMnx HTTP cache
 backend/cache/
 
-#Supabase
+# Supabase local metadata
 supabase/.temp/
+supabase/.branches/

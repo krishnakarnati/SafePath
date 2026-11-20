@@ -1,5 +1,5 @@
 -- Disposable PostGIS database ONLY, after explicitly applying
--- supabase/migrations/20261119000000_cycling_foundation.sql.
+-- supabase/proposals/20261119000000_cycling_foundation.sql.
 -- Execute with psql -v ON_ERROR_STOP=1 -f supabase/tests/cycling_foundation.sql.
 -- All fixture changes roll back. Never use this as a production migration.
 begin;

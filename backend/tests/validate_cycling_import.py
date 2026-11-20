@@ -26,7 +26,7 @@ from safepath.config import PROCESSED_DIR
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND = ROOT / 'backend'
 IMAGE = 'postgis/postgis:16-3.5'
-SCHEMA_SQL = ROOT / 'supabase/migrations/20261119000000_cycling_foundation.sql'
+SCHEMA_SQL = ROOT / 'supabase/proposals/20261119000000_cycling_foundation.sql'
 
 
 def run(*args, input_text=None, env=None, allow_failure=False):

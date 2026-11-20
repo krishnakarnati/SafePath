@@ -175,16 +175,11 @@ def test_library_entrypoint_cannot_bypass_target_verification():
         importer.import_city(None, 'waterloo', records, proof)
 
 
-def test_restored_migration_matches_the_reviewed_three_table_schema():
+def test_unapproved_cycling_sql_is_not_in_the_deployment_directory():
     root = Path(__file__).resolve().parents[2]
     name = '20261119000000_cycling_foundation.sql'
-    migration = (root / 'supabase/migrations' / name).read_text(encoding='utf8')
+    assert not (root / 'supabase/migrations' / name).exists()
     proposal = (root / 'supabase/proposals' / name).read_text(encoding='utf8')
-    assert set(re.findall(r'create table cycling\.(\w+)', migration)) == {
+    assert set(re.findall(r'create table cycling\.(\w+)', proposal)) == {
         'sources', 'import_runs', 'infrastructure_features',
     }
-    # Comments may describe different deployment status; the actual DDL must not drift.
-    def ddl(text):
-        return ' '.join(re.sub(r'--[^\n]*', '', text).split())
-
-    assert ddl(migration) == ddl(proposal)
