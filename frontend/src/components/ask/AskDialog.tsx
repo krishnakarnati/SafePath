@@ -2,7 +2,7 @@ import { useMapsLibrary } from '@vis.gl/react-google-maps'
 import { useEffect, useRef, useState } from 'react'
 import { api, isAbortError } from '../../api/client'
 import type { AskResponse, Bounds, LatLng } from '../../api/types'
-import { findPlaces, needsHome, plausibleMatch, type FoundPlaces } from '../../lib/ask'
+import { findPlaces, namedPreset, needsHome, plausibleMatch, type FoundPlaces } from '../../lib/ask'
 import { SEARCH_BIAS_RADIUS_M, type PlaceValue } from '../../lib/places'
 import { startRecording, toBase64, type Recording } from '../../lib/recorder'
 import { getSessionId } from '../../lib/session'
@@ -15,6 +15,7 @@ const EXAMPLE = '“Get me home, avoid the bar strip”'
 const OTHER = 'I can only plan a walk in Waterloo Region. Say where you’re going, and when or what matters to you.'
 const UNCLEAR = 'I couldn’t tell where you want to go. Try naming a place, like “Laurier to Uptown”.'
 const NOTHING = 'I didn’t catch that. Try again a little closer to the microphone.'
+const OFFLINE = 'You’re offline. Spoken requests need a connection.'
 
 type Step =
   | { kind: 'starting' }
@@ -27,7 +28,7 @@ type Step =
 function micMessage(err: unknown): string | null {
   if (!(err instanceof DOMException)) return null
   if (err.name === 'NotAllowedError' || err.name === 'SecurityError') {
-    return 'The microphone is blocked. Allow it for this site in your browser settings, or search for a place.'
+    return 'The microphone is off for SafePath. Turn it on in your settings, or search for a place.'
   }
   if (err.name === 'NotFoundError') return 'No microphone was found. Search for a place instead.'
   return null
@@ -64,16 +65,19 @@ export function AskDialog({
   const abort = useRef<AbortController | null>(null)
 
   const find = async (query: string): Promise<PlaceValue | null> => {
+    const preset = namedPreset(query)
+    if (preset) return { position: preset.position, label: preset.label, source: 'preset' }
     if (!places) return null
     const area = bounds ? { locationRestriction: bounds } : { locationBias: { center, radius: SEARCH_BIAS_RADIUS_M } }
+    // The top result can be a shop that only shares the town's name, so look a little further down.
     const { places: found } = await places.Place.searchByText({
       textQuery: query,
       fields: ['location', 'displayName', 'formattedAddress'],
-      maxResultCount: 1,
+      maxResultCount: 5,
       ...area,
     })
-    const p = found[0]
-    if (!p?.location || !plausibleMatch(query, p.displayName ?? '', p.formattedAddress ?? '')) return null
+    const p = found.find((r) => r.location && plausibleMatch(query, r.displayName ?? '', r.formattedAddress ?? ''))
+    if (!p?.location) return null
     return { position: p.location.toJSON(), label: p.displayName ?? query, source: 'search' }
   }
 
@@ -104,6 +108,8 @@ export function AskDialog({
 
   const listen = () => {
     recording.current?.cancel()
+    // Nothing said offline could be understood, so say so before anyone speaks.
+    if (!navigator.onLine) return setStep({ kind: 'message', message: OFFLINE })
     setStep({ kind: 'starting' })
     setLevel(0)
     const rec = startRecording({ maxMs: maxSeconds * 1000, onStart: () => setStep({ kind: 'listening' }), onLevel: setLevel })
@@ -209,6 +215,8 @@ export function AskDialog({
               }}
               center={center}
               bounds={bounds}
+              // Only a walk from home can start where you are now; one to home would end there too.
+              offerHere={step.answer.origin?.kind === 'home'}
             />
           </div>
         )}

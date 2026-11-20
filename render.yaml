@@ -1,4 +1,5 @@
-# Render blueprint for the SafePath API. The frontend deploys to Vercel (see frontend/).
+# Render Blueprint for SafePath: the API (safepath-api) and the web app as a static site (safepath-web).
+# README.md → Deployment lists the values to fill in and the other places that need the web app's address.
 services:
   - type: web
     name: safepath-api
@@ -15,5 +16,53 @@ services:
         value: postgres            # load the feature store from Supabase at startup
       - key: DATABASE_URL          # Supabase *session pooler* connection string (IPv4)
         sync: false
-      - key: CORS_ORIGINS          # e.g. https://safepath.vercel.app
+      - key: CORS_ORIGINS          # exactly the static site's https origin, e.g. https://safepath-web.onrender.com
+        sync: false
+      - key: GEMINI_API_KEY        # spoken requests (the map's microphone); a paid-tier key, see backend/README.md
+        sync: false
+      - key: ASK_PER_DAY           # requests to Gemini per day across everyone
+        value: 500
+
+  - type: web
+    name: safepath-web
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: ./dist      # relative to rootDir
+    previews:
+      generation: 'off'            # no pull-request previews
+    headers:
+      # File names under /assets change whenever their content does, so browsers can keep them. Everything
+      # else (index.html, the manifest, icons) keeps Render's default Cache-Control: public, max-age=0,
+      # s-maxage=300, so browsers check for a new version on every visit.
+      - path: /assets/*
+        name: Cache-Control
+        value: "public, max-age=31536000, immutable"
+      - path: /manifest.webmanifest  # Render would send binary/octet-stream
+        name: Content-Type
+        value: application/manifest+json
+    routes:
+      # /study opens user-study mode (src/hooks/useAppRoute.ts).
+      - type: rewrite
+        source: /study
+        destination: /index.html
+      - type: rewrite
+        source: /study/*
+        destination: /index.html
+    envVars:
+      - key: NODE_VERSION          # Vite 8 needs Node 20.19+ or 22.12+; 22 is what CI uses
+        value: 22
+      - key: SKIP_INSTALL_DEPS     # the build command runs npm ci itself
+        value: "true"
+      # The VITE_ values are built into the app, so changing one needs a new deploy. The build stops when the
+      # map key, a real Map ID or an https API address is missing (frontend/deployEnv.ts).
+      - key: VITE_GOOGLE_MAPS_API_KEY
+        sync: false
+      - key: VITE_GOOGLE_MAP_ID    # a real Map ID, not DEMO_MAP_ID
+        sync: false
+      - key: VITE_API_URL          # the API's https address, from safepath-api's Render page
+        sync: false
+      - key: VITE_SUPABASE_URL     # optional: Google sign-in
+        sync: false
+      - key: VITE_SUPABASE_PUBLISHABLE_KEY
         sync: false

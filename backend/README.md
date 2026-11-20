@@ -89,7 +89,7 @@ Without `DATABASE_URL`, feedback is written to `data/feedback/*.jsonl` for local
 |-----|---------|-|
 | `DATABASE_URL` | – | Supabase Postgres (use the session pooler URL on Render) |
 | `SAFEPATH_DATA_SOURCE` | `file` | `postgres` to load the feature store from Supabase |
-| `CORS_ORIGINS` | `*` | comma-separated, e.g. your Vercel URL |
+| `CORS_ORIGINS` | `*` | comma-separated origins, e.g. the web app's `https://safepath-web.onrender.com` (no path, no trailing slash) |
 | `SAFEPATH_DATA_DIR` | `backend/data` | |
 | `GEMINI_API_KEY` | – | turns on spoken requests (the map's microphone); keep it in `backend/.env` (gitignored) or Render's environment, never in the frontend |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | any Gemini 3 or later model (thinking is set to minimal) |

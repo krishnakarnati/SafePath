@@ -26,7 +26,22 @@ export function DeckOverlay({ layers, onObjectClick }: DeckOverlayProps) {
   // overlay (Google may still call draw() on it, which crashes deck.gl).
   // pickingRadius: thin route lines and small dots are hard to hit exactly with a finger, so a tap
   // within 10 px counts.
-  const [overlay] = useState(() => new GoogleMapsOverlay({ interleaved: true, pickingRadius: 10 }))
+  // deck.gl makes the canvas it listens on a Tab stop with no focus indicator, for keyboard controls
+  // this map doesn't use. It does so for every canvas it sets up (a new map or GL context), just
+  // before onLoad, so take it back out of the Tab order there.
+  const [overlay] = useState(() => {
+    let canvas: HTMLCanvasElement | OffscreenCanvas | null = null
+    return new GoogleMapsOverlay({
+      interleaved: true,
+      pickingRadius: 10,
+      onDeviceInitialized: (device) => {
+        canvas = device.getDefaultCanvasContext().canvas
+      },
+      onLoad: () => {
+        if (canvas instanceof HTMLCanvasElement) canvas.tabIndex = -1
+      },
+    })
+  })
 
   // Click/hover handlers read the latest callback and map through refs.
   useEffect(() => {

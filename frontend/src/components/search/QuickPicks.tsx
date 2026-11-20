@@ -5,10 +5,12 @@ import { chip } from '../ui/buttons'
 export function QuickPicks({
   onPick,
   label = 'Popular places',
+  onFocus,
   onBlur,
 }: {
   onPick: (p: Preset) => void
   label?: string
+  onFocus?: () => void
   onBlur?: () => void
 }) {
   return (
@@ -16,7 +18,8 @@ export function QuickPicks({
       data-quick-picks
       role="group"
       aria-label={label}
-      className="no-scrollbar pointer-events-auto -mx-1 flex gap-2 overflow-x-auto px-1 py-1"
+      // Room at either end for a chip's focus ring, which the row clips, also when focus scrolls a chip into view.
+      className="no-scrollbar pointer-events-auto -mx-1 flex scroll-px-1 gap-2 overflow-x-auto px-1 py-1"
     >
       {PRESETS.map((p) => (
         <button
@@ -24,6 +27,12 @@ export function QuickPicks({
           type="button"
           className={chip}
           title={p.label}
+          onFocus={(e) => {
+            // The browser leaves a chip that's partly past the row's edge where it is. Nearest scrolls nothing that already
+            // shows all of it, so the page doesn't move sideways.
+            e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+            onFocus?.()
+          }}
           onBlur={(e) => {
             if (!e.currentTarget.parentElement?.contains(e.relatedTarget)) onBlur?.()
           }}

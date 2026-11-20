@@ -4,7 +4,16 @@ import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createServer } from 'vite'
 import type { AskResponse, FactorKey, Weights } from '../src/api/types.ts'
-import { askedRoute, findPlaces, homePlace, needsHome, plausibleMatch, quotedList, tripFromAsk } from '../src/lib/ask.ts'
+import {
+  askedRoute,
+  findPlaces,
+  homePlace,
+  namedPreset,
+  needsHome,
+  plausibleMatch,
+  quotedList,
+  tripFromAsk,
+} from '../src/lib/ask.ts'
 import { storedHome, storeHome } from '../src/lib/home.ts'
 import type { PlaceValue, TripStop } from '../src/lib/places.ts'
 import { pauseDetector, startRecording, toBase64 } from '../src/lib/recorder.ts'
@@ -132,6 +141,17 @@ test('a map search result only counts when it shares a word with what was asked 
   assert.equal(plausibleMatch('University of Waterloo', 'UW', ''), true, 'nothing specific to check')
 })
 
+test('a popular place named outright is used as it is, before map search', () => {
+  // Map search ranks a restaurant in Uptown above Uptown itself.
+  assert.equal(namedPreset('Uptown Waterloo')?.label, 'Uptown Waterloo Public Square')
+  assert.equal(namedPreset('Wilfrid Laurier University')?.id, 'wlu')
+  assert.equal(namedPreset('kitchener city hall')?.id, 'kch')
+  assert.equal(namedPreset('Cambridge City Hall')?.id, 'cch', 'the town counts here')
+  assert.equal(namedPreset('Uptown Waterloo coffee'), null, 'more than the name: a different place')
+  assert.equal(namedPreset('Waterloo Public Library'), null)
+  assert.equal(namedPreset('DC'), null, 'nothing to go by')
+})
+
 test('preferences alone select the most comfortable route, since the fastest ignores them', () => {
   assert.equal(askedRoute(answer({ weights: { bars: 3 } })), 'comfort')
   assert.equal(askedRoute(answer({ weights: { bars: 3 }, route: 'balanced' })), 'balanced')
@@ -246,7 +266,13 @@ test('closing Home before the location arrives saves nothing; Preferences replac
     navigator: dom.window.navigator,
     IS_REACT_ACT_ENVIRONMENT: true,
   })
-  const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' })
+  const server = await createServer({
+    // A cache of its own (test files run side by side) and no dependency scan, so the dev server's cache is left alone.
+    cacheDir: 'node_modules/.vite-test/ask',
+    optimizeDeps: { noDiscovery: true, include: [] },
+    server: { middlewareMode: true },
+    appType: 'custom',
+  })
   const { createRoot } = await import('react-dom/client')
   const root = createRoot(dom.window.document.getElementById('root')!)
   const buttons = (text: string, within: ParentNode = dom.window.document) =>

@@ -11,7 +11,7 @@
 <main>
 <p class="back"><a href="/">← Back to SafePath</a></p>
 <h1>Privacy policy</h1>
-<p class="updated">Last updated October 30, 2026</p>
+<p class="updated">Last updated November 19, 2026</p>
 
 <p>SafePath gives walking directions in Kitchener, Waterloo and Cambridge that favour streets likely to feel more
 comfortable. It is a student project. We collect as little as we can: you can use every feature without an account,
@@ -24,16 +24,22 @@ and we never store your trips or location history.</p>
 <ul>
   <li><strong>Your start, stops and destination</strong> are sent to our server to calculate routes. They are used to
     answer that request and are not saved.</li>
-  <li><strong>Your location</strong> is used only when you tap “Your location”, to fill in the start of a trip. It is
-    sent to our server only as part of that route request.</li>
+  <li><strong>Your location</strong> is used to fill in the start of a trip: when you tap “Your location”, when you ask
+    for a walk from where you are, or automatically when you’ve already allowed SafePath to use it. The map’s location
+    button and “I’m at home now” use it too. It is sent to our server only as part of a route or Buddy Matching
+    request.</li>
   <li><strong>Settings on your device</strong>: theme, map type, streetlight style, comfort preferences and an
-    anonymous random ID are kept in your browser’s storage. Your comfort preferences and departure time are sent along
+    anonymous random ID are kept on this device. Your comfort preferences and departure time are sent along
     with each route request; otherwise these settings stay on your device unless described below.</li>
-  <li><strong>Places to avoid</strong>: coordinates and names you type (or a generic label) are saved in this browser. Names from Google search results are not saved. Their coordinates
+  <li><strong>Places to avoid</strong>: coordinates and names you type (or a generic label) are saved on this device. Names from Google search results are not saved. Their coordinates
     are sent with route requests to keep balanced and most comfortable routes at least 200 metres away. This list is not
     saved to your account and is not retained by the route server.</li>
-  <li><strong>Home</strong> (if you save one): only its coordinates are kept, in this browser. Names and addresses from
+  <li><strong>Home</strong> (if you save one): only its coordinates are kept, on this device. Names and addresses from
     Google search results are not saved.</li>
+  <li><strong>Buddy Matching</strong> (only if you use it): your start, destination, departure time, comfort preferences
+    and places to avoid are sent to our server to find walkers going your way. What it works out is kept only in the
+    server’s memory and never saved; it expires after 30 minutes. The other walkers are made up for this demo, so no real person sees
+    your trip.</li>
   <li><strong>Route ratings</strong> you choose to send include your rating, any comment, the anonymous ID and a summary
     of the route (for example its length and how much of it is near streetlights), without its start, stops or end.</li>
   <li><strong>Street reports</strong> you choose to send include the street segment, what you noticed, when, any comment
@@ -41,6 +47,9 @@ and we never store your trips or location history.</p>
     effect fades over time.</li>
   <li><strong>User study answers</strong> (only if you take part in the study) include a participant ID, which route you
     preferred and why.</li>
+  <li><strong>Study progress</strong> (only while you take part in the study): your participant ID and which trip
+    you’re on are kept on this device, so a reload picks up where you left off. They are used for a few hours at most
+    and cleared when you finish or go back to the route planner. No location or answers are kept with them.</li>
 </ul>
 <p>Please don’t include names or other personal details in comments.</p>
 
@@ -67,11 +76,12 @@ files or anything else, and ratings, reports and study answers are never linked 
 <p>The map, place search and place details come from Google Maps Platform. When you use them, your browser sends
 requests to Google, which receives information such as your IP address and what you search for, under the
 <a href="https://policies.google.com/privacy" rel="noopener">Google Privacy Policy</a>. We don’t store place details
-from Google.</p>
+from Google. SafePath’s font also comes from Google Fonts, so Google receives your IP address each time the app opens,
+even if you don’t use the map.</p>
 
 <h2>Where data is kept</h2>
 <p>Accounts, preferences, ratings, reports and study answers are stored with Supabase in Canada (Central). Our route
-server is hosted by Render and the website by Vercel; requests may pass through their servers in the United States.
+server and the website are hosted by Render; requests may pass through its servers in the United States.
 These providers keep standard technical logs, such as IP addresses, for security.</p>
 
 <h2>What we don’t do</h2>
@@ -84,7 +94,9 @@ These providers keep standard technical logs, such as IP addresses, for security
 <h2>How long we keep it</h2>
 <ul>
   <li>Account data and saved preferences: until you delete your account.</li>
-  <li>Settings on your device: until you clear your browser’s site data.</li>
+  <li>Settings on your device: until you clear SafePath’s data on this device.</li>
+  <li>Study progress on this device: until you finish or go back to the route planner. It isn’t used after a few
+    hours.</li>
   <!-- TODO before publishing: confirm this period with the team and UW ethics. -->
   <li class="todo">Ratings, reports and study answers: <strong>[retention period to be confirmed]</strong>.</li>
 </ul>
@@ -94,7 +106,8 @@ These providers keep standard technical logs, such as IP addresses, for security
   <li><strong>Delete your account</strong> at any time: tap your profile picture at the top right of the map, then
     “Delete account…”. Your account and the
     preferences saved to it are deleted immediately.</li>
-  <li><strong>Clear this device</strong> by clearing the site data for SafePath in your browser settings.</li>
+  <li><strong>Clear this device</strong> by clearing the site data for SafePath in your browser settings. On iPhone and
+    iPad, the installed app keeps its own copy, separate from the browser.</li>
   <li><strong>Questions or requests</strong>: contact us at the address above.</li>
 </ul>
 

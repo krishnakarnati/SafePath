@@ -63,7 +63,7 @@ export function PreferencesDialog({
                     role="radio"
                     aria-checked={weights[f.key] === v}
                     onClick={() => onChange({ ...weights, [f.key]: v }, [f.key])}
-                    className={`min-h-10 rounded-full px-1 text-[14px] font-medium transition-colors duration-150 ${
+                    className={`min-h-11 rounded-full px-1 text-[14px] font-medium transition-colors duration-150 ${
                       weights[f.key] === v ? 'bg-surface text-fg shadow-panel' : 'text-muted hover:text-fg'
                     }`}
                   >

@@ -27,11 +27,19 @@ test('a failed sign-in is read from the query or the fragment and removed from t
   assert.equal(authErrorInUrl('http://localhost/?code=abc'), null)
   assert.equal(authErrorInUrl('http://localhost/#/study'), null)
   assert.deepEqual(authErrorInUrl('http://localhost/?error=access_denied&error_description=User+cancelled&keep=1#/study'), {
-    message: 'User cancelled',
+    message: 'Sign-in was cancelled.',
+    details: 'User cancelled',
     cleanUrl: '/?keep=1#/study',
   })
   assert.deepEqual(authErrorInUrl('http://localhost/#error=access_denied&error_code=403&error_description=Not%20allowed'), {
-    message: 'Not allowed',
+    message: 'Sign-in was cancelled.',
+    details: 'Not allowed',
+    cleanUrl: '/',
+  })
+  // Anyone can send a link like this, so its own words only go to the console.
+  assert.deepEqual(authErrorInUrl('http://localhost/?error=x&error_description=Call+519-555-0100+to+unlock+your+account'), {
+    message: "Sign-in didn't finish. Please try again.",
+    details: 'Call 519-555-0100 to unlock your account',
     cleanUrl: '/',
   })
 })

@@ -1,5 +1,5 @@
 import type { AskPlace, AskResponse, LatLng, RouteKind } from '../api/types'
-import type { PlaceValue, TripStop } from './places'
+import { PRESETS, type PlaceValue, type Preset, type TripStop } from './places'
 
 /** A place from a request once looked up: found, the device's location, or not found (by what was asked). */
 export type Resolved = { place: PlaceValue } | { locate: true } | { missing: string }
@@ -79,13 +79,24 @@ export function askedRoute(answer: AskResponse): RouteKind | null {
 
 // Words that say nothing about which place was meant.
 const GENERIC = new Set(['the', 'and', 'near', 'university', 'waterloo', 'kitchener', 'cambridge', 'region', 'ontario', 'canada'])
-const words = (s: string) =>
+const words = (s: string, keepGeneric = false) =>
   s
     .normalize('NFD')
     .replace(/\p{M}/gu, '')
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
-    .filter((w) => w.length >= 3 && !GENERIC.has(w))
+    .filter((w) => w.length >= 3 && (keepGeneric || !GENERIC.has(w)))
+
+/**
+ * The popular place a query names outright, every word of it in the place's name: “Uptown Waterloo” is Uptown
+ * Waterloo Public Square, which map search can rank below a shop there. Town names count here, so “Cambridge City
+ * Hall” isn't Kitchener's.
+ */
+export function namedPreset(query: string): Preset | null {
+  const asked = words(query, true)
+  if (!asked.length) return null
+  return PRESETS.find((p) => asked.every((w) => words(p.label, true).includes(w))) ?? null
+}
 
 /**
  * Map text search returns its best guess even for nonsense, so a result only counts when its name or

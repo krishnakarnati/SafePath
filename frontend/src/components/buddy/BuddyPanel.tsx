@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { Bounds, LatLng, Weights } from '../../api/types'
 import { FACTOR_KEYS } from '../../api/types'
 import { buddyGateway, type BuddyGateway, type BuddyProfile, type BuddySession } from '../../buddy/client'
+import { useBackClose } from '../../hooks/useBackClose'
 import type { PlaceValue } from '../../lib/places'
 import { formatClock, torontoInputValues, torontoWallTimeToDate } from '../../lib/time'
 import { PlaceSearch } from '../search/PlaceSearch'
@@ -18,7 +19,7 @@ interface Props {
   onClose: () => void
   gateway?: BuddyGateway
 }
-const FIELD_INPUT = 'h-11 w-full bg-transparent px-2 text-[15px] text-fg placeholder:text-muted focus:outline-none'
+const FIELD_INPUT = 'h-11 w-full bg-transparent px-2 text-base text-fg placeholder:text-muted focus:outline-hidden'
 const metres = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)} km` : `${Math.round(n)} m`)
 const minutes = (n: number) => `${Math.ceil(n / 60)} min`
 
@@ -65,6 +66,7 @@ export function BuddyPanel({
     document.addEventListener('keydown', escape)
     return () => document.removeEventListener('keydown', escape)
   }, [])
+  useBackClose(true, onClose)
 
   function invalidate() {
     generation.current++
@@ -103,7 +105,7 @@ export function BuddyPanel({
       if (version === generation.current) setSession(result)
     } catch (err) {
       if (!controller.signal.aborted)
-        setError(err instanceof Error ? err.message : 'Could not calculate routes. Start the SafePath backend and try again.')
+        setError(err instanceof Error ? err.message : 'Could not calculate routes. Please try again.')
     } finally {
       if (version === generation.current) setBusy(false)
     }
@@ -120,8 +122,7 @@ export function BuddyPanel({
         if (!controller.signal.aborted) setProfiles(data.profiles)
       })
       .catch(() => {
-        if (!controller.signal.aborted)
-          setError('Buddy Matching needs the SafePath backend and its routing data. Start the backend, then retry.')
+        if (!controller.signal.aborted) setError("Buddy Matching isn't available right now. Please try again.")
       })
     // Start after mounting; StrictMode's discarded mount must not start a graph search.
     queueMicrotask(() => {
@@ -179,21 +180,23 @@ export function BuddyPanel({
     <section
       role="dialog"
       aria-label="Buddy Matching"
-      className="pointer-events-auto fixed inset-x-3 top-[76px] bottom-3 z-30 flex min-h-0 flex-col rounded-2xl bg-surface text-fg shadow-float md:inset-x-auto md:right-4 md:bottom-[92px] md:w-[min(400px,calc(100vw-448px))]"
+      // Desktop: below the account button and level at the bottom with the directions panel (PlannerPage's
+      // PANEL_BOTTOM_CLEARANCE), clear of an iPad's status bar and home indicator.
+      className="pointer-events-auto fixed inset-x-3 top-[calc(max(0.75rem,env(safe-area-inset-top))+4rem)] bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-30 flex min-h-0 flex-col rounded-2xl bg-surface text-fg shadow-float md:inset-x-auto md:top-[calc(4.75rem+env(safe-area-inset-top))] md:right-4 md:bottom-[calc(92px+env(safe-area-inset-bottom))] md:w-[min(400px,calc(100vw-448px))]"
     >
       <header className="flex items-center justify-between border-b border-line px-4 py-3">
         <h2 className="font-semibold">Buddy Matching</h2>
         <button
           ref={closeButton}
           type="button"
-          className="h-9 w-9 rounded-full hover:bg-surface-2"
+          className="-m-1 h-11 w-11 rounded-full hover:bg-surface-2"
           aria-label="Close Buddy Matching"
           onClick={onClose}
         >
           ×
         </button>
       </header>
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4">
         <form
           className="space-y-3"
           onSubmit={(e) => {

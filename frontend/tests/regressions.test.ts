@@ -159,6 +159,9 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
     },
   }
   const server = await createServer({
+    // A cache of its own (test files run side by side) and no dependency scan, so the dev server's cache is left alone.
+    cacheDir: 'node_modules/.vite-test/regressions',
+    optimizeDeps: { noDiscovery: true, include: [] },
     server: { middlewareMode: true },
     appType: 'custom',
     ssr: { noExternal: ['@vis.gl/react-google-maps'] },

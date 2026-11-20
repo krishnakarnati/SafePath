@@ -48,13 +48,16 @@ export function useAccount(): Account {
   // Google sends people back with an error when they cancel or the app refuses them.
   const [error, setError] = useState<string | null>(() => {
     const denied = supabase ? authErrorInUrl(window.location.href) : null
-    return denied ? `Sign-in didn't finish: ${denied.message}` : null
+    return denied ? denied.message : null
   })
 
   useEffect(() => {
     if (!supabase) return
     const denied = authErrorInUrl(window.location.href)
-    if (denied) window.history.replaceState(null, '', denied.cleanUrl)
+    if (denied) {
+      console.warn(`[SafePath] Sign-in didn't finish: ${denied.details}`)
+      window.history.replaceState(null, '', denied.cleanUrl)
+    }
     const { data } = supabase.auth.onAuthStateChange((_event, session) => {
       setUser((prev) => {
         const next = toAccountUser(session?.user)

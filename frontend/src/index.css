@@ -73,6 +73,13 @@ body,
   height: 100%;
 }
 
+/* No pull-to-refresh or bounce: a trip lives only in memory, and a reload would lose it. Only up and down, so a
+   sideways swipe still goes Back. */
+html,
+body {
+  overscroll-behavior-y: none;
+}
+
 body {
   margin: 0;
   background: var(--bg);
@@ -83,9 +90,20 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
-:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
+@layer base {
+  /* A base style, so a field with a ring of its own can turn it off. With focus:outline-hidden, not outline-none: forced
+     colours (Windows High Contrast) drops the ring, and outline-hidden keeps an outline there. */
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  /* Quick repeated taps (stepping a stop up twice) shouldn't zoom the page. A base style, so touch-none still wins. */
+  a,
+  button,
+  [role='button'] {
+    touch-action: manipulation;
+  }
 }
 
 dialog.sp-dialog {
@@ -98,6 +116,7 @@ dialog.sp-dialog {
   box-shadow: var(--shadow-lg);
   width: min(28rem, calc(100vw - 2rem));
   max-height: calc(100dvh - 2rem);
+  overscroll-behavior: contain;
 }
 dialog.sp-dialog::backdrop {
   background: rgb(10 12 16 / 0.45);
@@ -119,6 +138,26 @@ dialog.sp-dialog::backdrop {
 }
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+/* The planner's map runs on under the home indicator (MapView underHomeIndicator). Google pins its logo and links to
+   the map's bottom edge and has no option to move them, so on a screen with a home indicator they move just clear of
+   its rounded corners: a little up, and in from the sides. Should Google pin them differently, they stay at the bottom
+   edge, partly under the corners. The planner's data credit sits just above Google's logo by the same numbers. */
+.map-under-home-indicator {
+  --google-row-bottom: min(14px, env(safe-area-inset-bottom));
+  --google-row-side: min(20px, env(safe-area-inset-bottom));
+  /* How far below this view's bottom edge that leaves Google's row, as the map runs on below the view. */
+  --google-row-drop: calc(env(safe-area-inset-bottom) - var(--google-row-bottom));
+}
+.map-under-home-indicator .gm-style > div > div[style*='bottom: 0px'] {
+  bottom: var(--google-row-bottom) !important;
+}
+.map-under-home-indicator .gm-style > div > div[style*='bottom: 0px'][style*='left: 0px'] {
+  left: var(--google-row-side) !important;
+}
+.map-under-home-indicator .gm-style > div > div[style*='bottom: 0px'][style*='right: 0px'] {
+  right: var(--google-row-side) !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

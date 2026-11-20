@@ -53,7 +53,7 @@ export function BusinessPanel({ business, onClose, timeLabel }: BusinessPanelPro
         <GoogleDetails business={business} />
       ) : (
         <a
-          className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-accent-strong hover:underline"
+          className="mt-3 inline-flex min-h-11 items-center gap-1 text-sm font-medium text-accent-strong hover:underline"
           href={googleMapsSearchUrl(business)}
           target="_blank"
           rel="noreferrer"
@@ -93,7 +93,7 @@ function GoogleDetails({ business }: { business: Business }) {
           {state.details.phone && <p className="text-muted">{state.details.phone}</p>}
           {state.details.hours.length > 0 && (
             <details className="text-xs text-muted">
-              <summary className="cursor-pointer select-none">Opening hours</summary>
+              <summary className="cursor-pointer select-none py-3.5 focus-visible:rounded-xl">Opening hours</summary>
               <ul className="mt-1 space-y-0.5">
                 {state.details.hours.map((h) => (
                   <li key={h}>{h}</li>
@@ -103,7 +103,7 @@ function GoogleDetails({ business }: { business: Business }) {
           )}
           <div className="flex flex-wrap gap-3 pt-1">
             <a
-              className="inline-flex items-center gap-1 font-medium text-accent-strong hover:underline"
+              className="inline-flex min-h-11 items-center gap-1 font-medium text-accent-strong hover:underline"
               href={state.details.mapsUri ?? googleMapsSearchUrl(business)}
               target="_blank"
               rel="noreferrer"
@@ -112,7 +112,7 @@ function GoogleDetails({ business }: { business: Business }) {
             </a>
             {state.details.website && (
               <a
-                className="inline-flex items-center gap-1 font-medium text-accent-strong hover:underline"
+                className="inline-flex min-h-11 items-center gap-1 font-medium text-accent-strong hover:underline"
                 href={state.details.website}
                 target="_blank"
                 rel="noreferrer"
@@ -140,7 +140,7 @@ function GoogleDetails({ business }: { business: Business }) {
       )}
       {state.status !== 'ready' && (
         <a
-          className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-accent-strong hover:underline"
+          className="mt-2 inline-flex min-h-11 items-center gap-1 text-sm font-medium text-accent-strong hover:underline"
           href={googleMapsSearchUrl(business)}
           target="_blank"
           rel="noreferrer"

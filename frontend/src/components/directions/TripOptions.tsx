@@ -24,8 +24,9 @@ function departureLabel(d: Departure): string {
   return `${formatMonthDay(iso)}, ${formatClock(iso)}`
 }
 
+// The focus outline goes inside: in the phone sheet this row is the top of a scrolling list, which would cut it off.
 const pillButton =
-  'inline-flex min-h-11 items-center gap-1.5 rounded-full px-2.5 text-[14px] whitespace-nowrap font-medium text-fg transition-colors duration-150 hover:bg-surface-2'
+  'inline-flex min-h-11 items-center gap-1.5 rounded-full px-2.5 text-[14px] whitespace-nowrap font-medium text-fg transition-colors duration-150 hover:bg-surface-2 focus-visible:-outline-offset-2'
 
 /** One compact row: "Leave now ▾" (+ "After dark"), and Preferences. */
 export function TripOptions({ departure, onDeparture, night, onPreferences, preferencesChanged }: TripOptionsProps) {
@@ -35,7 +36,8 @@ export function TripOptions({ departure, onDeparture, night, onPreferences, pref
         <Popover
           label="Departure time"
           placement="bottom-start"
-          className="w-80"
+          // On a phone it starts 6px in, under the pill, so on a 320px screen it narrows to end 12px from the other edge.
+          className="w-80 max-w-[calc(100vw-18px)]"
           wrapperClassName="-ml-2.5 min-w-0"
           trigger={({ open, toggle, controls }) => (
             <button
@@ -74,8 +76,10 @@ export function TripOptions({ departure, onDeparture, night, onPreferences, pref
               >
                 <Radio on={departure.mode === 'at'} /> Leave at…
               </button>
+              {/* Date and time side by side when each gets 9rem, room for any date and its icon in Chrome, else one under the
+                  other (a 320px screen). Flush with the menu items: a 320px panel has just enough room for both. */}
               {departure.mode === 'at' && (
-                <div className="grid grid-cols-[3fr_2fr] gap-2 px-2 pt-1 pb-2">
+                <div className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-2 pt-1 pb-2">
                   <label className="block">
                     <span className={labelCls}>Date</span>
                     <input
@@ -94,7 +98,8 @@ export function TripOptions({ departure, onDeparture, night, onPreferences, pref
                       onChange={(e) => e.target.value && onDeparture({ ...departure, time: e.target.value })}
                     />
                   </label>
-                  <p className="col-span-2 text-[13px] text-muted">Waterloo Region time (Eastern)</p>
+                  {/* In line with the text in the fields and the Sunrise line. */}
+                  <p className="col-span-full px-3 text-[13px] text-muted">Waterloo Region time (Eastern)</p>
                 </div>
               )}
               {night && (

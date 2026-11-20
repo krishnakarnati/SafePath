@@ -64,7 +64,7 @@ export function RateRouteDialog({ open, requestId, routeKind, onClose, onSubmitt
             {[1, 2, 3, 4, 5].map((n) => (
               <label
                 key={n}
-                className="cursor-pointer rounded-lg p-1 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-focus"
+                className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-focus"
               >
                 <input
                   type="radio"
