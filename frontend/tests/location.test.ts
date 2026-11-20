@@ -291,6 +291,8 @@ test('a refused permission says how to turn it back on, or what to do instead', 
           onHome() {},
           center: CENTER,
           bounds: null,
+          start: null,
+          lastPosition: null,
           onApply: () => assert.fail('nothing was heard'),
         }),
       )

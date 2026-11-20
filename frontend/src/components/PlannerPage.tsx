@@ -25,7 +25,7 @@ import { BUSINESS_BADGE_ZOOM, splitBadges } from '../lib/businessMarkers'
 import { departureIso, type Departure } from '../lib/departure'
 import { formatLatLng } from '../lib/geo'
 import { useMapsAvailable } from '../lib/mapsAvailable'
-import { askedRoute, quotedList, tripFromAsk, type FoundPlaces } from '../lib/ask'
+import { askedRoute, tripFromAsk, unfilledNotice, type FoundPlaces } from '../lib/ask'
 import { storedHome, storeHome } from '../lib/home'
 import { getPosition, permissionState, type LocationError } from '../lib/location'
 import { voiceAvailable } from '../lib/recorder'
@@ -467,11 +467,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     setStops(next.stops)
     if (answer.departure) setDeparture(answer.departure)
     setTripChanges((prev) => ({ ...prev, ...answer.weights }))
-    setAskNotice(
-      next.missing.length
-        ? `Couldn’t find ${quotedList(next.missing)} on the map. Choose ${next.missing.length > 1 ? 'them' : 'it'} above.`
-        : null,
-    )
+    setAskNotice(unfilledNotice(next.missing, next.unclear))
     setDirectionsOpen(true)
     setSheetSnap('peek')
     setPanTarget(null)
@@ -1069,6 +1065,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
             onHome={setHome}
             center={cfg.center}
             bounds={cfg.bounds}
+            start={stops[0].place?.position ?? null}
+            lastPosition={userPosition}
             onApply={applyAsk}
           />
           <HomeDialog

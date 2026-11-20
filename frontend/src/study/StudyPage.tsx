@@ -47,7 +47,8 @@ interface Progress {
 
 /**
  * Where the participant is, so a reload (iOS may reload the app after the camera or a call) doesn't send
- * them back to trip 1. Kept on this device for a few hours, never with their answers or a location.
+ * them back to trip 1. Kept on this device for a few hours, never with their answers or a location. It's only
+ * picked up again once someone confirms it's the same participant.
  */
 function storedProgress(): Progress | null {
   try {
@@ -72,10 +73,13 @@ function storeProgress(progress: Progress): void {
 }
 
 export function StudyPage({ theme }: StudyPageProps) {
-  const [restored] = useState(storedProgress)
-  const [participant, setParticipant] = useState(restored?.participant ?? '')
-  const [started, setStarted] = useState(restored?.started ?? false)
-  const [index, setIndex] = useState(restored?.index ?? 0)
+  // Progress an earlier session left on this device, until someone says whether it's the same participant.
+  const [saved, setSaved] = useState(storedProgress)
+  // As it was stored, kept there until then: in development React runs the clean-up below once as the page opens.
+  const [savedAsStored] = useState(() => readStorage(PROGRESS_KEY))
+  const [participant, setParticipant] = useState('')
+  const [started, setStarted] = useState(false)
+  const [index, setIndex] = useState(0)
 
   const config = useFetch('config', (signal) => api.getConfig({ signal }))
   const trips = useFetch(started ? 'study-trips' : null, (signal) =>
@@ -88,11 +92,16 @@ export function StudyPage({ theme }: StudyPageProps) {
   )
   const finished = trips.data !== null && index >= trips.data.length
 
-  // Saved while the session runs. It ends when the last trip is done, or when the participant leaves study mode.
+  // Saved while the session runs. It ends when the last trip is done, or when the participant leaves study mode. Earlier
+  // progress stays as it was until someone chooses.
   useEffect(() => {
+    if (saved) {
+      if (savedAsStored) writeStorage(PROGRESS_KEY, savedAsStored)
+      return
+    }
     if (started && !finished) storeProgress({ participant, started, index })
     else removeStorage(PROGRESS_KEY)
-  }, [participant, started, index, finished])
+  }, [saved, savedAsStored, participant, started, index, finished])
   useEffect(() => () => removeStorage(PROGRESS_KEY), [])
 
   const [aboutOpen, setAboutOpen] = useState(false)
@@ -118,6 +127,34 @@ export function StudyPage({ theme }: StudyPageProps) {
       />
     </div>
   )
+
+  // The device may have been handed on since, so the next answers mustn't go under the last ID without asking.
+  if (saved) {
+    const resume = () => {
+      setParticipant(saved.participant)
+      setStarted(saved.started)
+      setIndex(saved.index)
+      setSaved(null)
+    }
+    return (
+      <Centered header={header}>
+        <div className="space-y-4">
+          <div>
+            <h2 className="text-[22px] font-semibold">Who is taking part?</h2>
+            <p className="mt-2 text-[15px] leading-relaxed text-muted">
+              A session on this device stopped partway through. Continue it only if it’s the same participant.
+            </p>
+          </div>
+          <button type="button" className={`${btnPrimary} w-full`} onClick={resume}>
+            Continue as {saved.participant}, trip {saved.index + 1}
+          </button>
+          <button type="button" className={`${btnSecondary} w-full`} onClick={() => setSaved(null)}>
+            New participant
+          </button>
+        </div>
+      </Centered>
+    )
+  }
 
   if (!started) {
     return (

@@ -107,13 +107,18 @@ test('study progress outlasts a reload for a few hours, and ends with the sessio
       assert.doesNotMatch(storage.getItem(KEY)!, /Brighter|43\.4|-80\.|comfort|fastest/, 'no answers or places')
     })
 
-    await t.test('a reload picks up at the same trip', async () => {
+    await t.test('after a reload, the same participant picks up at the same trip once someone says it’s them', async () => {
       const saved = storage.getItem(KEY)!
       await leave()
       assert.equal(stored(), null, 'going back to the route planner ends the session')
       // A reload runs no cleanup, so what was saved is still there when SafePath opens again.
       storage.setItem(KEY, saved)
       await mount()
+      assert.match(text(), /Who is taking part\?/)
+      assert.doesNotMatch(text(), /Trip 2 of 2/, 'nothing is answered under P07 until someone chooses')
+      assert.equal(storage.getItem(KEY), saved, 'and the progress stays as it was')
+      await act(async () => button('Continue as P07, trip 2').click())
+      await flush()
       assert.match(text(), /Trip 2 of 2/)
       assert.match(text(), /Participant P07/)
     })
@@ -123,6 +128,34 @@ test('study progress outlasts a reload for a few hours, and ends with the sessio
       assert.match(text(), /Thank you!/)
       assert.equal(answers.at(-1)?.participant_id, 'P07')
       assert.equal(stored(), null)
+      await leave()
+    })
+
+    await t.test('in development, React’s extra mount doesn’t lose progress nobody has chosen about yet', async () => {
+      const saved = JSON.stringify({ participant: 'P07', started: true, index: 1, savedAt: Date.now() })
+      storage.setItem(KEY, saved)
+      root = createRoot(document.getElementById('root')!)
+      await act(async () => root.render(React.createElement(React.StrictMode, null, React.createElement(StudyPage, { theme }))))
+      await flush()
+      assert.match(text(), /Who is taking part\?/)
+      assert.equal(storage.getItem(KEY), saved)
+      await leave()
+    })
+
+    await t.test('a new participant starts at trip 1, and their answers go under their own ID', async () => {
+      storage.setItem(KEY, JSON.stringify({ participant: 'P07', started: true, index: 1, savedAt: Date.now() }))
+      await mount()
+      await act(async () => button('New participant').click())
+      await flush()
+      assert.match(text(), /Welcome/)
+      assert.equal(document.querySelector('input')!.value, '')
+      assert.equal(stored(), null, 'P07’s progress is gone')
+      await type(document.querySelector('input')!, 'P11')
+      await act(async () => button('Start').click())
+      await flush()
+      assert.match(text(), /Trip 1 of 2/)
+      await answer('Quieter')
+      assert.equal(answers.at(-1)?.participant_id, 'P11')
       await leave()
     })
 
@@ -139,6 +172,8 @@ test('study progress outlasts a reload for a few hours, and ends with the sessio
 
       storage.setItem(KEY, JSON.stringify({ participant: 'P09', started: true, index: 1, savedAt: Date.now() - 2 * HOUR }))
       await mount()
+      await act(async () => button('Continue as P09, trip 2').click())
+      await flush()
       assert.match(text(), /Trip 2 of 2/)
       assert.match(text(), /Participant P09/)
       await leave()
