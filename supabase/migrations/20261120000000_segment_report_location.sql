@@ -1,5 +1,6 @@
 -- Report while walking (#57): a report can be sent from where the person is. The location is kept
--- (rounded to about 10 m) so the report still finds its street after the map data is rebuilt (#53).
+-- (rounded to about 10 m) to group reports made near each other, so that reports from two people
+-- steer routes away from that spot for a few hours.
 -- Reports from tapping the map leave these empty. Safe to run more than once.
 alter table segment_reports add column if not exists lat double precision;
 alter table segment_reports add column if not exists lng double precision;

@@ -155,10 +155,10 @@ say "same as fastest".
 }
 ```
 
-- `reported_areas`: centres of places on this route where people nearby reported feeling
-  uncomfortable recently (see [Recent reports](#recent-reports)). When it isn't empty, `reason`
-  ends with "People nearby reported feeling uncomfortable on part of this route recently." Areas
-  the trip starts, stops or ends in are never listed, since no route can go round them.
+- `reported_areas`: centres of places on this route where people nearby recently reported
+  problems (see [Recent reports](#recent-reports)). When it isn't empty, `reason` ends with
+  "People nearby recently reported problems on part of this route." Areas the trip starts,
+  stops or ends in are never listed, since no route can go round them.
 
 - `score` is the segment comfort score 0–1 (1 = most comfortable) used to colour the map.
 - `lit_fraction` is the share of the segment within `radius_m` (see `/layers/lighting`) of a mapped light pole.
@@ -289,8 +289,8 @@ A route's `help_places` lists the ones within `help_near_m` (`/config`) of it, i
 
 Send either `segment_id` (a street tapped on the map) or `location: {lat, lng}` (where the person
 is, for reporting while walking). A `location` is matched to the nearest street within 50 m, or
-422 if there's none; it is kept, rounded to about 10 m (4 decimal places), so the report still
-finds its street after the map data is rebuilt.
+422 if there's none; it is kept, rounded to about 10 m (4 decimal places), to group reports made
+near each other (see [Recent reports](#recent-reports)).
 
 → `201 { "ok": true, "id": "…", "segment_id": "123456-789012", "name": "King Street North" }`
 (the street the report was saved on; `name` is null for unnamed paths). Shared reports are never

@@ -43,7 +43,7 @@ from .store import FeatureStore, project_points
 
 KINDS = ("fastest", "balanced", "comfort")
 # Added to the reason line when a route passes somewhere people nearby reported recently (#57).
-RECENT_REPORT_REASON = "People nearby reported feeling uncomfortable on part of this route recently."
+RECENT_REPORT_REASON = "People nearby recently reported problems on part of this route."
 _LOCATION = LocationInfo("Waterloo", "Canada", "America/Toronto", CITY_LAT, CITY_LNG)
 
 

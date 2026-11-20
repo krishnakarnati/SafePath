@@ -4,7 +4,7 @@ import { haversineM } from './geo'
 import { currentPosition } from './geolocation'
 
 /** Added to a route's reason when it passes a recently reported place (same text as the backend's). */
-export const REPORTED_LINE = 'People nearby reported feeling uncomfortable on part of this route recently.'
+export const REPORTED_LINE = 'People nearby recently reported problems on part of this route.'
 
 /** A location less precise than this can't tell which street you're on, so you tap it instead. */
 export const REPORT_ACCURACY_M = 50
