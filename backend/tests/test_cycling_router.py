@@ -554,6 +554,34 @@ def test_fallback_considers_network_distance_within_small_extra_snap_budget():
     assert selected == starts[1]  # Do not trade arbitrarily distant snaps for short routes.
 
 
+@pytest.mark.parametrize('bad_endpoint', ['Destination', 'Origin'])
+def test_fallback_preserves_the_other_nearest_endpoint_and_reuses_search(bad_endpoint, monkeypatch):
+    detour = LineString([PLACES[1], (-80.55, 43.46), PLACES[2]])
+    r = router([(1, 2, {'geometry': detour}), (2, 4, {}), (5, 4, {}), (6, 3, {})])
+    good = [(r.node_index[1], 3), (r.node_index[5], 23)]
+    bad = [(r.node_index[6], 0), (r.node_index[4], 10)]
+    # The alternative at 23 m gives a much shorter network route, but only the
+    # other endpoint is disconnected. Keep the good 3 m snap in both directions.
+    monkeypatch.setattr(r, '_snap_candidates', lambda value, *, endpoint, max_snap_m:
+                        bad if endpoint == bad_endpoint else good)
+    original = cycling.csgraph.dijkstra
+    calls = []
+    def counted(*args, **kwargs):
+        calls.append(kwargs)
+        return original(*args, **kwargs)
+    monkeypatch.setattr(cycling.csgraph, 'dijkstra', counted)
+    origin, destination = (1, 6) if bad_endpoint == 'Destination' else (6, 1)
+    result = r.route(location(origin), location(destination))
+    unchanged = result['snapped_origin' if bad_endpoint == 'Destination' else 'snapped_destination']
+    changed = result['snapped_destination' if bad_endpoint == 'Destination' else 'snapped_origin']
+    assert unchanged['node_id'] == 1 and unchanged['distance_m'] == 3 and not unchanged['fallback_used']
+    assert changed['node_id'] == 4 and changed['fallback_used']
+    assert result['node_ids'] == ([1, 2, 4] if bad_endpoint == 'Destination' else [4, 2, 1])
+    assert len(calls) == 1 and calls[0]['return_predecessors']
+    assert r.route(location(origin), location(destination)) == result
+    assert len(calls) == 2  # Search results are request-local, not retained globally.
+
+
 def test_runtime_derivative_reuses_audit_and_preserves_exact_routes(tmp_path, monkeypatch):
     path, boundary = tmp_path / 'graph.graphml', tmp_path / 'cities.json'
     curve = LineString([PLACES[1], (-80.5395, 43.451), PLACES[2]])

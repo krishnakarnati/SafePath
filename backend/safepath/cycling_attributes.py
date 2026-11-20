@@ -1,7 +1,6 @@
 """Read-only road attributes beside (never inside) the distance-routing graph."""
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import re
@@ -9,6 +8,7 @@ import sqlite3
 from pathlib import Path
 
 from .config import PROCESSED_DIR
+from .cycling_runtime import digest
 
 OUTPUT = PROCESSED_DIR / 'cycling_traffic'
 OBSERVATIONS = OUTPUT / 'observations.json'
@@ -57,11 +57,6 @@ def traffic_value(raw):
         return value if math.isfinite(value) and value >= 0 else None
     except (TypeError, ValueError):
         return None
-
-
-def digest(path):
-    with Path(path).open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
 def cache_identity(router, observations_path):

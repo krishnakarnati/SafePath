@@ -361,7 +361,7 @@ class CyclingRouter:
                                    shape=(3 * n, 3 * n))
         return search_graph(matrix), origin_nodes, destination_nodes
 
-    def _select_snaps(self, starts, ends):
+    def _select_snaps(self, starts, ends, *, paths=None):
         search, origin_nodes, destination_nodes = self._endpoint_search(starts[0][0], ends[0][0])
         n = len(self.node_ids)
 
@@ -419,22 +419,33 @@ class CyclingRouter:
             if same_weak:
                 raise NoDirectedCyclingRoute('No candidate pair within max_snap_m has a cycling route in this direction.', details=details)
             raise DisconnectedCyclingNetwork('No candidate pair within max_snap_m connects through the cycling network.', details=details)
+        # Prefer changing just one endpoint whenever its other nearest endpoint
+        # participates in a reachable pair. Never move a good origin merely to
+        # shorten a destination fallback (or vice versa).
+        anchored = [pair for pair in feasible if pair[1] == starts[0] or pair[2] == ends[0]]
+        if anchored:
+            feasible = anchored
         feasible.sort(key=lambda pair: pair[0])
         best = feasible[0]
+        if best[1] == starts[0]:
+            feasible = [pair for pair in feasible if pair[1] == starts[0]]
+        if best[2] == ends[0]:
+            feasible = [pair for pair in feasible if pair[2] == ends[0]]
         # Preserve an already reachable nearest pair. For fallback only, compare
         # actual directed network costs among up to eight close alternatives.
         # A 25 m extra-snap budget prevents shortening a route by moving its ends
         # far along the road. SCC representatives bound work on dense fragments.
         if best[1] != starts[0] or best[2] != ends[0]:
-            distances = {}
+            paths = {} if paths is None else paths
             ranked = []
             for pair in feasible[:8]:
                 rank, a, b, source, target = pair
                 if rank[0] > best[0][0] + 25:
                     continue
-                if source not in distances:
-                    distances[source] = csgraph.dijkstra(search.csr, directed=True, indices=source)
-                total = float(distances[source][target]) + rank[0]
+                if source not in paths:
+                    paths[source] = csgraph.dijkstra(search.csr, directed=True, indices=source,
+                                                     return_predecessors=True)
+                total = float(paths[source][0][target]) + rank[0]
                 ranked.append(((total, rank), pair))
             best = min(ranked, key=lambda item: item[0])[1]
         _, start, end, source, target = best
@@ -445,13 +456,17 @@ class CyclingRouter:
         origin, destination = Coordinate.parse(origin), Coordinate.parse(destination)
         starts = self._snap_candidates(origin, endpoint='Origin', max_snap_m=max_snap_m)
         ends = self._snap_candidates(destination, endpoint='Destination', max_snap_m=max_snap_m)
-        selected_start, selected_end, search, source, target = self._select_snaps(starts, ends)
+        paths = {}
+        selected_start, selected_end, search, source, target = self._select_snaps(starts, ends, paths=paths)
         start, end = self._snap_record(selected_start, starts), self._snap_record(selected_end, ends)
         n = len(self.node_ids)
         if selected_start[0] == selected_end[0]:
             nodes, traversed = [selected_start[0]], []
         else:
-            distances, predecessors = csgraph.dijkstra(search.csr, directed=True, indices=source, return_predecessors=True)
+            selected_path = paths.get(source)
+            if selected_path is None:
+                selected_path = csgraph.dijkstra(search.csr, directed=True, indices=source, return_predecessors=True)
+            distances, predecessors = selected_path
             if not np.isfinite(distances[target]):
                 raise NoDirectedCyclingRoute('These nodes share a weak component, but no cycling route exists in this direction.',
                                              details=dict(snapped_origin=start, snapped_destination=end))

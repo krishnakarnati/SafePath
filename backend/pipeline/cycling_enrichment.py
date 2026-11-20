@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import sqlite3
 import unicodedata
 from collections import Counter, defaultdict
@@ -38,8 +39,6 @@ ABBREVIATIONS = dict(st='street', rd='road', ave='avenue', av='avenue', blvd='bo
 
 
 def names(raw):
-    import re
-
     values = raw if isinstance(raw, list) else [raw]
     result = set()
     for value in values:
@@ -84,16 +83,17 @@ class TrafficMatcher:
                   if road_class(edge.osm_tags.get('highway', edge.highway))['category'] in ROAD_CLASSES
                   and not elevated(edge.osm_tags)}
         self.graph_roads = list(unique.values())
+        self.graph_names = [names(edge.name) for edge in self.graph_roads]
         self.graph_lines = [network.transform(edge.geometry, network.TO_METRES) for edge in self.graph_roads]
         self.graph_tree = STRtree(self.graph_lines)
 
-    def parallel_competitor(self, edge, geometry, source_line):
+    def parallel_competitor(self, edge, geometry, source_line, edge_names):
         midpoint = geometry.interpolate(.5, normalized=True)
         a, b = geometry.interpolate(.25, normalized=True), geometry.interpolate(.75, normalized=True)
         dx, dy = b.x - a.x, b.y - a.y
         for index in self.graph_tree.query(geometry.buffer(10)):
             other, line = self.graph_roads[index], self.graph_lines[index]
-            if other.osm_way == edge.osm_way or not names(other.name) & names(edge.name):
+            if other.osm_way == edge.osm_way or not self.graph_names[index] & edge_names:
                 continue
             if line.distance(midpoint) > 8 or line.distance(source_line) > geometry.distance(source_line) + 1:
                 continue
@@ -106,12 +106,13 @@ class TrafficMatcher:
         return False
 
     def match(self, edge):
+        edge_names = names(edge.name)
         category = road_class(edge.osm_tags.get('highway', edge.highway))['category']
         empty = dict(status='unmatched', confidence=None, reason='no_name_and_geometry_match',
                      source_ids=[], rejected=[], candidates=0, observation=None)
         if category not in ROAD_CLASSES:
             return dict(empty, status='rejected', reason='separate_trail_or_non_motor_road')
-        if not names(edge.name):
+        if not edge_names:
             return dict(empty, reason='missing_osm_road_name')
         if elevated(edge.osm_tags):
             return dict(empty, status='rejected', reason='unverified_bridge_tunnel_or_level')
@@ -121,7 +122,7 @@ class TrafficMatcher:
         matches, rejected = defaultdict(list), []
         for index in self.tree.query(geometry.buffer(12)):
             o, line = self.observations[index], self.lines[index]
-            if not (names(edge.name) & self.names[index]) or not o['active']:
+            if not (edge_names & self.names[index]) or not o['active']:
                 continue
             if not class_compatible(category, o.get('road_class_raw')):
                 rejected.append(dict(id=o['id'], reason='classification_conflict'))
@@ -149,7 +150,7 @@ class TrafficMatcher:
             if position < 3 or line.length - position < 3:
                 rejected.append(dict(id=o['id'], reason='intersection_or_source_endpoint'))
                 continue
-            if self.parallel_competitor(edge, geometry, line):
+            if self.parallel_competitor(edge, geometry, line, edge_names):
                 rejected.append(dict(id=o['id'], reason='parallel_osm_road_competitor'))
                 continue
             semantics = o['directional_coverage']

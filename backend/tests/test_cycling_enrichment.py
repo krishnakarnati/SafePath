@@ -153,6 +153,22 @@ def test_parallel_osm_roads_compete_for_one_official_centreline():
     assert matcher.match(parallel)['observation'] is None
 
 
+def test_matching_normalizes_the_current_edge_name_once(monkeypatch):
+    edge = road()
+    parallel = replace(edge, identifier='parallel', source_segment='parallel', osm_way=999,
+                       geometry=LineString([(x, y + .00004) for x, y in edge.geometry.coords]))
+    matcher = enrichment.TrafficMatcher([observation(), observation(id='other:1', source_key='other')],
+                                       [edge, parallel])
+    original = enrichment.names
+    calls = []
+    def counted(raw):
+        calls.append(raw)
+        return original(raw)
+    monkeypatch.setattr(enrichment, 'names', counted)
+    assert matcher.match(edge)['observation'] is not None
+    assert calls == [edge.name]
+
+
 def test_unknown_measurement_method_is_not_reported_as_verified_measured_aadt():
     edge = road()
     match = enrichment.TrafficMatcher([observation(measurement_status='method_unknown')]).match(edge)
