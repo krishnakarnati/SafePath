@@ -31,8 +31,11 @@ interface DirectionsFieldsProps {
   menu?: ReactNode
 }
 
-const FIELD_INPUT = 'h-11 w-full bg-transparent px-2 text-[15px] text-fg placeholder:text-muted focus:outline-none'
-const fieldIcon = `${iconButton} h-11 w-9 rounded-xl`
+// A name that doesn't fit ends in an ellipsis until the field is focused. On phones the text runs up to the
+// pin button; the space around its icon keeps them apart.
+const FIELD_INPUT =
+  'h-11 w-full bg-transparent pl-2 text-base text-ellipsis text-fg placeholder:text-muted focus:outline-hidden md:pr-2'
+const fieldIcon = `${iconButton} rounded-xl`
 
 export function DirectionsFields(props: DirectionsFieldsProps) {
   const { stops, onChange, pickMode, onPickMode } = props
@@ -45,7 +48,8 @@ export function DirectionsFields(props: DirectionsFieldsProps) {
 
   return (
     <div>
-      <div className="flex items-center gap-1">
+      {/* Positioned, so it stays above the stop list that overlaps its bottom 4px: its buttons keep their whole height. */}
+      <div className="relative flex items-center gap-1">
         <button type="button" className={iconButton} onClick={props.onBack} aria-label="Back to search">
           <Icon name="back" size={20} />
         </button>
@@ -55,7 +59,9 @@ export function DirectionsFields(props: DirectionsFieldsProps) {
         </button>
         {props.menu}
       </div>
-      <ol className="no-scrollbar max-h-[40dvh] space-y-2 overflow-y-auto px-1 pb-1">
+      {/* Room on every side for the rows' focus rings, which the scroller clips, also when focus scrolls a row into
+          view. Pulled up into the header's bottom 4px, so the card doesn't grow. */}
+      <ol className="no-scrollbar -mt-1 max-h-[40dvh] scroll-py-1 space-y-2 overflow-y-auto overscroll-contain p-1">
         {stops.map((stop, index) => {
           const start = index === 0
           const name = start ? 'Start' : `Stop ${index}`
@@ -69,7 +75,7 @@ export function DirectionsFields(props: DirectionsFieldsProps) {
                   {mapsAvailable ? (
                     <PlaceSearch
                       label={name}
-                      placeholder={start ? 'Choose start' : 'Choose a stop'}
+                      placeholder={start ? 'Choose start' : 'Where to?'}
                       value={stop.place}
                       onChange={(v) => onChange(stop.id, v)}
                       biasCenter={props.biasCenter}
@@ -82,7 +88,8 @@ export function DirectionsFields(props: DirectionsFieldsProps) {
                   ) : (
                     <button
                       type="button"
-                      className="w-full text-left"
+                      // Its focus shows as the row's ring, as the search field's does with Maps.
+                      className="w-full text-left focus:outline-hidden"
                       onClick={() => props.onFocusStop(stop.id)}
                       onBlur={(e) => {
                         if (!(e.relatedTarget instanceof Element && e.relatedTarget.closest('[data-quick-picks]')))
@@ -90,11 +97,12 @@ export function DirectionsFields(props: DirectionsFieldsProps) {
                       }}
                       aria-label={`Select ${name.toLowerCase()} for quick picks`}
                     >
+                      {/* No pin button follows without Maps, so the field keeps its own right padding. */}
                       <PlaceSearchUnavailable
                         label={name}
                         value={stop.place}
-                        className={FIELD_INPUT}
-                        placeholder={props.focusStop === stop.id ? 'Pick a place below' : 'Choose a stop'}
+                        className={`${FIELD_INPUT} pr-2`}
+                        placeholder={props.focusStop === stop.id ? 'Pick one below' : start ? 'Choose start' : 'Where to?'}
                       />
                     </button>
                   )}
@@ -124,9 +132,11 @@ export function DirectionsFields(props: DirectionsFieldsProps) {
                   </button>
                 )}
               </div>
+              {/* 44px targets on phones, where the arrows sit side by side so the row stays one field tall, and with
+                  no gaps, so the field keeps what room is left. */}
               {!start && stops.length > 2 && (
-                <div className="ml-1 flex h-11 shrink-0 items-center gap-1">
-                  <div className="flex h-11 w-8 flex-col">
+                <div className="flex shrink-0 items-center md:ml-1 md:gap-1">
+                  <div className="flex h-11 w-22 md:w-8 md:flex-col">
                     <button
                       type="button"
                       className="flex min-h-0 flex-1 items-center justify-center rounded text-muted hover:bg-surface-2 disabled:opacity-30"
@@ -148,7 +158,7 @@ export function DirectionsFields(props: DirectionsFieldsProps) {
                   </div>
                   <button
                     type="button"
-                    className="inline-flex h-11 w-9 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-surface-2 hover:text-fg md:w-9"
                     onClick={() => props.onRemove(stop.id)}
                     aria-label={`Remove stop ${index}`}
                     title="Remove stop"

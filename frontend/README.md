@@ -29,6 +29,10 @@ still lets you use the planner panel (route cards, sliders, feedback) with quick
 | `VITE_API_URL`             | `http://localhost:8000` | SafePath FastAPI backend.                                                                                 |
 | `VITE_USE_MOCK`            | `false`                 | `true` serves every API call from `src/mocks/` — no backend needed.                                       |
 
+Production builds run on Render (see Deployment in [`../README.md`](../README.md)). There,
+[`deployEnv.ts`](deployEnv.ts) stops the build if the Maps key, a real Map ID or an `https://` API URL is
+missing, or mock mode is on. Local and CI builds aren't checked.
+
 ### Mock mode
 
 ```bash
@@ -80,7 +84,13 @@ stops is assumed. Your existing feature store works without a data rebuild.
   along the way (tap for live Google details), "Rate this route". Tap a coloured part of the route to
   report a problem there.
 - **Map**: Layers button (Streetlights, Open businesses, Police & hospitals), my location and zoom (bottom right). Open businesses: zoomed out, a magenta glow shows the streets with the most places open; up close, open places are storefront badges and closed or unknown-hours ones are small grey dots.
-- **⋯ menu**: theme, user study mode (`/#/study`, or `/study` with SPA fallback), About & data sources.
+- **⋯ menu**: theme, user study mode (`/#/study`, or `/study` with SPA fallback), Install SafePath (Chrome's
+  install prompt where it offers one, otherwise the steps; hidden in the installed app), About & data sources.
+
+The app is installable from the browser ([`public/manifest.webmanifest`](public/manifest.webmanifest)), with no
+service worker yet. The PNG icons in `public/icons/` and `public/apple-touch-icon.png` are `public/favicon.svg`
+rendered with headless Chrome; the maskable and Apple icons put the mark on a full-bleed #0f766e square (the
+maskable one at 80% size, so it stays inside the safe zone).
 
 ## Code map
 
@@ -96,7 +106,7 @@ src/
     map/              MapView, DeckOverlay (GoogleMapsOverlay), layer builders, controls, layers menu
     business/         business row and details panel (Places API (New))
     feedback/         rate-route and report-segment dialogs
-    menu/             ⋯ menu and About dialog
+    menu/             ⋯ menu, About dialog and install steps
     layout/           bottom sheet, panel card, logo
     ui/               dialog (bottom sheet on phones), popover, icons, button styles
   study/StudyPage.tsx user-study mode

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { isAbortError } from '../api/client'
 
 export interface FetchState<T> {
@@ -20,7 +20,8 @@ interface Settled<T> {
 /**
  * Runs `fetcher` whenever `key` changes (null = idle). Aborts the previous request, keeps the last
  * successful data while a new request is in flight (stale-while-revalidate), and ignores stale
- * responses. `loading`/`error` always describe the current key.
+ * responses. `loading`/`error` always describe the current key. A request that failed (say, while
+ * offline) runs again when the connection comes back.
  */
 export function useFetch<T>(key: string | null, fetcher: (signal: AbortSignal) => Promise<T>): FetchState<T> {
   const fetcherRef = useRef(fetcher)
@@ -49,6 +50,12 @@ export function useFetch<T>(key: string | null, fetcher: (signal: AbortSignal) =
 
   const reload = useCallback(() => setNonce((n) => n + 1), [])
   const current = token !== null && settled.token === token
+  const failed = current && settled.error !== null
+  useEffect(() => {
+    if (!failed) return
+    window.addEventListener('online', reload)
+    return () => window.removeEventListener('online', reload)
+  }, [failed, reload])
   return {
     data: settled.data,
     dataKey: settled.dataKey,
@@ -56,4 +63,22 @@ export function useFetch<T>(key: string | null, fetcher: (signal: AbortSignal) =
     loading: token !== null && !current,
     reload,
   }
+}
+
+function onConnectionChange(onChange: () => void) {
+  window.addEventListener('online', onChange)
+  window.addEventListener('offline', onChange)
+  return () => {
+    window.removeEventListener('online', onChange)
+    window.removeEventListener('offline', onChange)
+  }
+}
+
+/** False while the device is offline, following the window's online and offline events. */
+export function useOnline(): boolean {
+  return useSyncExternalStore(
+    onConnectionChange,
+    () => navigator.onLine,
+    () => true,
+  )
 }

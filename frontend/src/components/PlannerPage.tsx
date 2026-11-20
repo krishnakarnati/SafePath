@@ -1,5 +1,5 @@
 import type { Layer } from '@deck.gl/core'
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
 import { BuddyPanel } from './buddy/BuddyPanel'
 import type {
@@ -16,16 +16,18 @@ import type {
 } from '../api/types'
 import { useAccount } from '../hooks/useAccount'
 import { useAccountPreferences } from '../hooks/useAccountPreferences'
+import { useBackClose } from '../hooks/useBackClose'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
-import { useFetch } from '../hooks/useFetch'
+import { useFetch, useOnline } from '../hooks/useFetch'
 import { useIsDesktop } from '../hooks/useMediaQuery'
-import type { ThemeState } from '../hooks/useTheme'
+import { useMapBars, type ThemeState } from '../hooks/useTheme'
 import { BUSINESS_BADGE_ZOOM, splitBadges } from '../lib/businessMarkers'
 import { departureIso, type Departure } from '../lib/departure'
 import { formatLatLng } from '../lib/geo'
 import { useMapsAvailable } from '../lib/mapsAvailable'
-import { askedRoute, quotedList, tripFromAsk, type FoundPlaces } from '../lib/ask'
+import { askedRoute, tripFromAsk, unfilledNotice, type FoundPlaces } from '../lib/ask'
 import { storedHome, storeHome } from '../lib/home'
+import { getPosition, permissionState, type LocationError } from '../lib/location'
 import { voiceAvailable } from '../lib/recorder'
 import { MAX_TRIP_STOPS, type PlaceValue, type Preset, type TripStop } from '../lib/places'
 import { avoidancePolicy } from '../lib/avoidancePolicy'
@@ -84,13 +86,99 @@ const NO_BUSINESSES: Business[] = []
 const NO_KINDS: RouteKind[] = []
 const PANEL_W = 400
 const PANEL_GAP = 16
-// Desktop: the floating panel stops this far above the bottom edge, so the bottom-left map controls
-// (Satellite, Layers, key chips, attribution) can stay at the left edge without being covered.
+// Desktop: the side panels (directions, and Buddy Matching's md:bottom) stop this far above the map's bottom edge, which
+// is above an iPad's home indicator, so the bottom-left map controls (Satellite, Layers, key chips, attribution) can stay
+// at the left edge without being covered.
 const PANEL_BOTTOM_CLEARANCE = 92
+// Desktop: `px` below the top inset, which is an iPad's status bar where the page runs under it (0 elsewhere).
+const belowTopInset = (px: number) => `calc(${px}px + env(safe-area-inset-top))`
 
 function defaultWeights(cfg: ConfigResponse | null): Weights | null {
   if (!cfg) return null
   return Object.fromEntries(cfg.factors.map((f) => [f.key, f.default_weight])) as Weights
+}
+
+const ALL_MAP_BUTTONS = { zoom: true, satellite: true, location: true, sideBySide: false }
+
+/**
+ * Phone: which map buttons fit between the column under the card (account, Layers, then Satellite: 44px each, 8px apart,
+ * starting 8px below the card) and the stack 24px above the map's bottom edge (my location, then zoom: 145px, or 44px
+ * without zoom), with 8px between them. The least needed go first: zoom (pinch and double-tap still zoom), then Satellite
+ * (Layers gets its switch), then my location. Last, when account and Layers, one above the other, would end less than 8px
+ * above the map's edge (the peek sheet's top), Layers moves to the left of the account button, in one row.
+ */
+function phoneMapButtons(cardBottom: number, mapBottom: number): typeof ALL_MAP_BUTTONS {
+  // Room for the stack under a column of `rows` buttons.
+  const room = (rows: number) => mapBottom - 24 - (cardBottom + rows * 52 + 8)
+  // Nothing measured yet (no layout), so nothing to run into.
+  if (!mapBottom || room(3) >= 145) return ALL_MAP_BUTTONS
+  if (room(3) >= 44) return { zoom: false, satellite: true, location: true, sideBySide: false }
+  return { zoom: false, satellite: false, location: room(2) >= 44, sideBySide: cardBottom + 2 * 52 + 8 > mapBottom }
+}
+
+/**
+ * Runs a change at once, or, while a press is under way (a mouse's or a tap's), once it has had its click. Focus leaves a
+ * field as the press starts and the click comes as it ends: a change of layout in between would move what's under the
+ * pointer, and the click would land on something else. At the click, the changes can still bring something new under
+ * the pointer, like the menu of a button they moved: the second tap of a double tap, there and straight after, was
+ * aimed before that, so it does nothing.
+ */
+function useAfterPress(): (change: () => void) => void {
+  const pressing = useRef(false)
+  const waiting = useRef<(() => void)[]>([])
+  useEffect(() => {
+    // The last click that had changes waiting, and where what it landed on was before they ran.
+    let last: { target: Element; box: DOMRect; x: number; y: number; at: number } | null = null
+    // This press comes straight after that click, at the same spot, and what that landed on has moved since.
+    let stale = false
+    const down = (e: MouseEvent) => {
+      pressing.current = true
+      stale = false
+      if (last && e.timeStamp - last.at < 500 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 24) {
+        const box = last.target.getBoundingClientRect()
+        stale = box.top !== last.box.top || box.left !== last.box.left
+      }
+      // Focus stays where it is.
+      if (stale) e.preventDefault()
+    }
+    const done = () => {
+      pressing.current = false
+      for (const change of waiting.current.splice(0)) change()
+    }
+    const click = (e: MouseEvent) => {
+      if (stale) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+      } else {
+        last =
+          waiting.current.length && e.target instanceof Element
+            ? { target: e.target, box: e.target.getBoundingClientRect(), x: e.clientX, y: e.clientY, at: e.timeStamp }
+            : null
+      }
+      stale = false
+      done()
+    }
+    // A press that ends without a click: let go off the window, a drag (it ends in a dragend, with no mouseup) or a
+    // context menu (on a Mac, the menu takes the mouseup). A click would have come in the same task as the mouseup.
+    const ends = ['mouseup', 'dragend', 'contextmenu']
+    const up = () =>
+      window.setTimeout(() => {
+        stale = false
+        done()
+      })
+    document.addEventListener('mousedown', down, true)
+    document.addEventListener('click', click, true)
+    for (const type of ends) document.addEventListener(type, up, true)
+    return () => {
+      document.removeEventListener('mousedown', down, true)
+      document.removeEventListener('click', click, true)
+      for (const type of ends) document.removeEventListener(type, up, true)
+    }
+  }, [])
+  return useCallback((change: () => void) => {
+    if (pressing.current) waiting.current.push(change)
+    else change()
+  }, [])
 }
 
 const presetPlace = (p: Preset): PlaceValue => ({ position: p.position, label: p.label, source: 'preset' })
@@ -102,21 +190,34 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const vh = useViewportHeight()
   const config = useFetch('config', (signal) => api.getConfig({ signal }))
   const cfg = config.data
+  const online = useOnline()
   const avoidPolicy = avoidancePolicy(cfg?.avoidance)
   const [panTarget, setPanTarget] = useState<{ key: string; position: LatLng } | null>(null)
   const phoneCard = useRef<HTMLDivElement>(null)
+  const phoneMap = useRef<HTMLDivElement>(null)
   const [phoneCardBottom, setPhoneCardBottom] = useState(0)
+  const [phoneMapBottom, setPhoneMapBottom] = useState(0)
   useLayoutEffect(() => {
-    if (desktop || !phoneCard.current) return
+    if (desktop || !phoneCard.current || !phoneMap.current) return
     const element = phoneCard.current
-    const measure = () => setPhoneCardBottom(element.getBoundingClientRect().bottom)
+    const mapBox = phoneMap.current
+    const measure = () => {
+      setPhoneCardBottom(element.getBoundingClientRect().bottom)
+      setPhoneMapBottom(mapBox.getBoundingClientRect().bottom)
+    }
     const observer = new ResizeObserver(measure)
     observer.observe(element)
+    observer.observe(mapBox)
     window.addEventListener('resize', measure)
+    // Chrome on Android moves a tap on the card's empty space onto the nearest thing it treats as tappable, like the
+    // sheet's handle just below. A click listener of its own makes the card count, so the tap stays on the card.
+    const noop = () => {}
+    element.addEventListener('click', noop)
     measure()
     return () => {
       observer.disconnect()
       window.removeEventListener('resize', measure)
+      element.removeEventListener('click', noop)
     }
   }, [desktop])
 
@@ -136,6 +237,13 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     setPanTarget(place ? { key: uuid(), position: place.position } : null)
   }, [])
   const [focusStop, setFocusStop] = useState<string | null>(null)
+  // A quick pick in the card has focus (from the keyboard): the row stays until focus leaves it, so a pick that fills the
+  // last stop doesn't take the focused chip away and drop focus to the page.
+  const [pickFocused, setPickFocused] = useState(false)
+  // The stop a focused chip filled. With none left empty, the next chip corrects it, as it would a focused field.
+  const [pickedStop, setPickedStop] = useState<string | null>(null)
+  // The quick picks go when focus leaves, but not in the middle of the press that took it.
+  const afterPress = useAfterPress()
   const [directionsOpen, setDirectionsOpen] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [focusStart, setFocusStart] = useState(false)
@@ -171,6 +279,21 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const [locating, setLocating] = useState(false)
   const [locateError, setLocateError] = useState<string | null>(null)
   const [userPosition, setUserPosition] = useState<LatLng | null>(null)
+  // What the map's location button couldn't do. The notice has no close button, so it goes after a few seconds.
+  const [mapLocateError, setMapLocateError] = useState<string | null>(null)
+  useEffect(() => {
+    if (!mapLocateError) return
+    const timer = window.setTimeout(() => setMapLocateError(null), 6000)
+    return () => window.clearTimeout(timer)
+  }, [mapLocateError])
+  // The map's data credit takes room a phone's map needs. OpenStreetMap's attribution guidelines let it fold away after
+  // five seconds, as long as the licences stay easy to find: About & data sources lists them.
+  const [creditShown, setCreditShown] = useState(true)
+  useEffect(() => {
+    if (desktop) return
+    const timer = window.setTimeout(() => setCreditShown(false), 5000)
+    return () => window.clearTimeout(timer)
+  }, [desktop])
 
   // --- UI state ---
   const [layersVis, setLayersVis] = useState<LayerVisibility>({ lighting: false, businesses: false, help: false })
@@ -179,6 +302,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     setMapType(next)
     storeMapType(next)
   }, [])
+  useMapBars(mapsAvailable ? mapType : null)
   const [heatmap, setHeatmap] = useState(storedHeatmap)
   const changeHeatmap = useCallback((on: boolean) => {
     setHeatmap(on)
@@ -217,6 +341,12 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     setBusiness(null)
     setSegment(null)
     setRateOpen(false)
+  }
+  // The location message under the start goes once a start is chosen some other way (typed, a quick pick, the map).
+  const [prevOrigin, setPrevOrigin] = useState(origin)
+  if (origin !== prevOrigin) {
+    setPrevOrigin(origin)
+    if (origin) setLocateError(null)
   }
 
   const defaults = defaultWeights(cfg)
@@ -283,41 +413,31 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   // --- Places & location ---
   const locateAsOrigin = useCallback(() => {
     setFocusStop(null)
-    if (!('geolocation' in navigator)) {
-      setLocateError('Location is not available in this browser.')
-      return
-    }
     setLocating(true)
     setLocateError(null)
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
+    void getPosition().then(
+      (p) => {
         setLocating(false)
-        const p = { lat: pos.coords.latitude, lng: pos.coords.longitude }
         setUserPosition(p)
         setOrigin({ position: p, label: 'Your location', source: 'gps' })
         setFocusStart(false)
         setFocusStop(null)
       },
-      (err) => {
+      (err: LocationError) => {
         setLocating(false)
         setFocusStart(true)
-        setLocateError(err.code === err.PERMISSION_DENIED ? 'Location permission was denied.' : "Couldn't get your location.")
+        setLocateError(
+          err.denied
+            ? 'Location is off for SafePath. Turn it on in your settings, or type a start address.'
+            : "Couldn't get your location.",
+        )
       },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 },
     )
   }, [setOrigin])
 
   /** Start defaults to "Your location" when permission is already granted; otherwise ask for a start. */
   const ensureOrigin = useCallback(() => {
-    const perms = navigator.permissions
-    if (!perms?.query) {
-      setFocusStart(true)
-      return
-    }
-    perms
-      .query({ name: 'geolocation' })
-      .then((s) => (s.state === 'granted' ? locateAsOrigin() : setFocusStart(true)))
-      .catch(() => setFocusStart(true))
+    void permissionState().then((state) => (state === 'granted' ? locateAsOrigin() : setFocusStart(true)))
   }, [locateAsOrigin])
 
   const openDirectionsTo = useCallback(
@@ -336,12 +456,15 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     setPickMode(null)
   }, [])
 
+  // What a quick pick in directions fills: the focused field, else the first empty stop, else the one a focused chip just
+  // filled.
+  const pickTarget = quickPickTarget(stops, focusStop) ?? stops.find((s) => s.id === pickedStop)
   /** Quick picks in directions fill whichever field is still empty. */
   const pickPreset = (p: Preset) => {
     if (!directionsOpen) openDirectionsTo(presetPlace(p))
-    else {
-      const target = quickPickTarget(stops, focusStop)
-      if (target) setField(target.id, presetPlace(p))
+    else if (pickTarget) {
+      setField(pickTarget.id, presetPlace(p))
+      if (pickFocused) setPickedStop(pickTarget.id)
     }
   }
 
@@ -356,11 +479,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     setStops(next.stops)
     if (answer.departure) setDeparture(answer.departure)
     setTripChanges((prev) => ({ ...prev, ...answer.weights }))
-    setAskNotice(
-      next.missing.length
-        ? `Couldn’t find ${quotedList(next.missing)} on the map. Choose ${next.missing.length > 1 ? 'them' : 'it'} above.`
-        : null,
-    )
+    setAskNotice(unfilledNotice(next.missing, next.unclear))
     setDirectionsOpen(true)
     setSheetSnap('peek')
     setPanTarget(null)
@@ -381,12 +500,21 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       { id: 'end', place: null },
     ])
     setFocusStop(null)
+    setPickFocused(false)
+    setPickedStop(null)
     setPanTarget(null)
     setPickMode(null)
     setBusiness(null)
     setFocusStart(false)
     setLocateError(null)
   }
+
+  // Back closes whatever opened last; on the plain map it leaves SafePath as usual.
+  useBackClose(directionsOpen, back)
+  // A peek sheet shows the route summary instead of the details, so Back doesn't stop at them there.
+  useBackClose(detailsOpen && (desktop || sheetSnap !== 'peek'), () => setDetailsOpen(false))
+  useBackClose(pickMode !== null, () => setPickMode(null))
+  useBackClose(business !== null, () => setBusiness(null))
 
   const handleMapClick = useCallback(
     (p: LatLng) => {
@@ -531,7 +659,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       stops={stops}
       focusStop={focusStop}
       onFocusStop={setFocusStop}
-      onBlurStop={(id) => setFocusStop((active) => (active === id ? null : active))}
+      onBlurStop={(id) => afterPress(() => setFocusStop((active) => (active === id ? null : active)))}
       onAdd={() => {
         if (stops.length >= MAX_TRIP_STOPS) return
         const id = uuid()
@@ -569,12 +697,21 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     />
   )
   const missingPicks =
-    focusStop || stops.some((s) => !s.place) ? (
+    focusStop || pickFocused || stops.some((s) => !s.place) ? (
       <div className="pt-2 pl-12">
         <QuickPicks
           onPick={pickPreset}
-          onBlur={() => setFocusStop(null)}
-          label={quickPickTarget(stops, focusStop)?.id === stops[0].id ? 'Popular starting points' : 'Popular destinations'}
+          onFocus={() => setPickFocused(true)}
+          // focusStop goes now, so a field taking focus from the row sets it right after; pickFocused holds the row until
+          // the press is over.
+          onBlur={() => {
+            setFocusStop(null)
+            afterPress(() => {
+              setPickFocused(false)
+              setPickedStop(null)
+            })
+          }}
+          label={pickTarget?.id === stops[0].id ? 'Popular starting points' : 'Popular destinations'}
         />
       </div>
     ) : null
@@ -689,17 +826,26 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   // --- Map & overlays ---
   const sheetVisible = !desktop && directionsOpen
   const peekPx = snapHeight('peek', vh)
-  const mapBottomInset = sheetVisible ? peekPx : 0
+  // The map's view ends at the phone sheet's peek, or with no sheet above the home indicator (iPhone and iPad), so the
+  // controls anchored to the view's bottom edge stay clear of it. With no sheet the map itself runs on under the home
+  // indicator (MapView underHomeIndicator), so no strip of page shows below it; with the sheet up it ends at the peek,
+  // and Google's logo and links sit right above the sheet.
+  const mapBottomInset = sheetVisible ? peekPx : 'env(safe-area-inset-bottom)'
   // Phone: things anchored to the map's bottom edge float above the sheet when it's taller than peek.
   const aboveSheet = sheetVisible ? Math.max(0, sheetPx - peekPx) : 0
   const leftInset = desktop && directionsOpen ? PANEL_W + PANEL_GAP * 2 : PANEL_GAP
+  // A full sheet covers the notices over the map, so the offline one shows in the sheet instead.
+  const offlineInSheet = sheetVisible && sheetSnap === 'full'
+  // From where the card and the map end, which no button moves, so it can't flip back and forth. The map ends at the
+  // sheet's peek whatever the sheet's height, so dragging the sheet doesn't change it either.
+  const mapButtons = desktop ? ALL_MAP_BUTTONS : phoneMapButtons(phoneCardBottom, phoneMapBottom)
 
   const pickNotice = pickMode && (
     <MapNotice>
       <Icon name="pin" size={16} />
       Tap the map to set{' '}
       {stops.findIndex((s) => s.id === pickMode) === 0 ? 'the start' : `stop ${stops.findIndex((s) => s.id === pickMode)}`}
-      <button type="button" className="ml-1 min-h-9 px-1 font-semibold text-accent-strong" onClick={() => setPickMode(null)}>
+      <button type="button" className="ml-1 min-h-11 px-1 font-semibold text-accent-strong" onClick={() => setPickMode(null)}>
         Cancel
       </button>
     </MapNotice>
@@ -714,6 +860,16 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       <Icon name="alert" size={16} /> Police & hospitals unavailable
     </MapNotice>
   )
+  const offlineNotice = !online && (
+    <MapNotice tone="warn">
+      <Icon name="alert" size={16} /> You're offline. Routes and search need a connection.
+    </MapNotice>
+  )
+  const mapLocateNotice = mapLocateError && (
+    <MapNotice tone="warn">
+      <Icon name="alert" size={16} /> {mapLocateError}
+    </MapNotice>
+  )
 
   const layersMenu = (
     <LayersMenu
@@ -721,6 +877,9 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       onChange={changeLayers}
       heatmap={heatmap}
       onHeatmapChange={changeHeatmap}
+      // With no room for the Satellite button, its switch is in here instead.
+      mapType={mapType}
+      onMapTypeChange={mapButtons.satellite ? undefined : changeMapType}
       placement={desktop ? 'top-start' : 'bottom-end'}
       loading={{ lighting: lighting.loading, businesses: businessesLayerData.loading, help: helpLayerData.loading }}
     />
@@ -759,25 +918,37 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
             theme={overlayTheme}
           />
         </div>
-        {/* Desktop: clear Google's logo in the corner. */}
-        <div style={{ paddingLeft: desktop ? 70 : 0, marginBottom: desktop ? 0 : 22 }}>
-          <Attribution items={attribution} />
+        {/* Desktop: beside Google's logo in the corner. Phone: just above it and lined up with it, wherever index.css
+            moves it (.map-under-home-indicator); the margin also keeps the key chips clear of it once the credit has
+            folded away. */}
+        <div
+          style={{
+            paddingLeft: desktop
+              ? 'calc(70px + var(--google-row-side, 0px))'
+              : 'max(0px, calc(var(--google-row-side, 0px) - 8px))',
+            marginBottom: desktop ? 0 : 'calc(22px - var(--google-row-drop, 0px))',
+          }}
+        >
+          {(desktop || creditShown) && <Attribution items={attribution} />}
         </div>
       </div>
-      {/* Bottom-right: my location + zoom */}
-      {!(sheetVisible && sheetSnap === 'full') && (
+      {/* Bottom-right: my location + zoom. Hidden above a half or full phone sheet, where they'd end up under the card, on
+          a phone with no room for them under the buttons below the card, and on desktop under an open Buddy Matching. */}
+      {mapButtons.location && !(sheetVisible && sheetSnap !== 'peek') && !(desktop && buddyOpen) && (
         <div
           className="pointer-events-none absolute right-3 transition-[bottom] duration-200 md:right-4"
           style={{ bottom: (desktop ? 28 : 24) + aboveSheet }}
         >
-          <MapControls onLocated={setUserPosition} />
+          <MapControls onLocated={setUserPosition} onError={setMapLocateError} showZoom={mapButtons.zoom} />
         </div>
       )}
-      {desktop && (pickNotice || lightingNotice || helpNotice) && (
+      {desktop && (offlineNotice || mapLocateNotice || pickNotice || lightingNotice || helpNotice) && (
         <div
-          className="pointer-events-none absolute top-4 flex flex-col items-center gap-2"
+          className="pointer-events-none absolute top-[calc(1rem+env(safe-area-inset-top))] flex flex-col items-center gap-2"
           style={{ left: leftInset, right: 72 }}
         >
+          {offlineNotice}
+          {mapLocateNotice}
           {pickNotice}
           {lightingNotice}
           {helpNotice}
@@ -785,9 +956,14 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       )}
       {desktop && business && (
         <div
-          className="pointer-events-none absolute w-[360px]"
-          // In idle the quick-pick chips occupy the top row next to the search pill.
-          style={{ left: directionsOpen ? leftInset : PANEL_GAP, top: directionsOpen ? PANEL_GAP : PANEL_GAP + 60 }}
+          className="pointer-events-none absolute"
+          // In idle the quick-pick chips occupy the top row next to the search pill. Next to the directions panel, it's
+          // narrower where it would reach the account button (2.75rem wide, PANEL_GAP from the edge): an iPad in portrait.
+          style={{
+            left: directionsOpen ? leftInset : PANEL_GAP,
+            top: belowTopInset(directionsOpen ? PANEL_GAP : PANEL_GAP + 60),
+            width: `min(360px, calc(100% - ${leftInset + PANEL_GAP * 2}px - 2.75rem))`,
+          }}
         >
           <BusinessPanel business={business} onClose={() => setBusiness(null)} timeLabel={timeLabel} />
         </div>
@@ -820,6 +996,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       panTo={panTo}
       onZoomChange={setMapZoom}
       userPosition={userPosition}
+      underHomeIndicator={!sheetVisible}
+      keyboardShortcuts={desktop}
     >
       {mapOverlays}
     </MapView>
@@ -903,6 +1081,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
             onHome={setHome}
             center={cfg.center}
             bounds={cfg.bounds}
+            start={stops[0].place?.position ?? null}
+            lastPosition={userPosition}
             onApply={applyAsk}
           />
           <HomeDialog
@@ -931,10 +1111,17 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   if (desktop) {
     return (
       <div className="relative h-dvh w-full overflow-hidden bg-bg">
-        <div className="absolute inset-0">{map}</div>
+        <div className="absolute inset-x-0 top-0" style={{ bottom: mapBottomInset }}>
+          {map}
+        </div>
         <div
           className="pointer-events-none absolute flex flex-col gap-3"
-          style={{ left: PANEL_GAP, top: PANEL_GAP, bottom: PANEL_BOTTOM_CLEARANCE, width: PANEL_W }}
+          style={{
+            left: PANEL_GAP,
+            top: belowTopInset(PANEL_GAP),
+            bottom: `calc(${PANEL_BOTTOM_CLEARANCE}px + env(safe-area-inset-bottom))`,
+            width: PANEL_W,
+          }}
         >
           {!directionsOpen ? (
             <>
@@ -953,14 +1140,17 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
               )}
             </>
           ) : (
-            <PanelCard className="flex max-h-full min-h-0 flex-col">
+            <PanelCard
+              // On a short screen (a phone on its side) the whole card scrolls, so the fields don't squeeze the routes away.
+              className="flex max-h-full min-h-0 flex-col [@media(max-height:500px)]:overflow-y-auto"
+            >
               <div className="border-b border-line px-3 pt-3 pb-2">
                 {fields}
                 {missingPicks}
                 <div className="mt-1">{tripOptions}</div>
                 {tripChangeChips}
               </div>
-              <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-4">
+              <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 [@media(max-height:500px)]:flex-none [@media(max-height:500px)]:overflow-visible">
                 {askNoticeLine}
                 {routeBody}
               </div>
@@ -970,13 +1160,16 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         {!directionsOpen && (
           <div
             className="pointer-events-none absolute flex h-12 items-center"
-            style={{ left: PANEL_W + PANEL_GAP * 2, right: PANEL_GAP + 56, top: PANEL_GAP }}
+            style={{ left: PANEL_W + PANEL_GAP * 2, right: PANEL_GAP + 56, top: belowTopInset(PANEL_GAP) }}
           >
             <QuickPicks onPick={pickPreset} />
           </div>
         )}
         {/* Top-right: account (profile picture, or a grey icon to sign in). */}
-        <div className="pointer-events-none absolute flex h-12 items-center" style={{ right: PANEL_GAP, top: PANEL_GAP }}>
+        <div
+          className="pointer-events-none absolute flex h-12 items-center"
+          style={{ right: PANEL_GAP, top: belowTopInset(PANEL_GAP) }}
+        >
           {accountMenu}
         </div>
         {dialogs}
@@ -986,11 +1179,12 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
 
   return (
     <div className="relative h-dvh w-full overflow-hidden bg-bg">
-      <div className="absolute inset-x-0 top-0" style={{ bottom: mapBottomInset }}>
+      <div ref={phoneMap} className="absolute inset-x-0 top-0" style={{ bottom: mapBottomInset }}>
         {map}
       </div>
-      {/* Top: search pill (idle) or the From/To card (directions) */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 space-y-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
+      {/* Top: search pill (idle) or the From/To card (directions). No z-index: the sheet comes later, so it still covers
+          this, and an open menu's panel and cover (z-40) can show above the sheet and the business panel. */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 space-y-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
         <div ref={phoneCard} className="space-y-2">
           {!directionsOpen ? (
             <>
@@ -1012,15 +1206,27 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           )}
         </div>
         <div className="flex items-start justify-between gap-2">
-          <div className="flex min-w-0 flex-col items-start gap-2">
+          {/* Side by side, the notices are 52px narrower and can wrap to three lines: tighter lines keep them above the
+              sheet. */}
+          <div className={`flex min-w-0 flex-col items-start gap-2 ${mapButtons.sideBySide ? 'leading-tight' : ''}`}>
+            {!offlineInSheet && offlineNotice}
+            {mapLocateNotice}
             {pickNotice}
             {lightingNotice}
             {helpNotice}
           </div>
-          <div className="flex flex-col items-end gap-2">
+          {/* Side by side, the menus' panels are placed against the row instead of their own buttons, so they open from its
+              right end as they would from the column, and Layers' fits a 320px screen too. */}
+          <div
+            className={
+              mapButtons.sideBySide
+                ? 'relative flex flex-row-reverse items-start gap-2 [&>div]:static'
+                : 'flex flex-col items-end gap-2'
+            }
+          >
             {accountMenu}
             {mapsAvailable && layersMenu}
-            {mapsAvailable && mapTypeToggle}
+            {mapsAvailable && mapButtons.satellite && mapTypeToggle}
           </div>
         </div>
         {!directionsOpen && config.error && (
@@ -1031,6 +1237,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       </div>
       {sheetVisible && (
         <BottomSheet snap={sheetSnap} onSnapChange={setSheetSnap} peek={peek} onHeightChange={setSheetPx} label="Route options">
+          {offlineInSheet && offlineNotice && <div className="pb-2">{offlineNotice}</div>}
           <div className="pb-1">
             {tripOptions}
             {tripChangeChips}
@@ -1042,7 +1249,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         </BottomSheet>
       )}
       {business && (
-        <div className="pointer-events-none fixed inset-x-2 bottom-2 z-30 flex justify-center">
+        <div className="pointer-events-none fixed inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-30 flex justify-center">
           <BusinessPanel business={business} onClose={() => setBusiness(null)} timeLabel={timeLabel} />
         </div>
       )}

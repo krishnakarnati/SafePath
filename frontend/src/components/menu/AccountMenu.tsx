@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import type { Account, AccountUser } from '../../hooks/useAccount'
 import type { SyncStatus } from '../../hooks/useAccountPreferences'
 import { menuItem } from '../ui/buttons'
@@ -84,6 +84,7 @@ export function AccountMenu({
   onHome?: () => void
   homeSet?: boolean
 }) {
+  const errorId = useId()
   if (!account.available && !onBuddy && !onHome) return null
   const user = account.ready ? account.user : null
   const label = user ? `Account: ${user.name ?? user.email ?? 'signed in'}` : 'Sign in'
@@ -149,12 +150,17 @@ export function AccountMenu({
               onClick={account.signIn}
               disabled={!account.available || !account.ready}
               aria-busy={!account.ready}
-              aria-label={account.error ? `Sign in with Google. ${account.error}` : undefined}
-              title={account.error ?? (!account.available ? 'Google sign-in is not configured on this installation.' : undefined)}
+              aria-describedby={account.error ? errorId : undefined}
+              title={!account.available ? "Google sign-in isn't available here." : undefined}
             >
               <GoogleMark />
               Sign in with Google
             </button>
+            {account.error && (
+              <p id={errorId} role="alert" className="px-3 pb-1 text-[13px] text-danger">
+                {account.error}
+              </p>
+            )}
             {(buddyItem || homeItem) && (
               <div className="border-t border-line pt-1">
                 {buddyItem}

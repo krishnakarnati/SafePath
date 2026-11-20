@@ -135,7 +135,9 @@ export function AvoidPlacesDialog({
               />
             </label>
             <details open={maps ? undefined : true}>
-              <summary className="cursor-pointer text-sm text-accent-strong">Enter coordinates</summary>
+              <summary className="cursor-pointer py-3 text-sm text-accent-strong focus-visible:rounded-xl">
+                Enter coordinates
+              </summary>
               <div className="mt-2 grid grid-cols-2 gap-2">
                 <label className="text-sm">
                   Latitude

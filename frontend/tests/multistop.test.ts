@@ -81,7 +81,13 @@ test('mock round trips support repeated stops and reject invalid requests', () =
 })
 
 test('directions render numbered, accessible editing controls and the stop limit', async () => {
-  const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' })
+  const server = await createServer({
+    // A cache of its own (test files run side by side) and no dependency scan, so the dev server's cache is left alone.
+    cacheDir: 'node_modules/.vite-test/multistop',
+    optimizeDeps: { noDiscovery: true, include: [] },
+    server: { middlewareMode: true },
+    appType: 'custom',
+  })
   try {
     const { DirectionsFields } = await server.ssrLoadModule('/src/components/directions/DirectionsFields.tsx')
     const noop = () => {}
@@ -110,6 +116,45 @@ test('directions render numbered, accessible editing controls and the stop limit
     assert.match(html, /aria-label="Move stop 2 up"/)
     assert.match(html, /aria-label="Reverse trip"/)
     assert.doesNotMatch(html, /aria-label="Remove stop 0"/)
+    const rows = new JSDOM(html)
+    try {
+      // On phones the 44px arrows sit side by side, so a row with them stays one field tall and the card doesn't grow.
+      const arrows = rows.window.document.querySelector('[aria-label="Move stop 2 up"]')!.parentElement!
+      assert.deepEqual(
+        [...arrows.classList].filter((c) => !c.startsWith('md:')),
+        ['flex', 'h-11', 'w-22'],
+      )
+      // Nor is there a gap or margin around them there, so the stop's field keeps what room is left.
+      assert.deepEqual(
+        [...arrows.parentElement!.classList].filter((c) => !c.startsWith('md:')),
+        ['flex', 'shrink-0', 'items-center'],
+      )
+      // The list keeps room for its rows' focus rings inside the scroller, also when focus scrolls a row into view.
+      assert.deepEqual(
+        [...rows.window.document.querySelector('ol')!.classList].filter((c) => /^(scroll-)?p[xy]?-/.test(c)),
+        ['scroll-py-1', 'p-1'],
+      )
+    } finally {
+      rows.window.close()
+    }
+    // Without Maps an empty start asks for the start, an empty stop where to, and the row taking a quick pick says so.
+    const empty = new JSDOM(
+      renderToStaticMarkup(
+        React.createElement(DirectionsFields, {
+          ...props,
+          stops: ['start', 'one', 'two'].map((id) => ({ id, place: null })),
+          focusStop: 'two',
+        }),
+      ),
+    )
+    try {
+      assert.deepEqual(
+        [...empty.window.document.querySelectorAll('li [aria-disabled="true"]')].map((f) => f.textContent),
+        ['Choose start', 'Where to?', 'Pick one below'],
+      )
+    } finally {
+      empty.window.close()
+    }
     const full = renderToStaticMarkup(
       React.createElement(DirectionsFields, { ...props, stops: Array.from({ length: 7 }, (_, i) => makeStop(String(i))) }),
     )

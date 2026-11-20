@@ -51,10 +51,11 @@ async function request<T>(path: string, body?: unknown, signal?: AbortSignal): P
     })
   } catch (error) {
     if (signal?.aborted) throw error
-    throw new Error('Buddy Matching needs the SafePath backend and its routing data. Start the backend, then retry.')
+    console.warn(`[SafePath] Buddy Matching needs the API at ${env.apiUrl} running with its routing data`, error)
+    throw new Error("Can't reach Buddy Matching right now. Check your connection and try again.")
   }
   const data = await response.json().catch(() => {
-    throw new Error('The Buddy Matching server could not complete this request. Please try again.')
+    throw new Error("Buddy Matching couldn't finish this request. Please try again.")
   })
   if (!response.ok)
     throw new Error(

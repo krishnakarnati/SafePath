@@ -1,6 +1,6 @@
 import type { LayersList } from '@deck.gl/core'
 import { AdvancedMarker, ColorScheme, Map, useMap, type MapMouseEvent } from '@vis.gl/react-google-maps'
-import { useCallback, useEffect, useRef, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, type ReactNode, type RefObject } from 'react'
 import type { LatLng, LngLat } from '../../api/types'
 import { env } from '../../lib/env'
 import { boundsOf } from '../../lib/geo'
@@ -30,6 +30,13 @@ interface MapViewProps {
   fitPadding?: google.maps.Padding
   /** "My location" dot. */
   userPosition?: LatLng | null
+  /**
+   * The map runs on below this view by the home indicator's height (iPhone and iPad), so it reaches the screen's
+   * bottom edge. The children stay in the view; Google's logo and links move just clear of the rounded corners.
+   */
+  underHomeIndicator?: boolean
+  /** Google's keyboard shortcuts, and their link next to Google's logo. Phones have no keyboard to use them with. */
+  keyboardShortcuts?: boolean
   children?: ReactNode
 }
 
@@ -76,10 +83,12 @@ function FitBounds({
   fitKey,
   points,
   padding,
+  view,
 }: {
   fitKey: string | null | undefined
   points: LngLat[] | undefined
   padding: google.maps.Padding | undefined
+  view: RefObject<HTMLDivElement | null>
 }) {
   const map = useMap()
   const pointsRef = useRef(points)
@@ -92,8 +101,13 @@ function FitBounds({
     if (!map || !fitKey) return
     const b = boundsOf(pointsRef.current ?? [])
     if (!b) return
-    map.fitBounds(b, paddingRef.current ?? { top: 72, bottom: 56, left: 48, right: 48 })
-  }, [map, fitKey])
+    const pad = paddingRef.current ?? { top: 72, bottom: 56, left: 48, right: 48 }
+    // A map that runs on under the home indicator fits within the view.
+    const below = view.current
+      ? Math.max(0, map.getDiv().getBoundingClientRect().bottom - view.current.getBoundingClientRect().bottom)
+      : 0
+    map.fitBounds(b, { ...pad, bottom: (pad.bottom ?? 0) + below })
+  }, [map, fitKey, view])
   return null
 }
 
@@ -118,6 +132,25 @@ function Endpoint({ position, kind }: { position: LatLng; kind: 'origin' | 'dest
   )
 }
 
+/** Shown when the map fails. What to check goes to the console, not on screen. */
+function MapFailed({ onRetry }: { onRetry: () => void }) {
+  useEffect(() => {
+    console.warn(
+      "[SafePath] The map couldn't load. Check VITE_GOOGLE_MAPS_API_KEY, VITE_GOOGLE_MAP_ID and that the Maps JavaScript API is enabled for the key.",
+    )
+  }, [])
+  return (
+    <div className="flex h-full items-center justify-center bg-surface-2 p-6 text-center text-sm text-muted">
+      <div className="max-w-xs space-y-2">
+        <p className="font-medium text-fg">The map couldn't load.</p>
+        <button type="button" className="font-semibold text-accent-strong" onClick={onRetry}>
+          Try again
+        </button>
+      </div>
+    </div>
+  )
+}
+
 /**
  * Google vector map + deck.gl overlay. Children are rendered on top of the map (absolutely
  * positioned controls, legend, attribution, panels).
@@ -137,8 +170,11 @@ export function MapView({
   onZoomChange,
   fitPadding,
   userPosition,
+  underHomeIndicator,
+  keyboardShortcuts = true,
   children,
 }: MapViewProps) {
+  const view = useRef<HTMLDivElement>(null)
   const lastObjectClick = useRef(0)
   const markObjectClick = useCallback(() => {
     lastObjectClick.current = performance.now()
@@ -160,20 +196,8 @@ export function MapView({
   )
 
   return (
-    <div className="relative h-full w-full">
-      <ErrorBoundary
-        fallback={(_, reset) => (
-          <div className="flex h-full items-center justify-center bg-surface-2 p-6 text-center text-sm text-muted">
-            <div className="max-w-xs space-y-2">
-              <p className="font-medium text-fg">The map couldn't load.</p>
-              <p>Check VITE_GOOGLE_MAPS_API_KEY, VITE_GOOGLE_MAP_ID and that the Maps JavaScript API is enabled for the key.</p>
-              <button type="button" className="font-semibold text-accent-strong" onClick={reset}>
-                Try again
-              </button>
-            </div>
-          </div>
-        )}
-      >
+    <div ref={view} className={`relative h-full w-full ${underHomeIndicator ? 'map-under-home-indicator' : ''}`}>
+      <ErrorBoundary fallback={(_, reset) => <MapFailed onRetry={reset} />}>
         <Map
           // Google applies colorScheme only at construction, so remount on theme change.
           key={colorScheme}
@@ -186,12 +210,13 @@ export function MapView({
           clickableIcons={false}
           disableDefaultUI
           fullscreenControl={false}
+          keyboardShortcuts={keyboardShortcuts}
           onClick={handleClick}
-          className="h-full w-full"
+          className={underHomeIndicator ? 'h-[calc(100%+env(safe-area-inset-bottom))] w-full' : 'h-full w-full'}
         >
           {onZoomChange && <ZoomTracker onChange={onZoomChange} />}
           <DeckOverlay layers={layers} onObjectClick={markObjectClick} />
-          <FitBounds fitKey={fitKey} points={fitPoints} padding={fitPadding} />
+          <FitBounds fitKey={fitKey} points={fitPoints} padding={fitPadding} view={view} />
           <PanTo target={panTo} />
           {stops ? (
             stops.map((stop) =>

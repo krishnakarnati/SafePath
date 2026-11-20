@@ -22,7 +22,7 @@ const VARS: { name: string; required: boolean; note: string; value: string }[] =
 /** Shown instead of a broken map when no Google Maps key is configured. */
 export function SetupScreen({ onPreview }: { onPreview: () => void }) {
   return (
-    <div className="min-h-dvh bg-bg px-4 py-10 text-fg">
+    <div className="min-h-dvh bg-bg px-4 pt-[max(2.5rem,env(safe-area-inset-top))] pb-10 text-fg">
       <div className="mx-auto max-w-xl rounded-2xl bg-surface p-6 shadow-float">
         <div className="flex items-center gap-3">
           <Logo />

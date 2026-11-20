@@ -1,5 +1,5 @@
 import type { Layer } from '@deck.gl/core'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
 import type { AvoidancePolicy, Route, RouteKind, RouteRequest, StudyTrip, Weights } from '../api/types'
 import { DisclaimerLine } from '../components/directions/DisclaimerLine'
@@ -17,6 +17,7 @@ import { useIsDesktop } from '../hooks/useMediaQuery'
 import type { ThemeState } from '../hooks/useTheme'
 import { useMapsAvailable } from '../lib/mapsAvailable'
 import { avoidancePolicy } from '../lib/avoidancePolicy'
+import { readStorage, removeStorage, writeStorage } from '../lib/storage'
 import { formatClock, formatDay, formatDistance, formatDuration } from '../lib/time'
 
 /** Show walking time and distance for each option (neutral facts every nav app shows). */
@@ -34,7 +35,48 @@ interface StudyPageProps {
   theme: ThemeState
 }
 
+const PROGRESS_KEY = 'safepath.studyProgress'
+// Long enough to come back after a call; after that the next participant on this device starts fresh.
+const PROGRESS_MAX_AGE_MS = 3 * 60 * 60 * 1000
+
+interface Progress {
+  participant: string
+  started: boolean
+  index: number
+}
+
+/**
+ * Where the participant is, so a reload (iOS may reload the app after the camera or a call) doesn't send
+ * them back to trip 1. Kept on this device for a few hours, never with their answers or a location. It's only
+ * picked up again once someone confirms it's the same participant.
+ */
+function storedProgress(): Progress | null {
+  try {
+    const p = JSON.parse(readStorage(PROGRESS_KEY) ?? 'null')
+    const age = Date.now() - Number(p?.savedAt)
+    const valid =
+      age >= 0 &&
+      age < PROGRESS_MAX_AGE_MS &&
+      typeof p.participant === 'string' &&
+      p.participant.trim() !== '' &&
+      typeof p.started === 'boolean' &&
+      Number.isInteger(p.index) &&
+      p.index >= 0
+    return valid ? { participant: p.participant, started: p.started, index: p.index } : null
+  } catch {
+    return null
+  }
+}
+
+function storeProgress(progress: Progress): void {
+  writeStorage(PROGRESS_KEY, JSON.stringify({ ...progress, savedAt: Date.now() }))
+}
+
 export function StudyPage({ theme }: StudyPageProps) {
+  // Progress an earlier session left on this device, until someone says whether it's the same participant.
+  const [saved, setSaved] = useState(storedProgress)
+  // As it was stored, kept there until then: in development React runs the clean-up below once as the page opens.
+  const [savedAsStored] = useState(() => readStorage(PROGRESS_KEY))
   const [participant, setParticipant] = useState('')
   const [started, setStarted] = useState(false)
   const [index, setIndex] = useState(0)
@@ -48,6 +90,19 @@ export function StudyPage({ theme }: StudyPageProps) {
       })),
     ),
   )
+  const finished = trips.data !== null && index >= trips.data.length
+
+  // Saved while the session runs. It ends when the last trip is done, or when the participant leaves study mode. Earlier
+  // progress stays as it was until someone chooses.
+  useEffect(() => {
+    if (saved) {
+      if (savedAsStored) writeStorage(PROGRESS_KEY, savedAsStored)
+      return
+    }
+    if (started && !finished) storeProgress({ participant, started, index })
+    else removeStorage(PROGRESS_KEY)
+  }, [saved, savedAsStored, participant, started, index, finished])
+  useEffect(() => () => removeStorage(PROGRESS_KEY), [])
 
   const [aboutOpen, setAboutOpen] = useState(false)
   const header = (
@@ -72,6 +127,34 @@ export function StudyPage({ theme }: StudyPageProps) {
       />
     </div>
   )
+
+  // The device may have been handed on since, so the next answers mustn't go under the last ID without asking.
+  if (saved) {
+    const resume = () => {
+      setParticipant(saved.participant)
+      setStarted(saved.started)
+      setIndex(saved.index)
+      setSaved(null)
+    }
+    return (
+      <Centered header={header}>
+        <div className="space-y-4">
+          <div>
+            <h2 className="text-[22px] font-semibold">Who is taking part?</h2>
+            <p className="mt-2 text-[15px] leading-relaxed text-muted">
+              A session on this device stopped partway through. Continue it only if it’s the same participant.
+            </p>
+          </div>
+          <button type="button" className={`${btnPrimary} w-full`} onClick={resume}>
+            Continue as {saved.participant}, trip {saved.index + 1}
+          </button>
+          <button type="button" className={`${btnSecondary} w-full`} onClick={() => setSaved(null)}>
+            New participant
+          </button>
+        </div>
+      </Centered>
+    )
+  }
 
   if (!started) {
     return (
@@ -167,7 +250,7 @@ export function StudyPage({ theme }: StudyPageProps) {
 
 function Centered({ header, children }: { header: ReactNode; children: ReactNode }) {
   return (
-    <div className="min-h-dvh bg-bg px-4 py-10 text-fg">
+    <div className="min-h-dvh bg-bg px-4 pt-[max(2.5rem,env(safe-area-inset-top))] pb-10 text-fg">
       <div className="mx-auto max-w-md space-y-6 rounded-2xl bg-surface p-6 shadow-float">
         {header}
         <div>{children}</div>
@@ -207,6 +290,13 @@ function StudyTripView({
 }: StudyTripViewProps) {
   const mapsAvailable = useMapsAvailable()
   const desktop = useIsDesktop()
+  // The top inset in px: a phone's status bar where the page runs under it (the Home Screen app), 0 elsewhere. Only CSS
+  // can read env(), so it comes from a hidden probe, read before the routes come in and the map fits them.
+  const insetProbe = useRef<HTMLDivElement>(null)
+  const [insetTop, setInsetTop] = useState(0)
+  useLayoutEffect(() => {
+    if (insetProbe.current) setInsetTop(parseFloat(window.getComputedStyle(insetProbe.current).paddingTop) || 0)
+  }, [])
   const { trip, order } = prepared
   const [chosen, setChosen] = useState<Label | null>(null)
   const [reason, setReason] = useState('')
@@ -387,10 +477,15 @@ function StudyTripView({
       destination={trip.destination}
       fitKey={options ? trip.id : null}
       fitPoints={allPoints}
-      // Keep both routes clear of the floating card on desktop.
-      fitPadding={desktop ? { top: 48, bottom: 48, left: 448, right: 80 } : { top: 24, bottom: 24, left: 24, right: 64 }}
+      // Keep both routes clear of the floating card on desktop. On a phone, keep them below the status bar the map runs
+      // under, where they can't be tapped, and above the attribution.
+      fitPadding={
+        desktop ? { top: 48, bottom: 48, left: 448, right: 80 } : { top: 24 + insetTop, bottom: 64, left: 24, right: 64 }
+      }
     >
-      <div className="pointer-events-none absolute bottom-1.5 left-[86px] max-w-[calc(100%-9rem)]">
+      {/* Phone: above Google's row, as in the planner, so it doesn't cover the links. Desktop: beside Google's logo, and on
+          a narrow window it wraps before Google's links (about 350px wide with a mouse). */}
+      <div className="pointer-events-none absolute bottom-7 left-2 max-w-[calc(100%-5rem)] md:bottom-1.5 md:left-[86px] md:max-w-[calc(100%-28rem)]">
         <Attribution items={attribution} />
       </div>
       <div className="pointer-events-none absolute right-3 bottom-7 md:right-4">
@@ -403,7 +498,12 @@ function StudyTripView({
     </div>
   )
 
-  return <StudyShell header={header} panel={panel} map={map} />
+  return (
+    <>
+      <StudyShell header={header} panel={panel} map={map} />
+      <div ref={insetProbe} hidden className="pt-[env(safe-area-inset-top)]" />
+    </>
+  )
 }
 
 /** Desktop: full-bleed map with a floating card. Phone: map on top, card below. */
@@ -412,11 +512,14 @@ function StudyShell({ header, panel, map }: { header: ReactNode; panel: ReactNod
   if (desktop) {
     return (
       <div className="relative h-dvh w-full overflow-hidden bg-bg">
-        <div className="absolute inset-0">{map}</div>
-        <div className="absolute top-4 bottom-4 left-4 flex w-[400px] flex-col">
-          <div className="flex max-h-full min-h-0 flex-col rounded-2xl bg-surface text-fg shadow-float">
+        {/* As in the planner: the map ends above an iPad's home indicator, so Google's links and the map buttons stay
+            clear of it. The card keeps out of both insets and, on a short window, stays above Google's logo and the
+            attribution. Below a short card, taps reach the map and Google's logo. */}
+        <div className="absolute inset-x-0 top-0 bottom-[env(safe-area-inset-bottom)]">{map}</div>
+        <div className="pointer-events-none absolute top-[calc(1rem+env(safe-area-inset-top))] bottom-[calc(2.5rem+env(safe-area-inset-bottom))] left-4 flex w-[400px] flex-col">
+          <div className="pointer-events-auto flex max-h-full min-h-0 flex-col rounded-2xl bg-surface text-fg shadow-float">
             <div className="border-b border-line px-5 py-3">{header}</div>
-            <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-5 py-5">{panel}</div>
+            <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5">{panel}</div>
           </div>
         </div>
       </div>
@@ -427,7 +530,9 @@ function StudyShell({ header, panel, map }: { header: ReactNode; panel: ReactNod
       <div className="relative h-[40dvh] shrink-0">{map}</div>
       <div className="relative z-10 flex min-h-0 flex-1 flex-col rounded-t-[1.25rem] bg-surface text-fg shadow-float">
         <div className="border-b border-line px-4 py-2.5">{header}</div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))]">{panel}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          {panel}
+        </div>
       </div>
     </div>
   )

@@ -2,8 +2,8 @@ import { useMapsLibrary } from '@vis.gl/react-google-maps'
 import { useEffect, useRef, useState } from 'react'
 import { api, isAbortError } from '../../api/client'
 import type { AskResponse, Bounds, LatLng } from '../../api/types'
-import { findPlaces, needsHome, plausibleMatch, type FoundPlaces } from '../../lib/ask'
-import { SEARCH_BIAS_RADIUS_M, type PlaceValue } from '../../lib/places'
+import { findPlace, findPlaces, needsHome, searchCentre, type FoundPlaces } from '../../lib/ask'
+import { getPosition, permissionState } from '../../lib/location'
 import { startRecording, toBase64, type Recording } from '../../lib/recorder'
 import { getSessionId } from '../../lib/session'
 import { btnPrimary, btnSecondary, btnText } from '../ui/buttons'
@@ -15,6 +15,7 @@ const EXAMPLE = '“Get me home, avoid the bar strip”'
 const OTHER = 'I can only plan a walk in Waterloo Region. Say where you’re going, and when or what matters to you.'
 const UNCLEAR = 'I couldn’t tell where you want to go. Try naming a place, like “Laurier to Uptown”.'
 const NOTHING = 'I didn’t catch that. Try again a little closer to the microphone.'
+const OFFLINE = 'You’re offline. Spoken requests need a connection.'
 
 type Step =
   | { kind: 'starting' }
@@ -27,7 +28,7 @@ type Step =
 function micMessage(err: unknown): string | null {
   if (!(err instanceof DOMException)) return null
   if (err.name === 'NotAllowedError' || err.name === 'SecurityError') {
-    return 'The microphone is blocked. Allow it for this site in your browser settings, or search for a place.'
+    return 'The microphone is off for SafePath. Turn it on in your settings, or search for a place.'
   }
   if (err.name === 'NotFoundError') return 'No microphone was found. Search for a place instead.'
   return null
@@ -46,6 +47,8 @@ export function AskDialog({
   onHome,
   center,
   bounds,
+  start,
+  lastPosition,
   onApply,
 }: {
   open: boolean
@@ -55,6 +58,9 @@ export function AskDialog({
   onHome: (home: LatLng) => void
   center: LatLng
   bounds: Bounds | null
+  /** The trip's start, and where the device was last found: places a request names are looked for around them. */
+  start: LatLng | null
+  lastPosition: LatLng | null
   onApply: (answer: AskResponse, found: FoundPlaces) => void
 }) {
   const places = useMapsLibrary('places')
@@ -62,20 +68,13 @@ export function AskDialog({
   const [level, setLevel] = useState(0)
   const recording = useRef<Recording | null>(null)
   const abort = useRef<AbortController | null>(null)
+  // As they are when a request comes back, not when listening started: a location may have come in meanwhile.
+  const whereFrom = useRef({ start, lastPosition })
+  useEffect(() => {
+    whereFrom.current = { start, lastPosition }
+  }, [start, lastPosition])
 
-  const find = async (query: string): Promise<PlaceValue | null> => {
-    if (!places) return null
-    const area = bounds ? { locationRestriction: bounds } : { locationBias: { center, radius: SEARCH_BIAS_RADIUS_M } }
-    const { places: found } = await places.Place.searchByText({
-      textQuery: query,
-      fields: ['location', 'displayName', 'formattedAddress'],
-      maxResultCount: 1,
-      ...area,
-    })
-    const p = found[0]
-    if (!p?.location || !plausibleMatch(query, p.displayName ?? '', p.formattedAddress ?? '')) return null
-    return { position: p.location.toJSON(), label: p.displayName ?? query, source: 'search' }
-  }
+  const find = (query: string, around: LatLng | null) => findPlace(query, around, places, bounds, center)
 
   const proceed = async (answer: AskResponse, homeNow: LatLng | null, signal: AbortSignal) => {
     const heard = answer.heard || undefined
@@ -84,7 +83,12 @@ export function AskDialog({
     }
     if (needsHome(answer, homeNow)) return setStep({ kind: 'home', answer })
     setStep({ kind: 'busy', heard })
-    const found = await findPlaces(answer, homeNow, find)
+    const near = await searchCentre(answer, whereFrom.current.start, whereFrom.current.lastPosition, {
+      allowed: async () => (await permissionState()) === 'granted',
+      position: getPosition,
+    })
+    if (signal.aborted) return
+    const found = await findPlaces(answer, homeNow, find, near)
     if (signal.aborted) return
     onApply(answer, found)
     onClose()
@@ -104,6 +108,8 @@ export function AskDialog({
 
   const listen = () => {
     recording.current?.cancel()
+    // Nothing said offline could be understood, so say so before anyone speaks.
+    if (!navigator.onLine) return setStep({ kind: 'message', message: OFFLINE })
     setStep({ kind: 'starting' })
     setLevel(0)
     const rec = startRecording({ maxMs: maxSeconds * 1000, onStart: () => setStep({ kind: 'listening' }), onLevel: setLevel })
@@ -209,6 +215,8 @@ export function AskDialog({
               }}
               center={center}
               bounds={bounds}
+              // Only a walk from home can start where you are now; one to home would end there too.
+              offerHere={step.answer.origin?.kind === 'home'}
             />
           </div>
         )}

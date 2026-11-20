@@ -176,6 +176,9 @@ test('storage follows server limits above and below 20 without erasing entries o
 test('concurrent route calls validate their caller policy independently of configuration fetches', async () => {
   const { createServer } = await import('vite')
   const server = await createServer({
+    // A cache of its own (test files run side by side) and no dependency scan, so the dev server's cache is left alone.
+    cacheDir: 'node_modules/.vite-test/avoidance',
+    optimizeDeps: { noDiscovery: true, include: [] },
     server: { middlewareMode: true, hmr: false },
     appType: 'custom',
     plugins: [

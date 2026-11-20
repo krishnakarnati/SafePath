@@ -92,7 +92,7 @@ ASK_MAX_SECONDS = 15                 # a spoken request; the app stops recording
 ASK_MAX_AUDIO_BYTES = 1_000_000      # well above 15 s in any format a browser records
 ASK_PER_DEVICE_PER_HOUR = 20
 ASK_PER_DAY = int(os.environ.get("ASK_PER_DAY", "500"))
-ASK_TIMEOUT_S = 10.0
+ASK_TIMEOUT_S = 25.0                 # hearing a recording often takes Gemini close to 10 s
 
 # Floor for the Phase 2 personal multiplier m_u(e) so A*'s heuristic stays admissible.
 PERSONAL_MULTIPLIER_FLOOR = 0.5

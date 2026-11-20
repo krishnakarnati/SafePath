@@ -1,3 +1,4 @@
+import type { MapType } from '../../lib/mapType'
 import { mapButton } from '../ui/buttons'
 import { Icon } from '../ui/Icon'
 import { Popover } from '../ui/Popover'
@@ -63,6 +64,8 @@ export function LayersMenu({
   onChange,
   heatmap,
   onHeatmapChange,
+  mapType,
+  onMapTypeChange,
   placement,
   loading,
 }: {
@@ -70,9 +73,16 @@ export function LayersMenu({
   onChange: (v: LayerVisibility) => void
   heatmap: boolean
   onHeatmapChange: (on: boolean) => void
+  mapType?: MapType
+  /** With it, a Satellite switch too, for when there's no room for the Satellite button (a small phone). */
+  onMapTypeChange?: (v: MapType) => void
   placement: 'top-start' | 'bottom-end'
   loading?: Partial<Record<keyof LayerVisibility, boolean>>
 }) {
+  const satellite = onMapTypeChange !== undefined && mapType === 'satellite'
+  // Accented while something in it is on, satellite too while its switch is in here. On the icon: the button's own
+  // text colour would win over it.
+  const accent = value.lighting || value.businesses || value.help || satellite
   return (
     <Popover
       label="Map layers"
@@ -81,7 +91,7 @@ export function LayersMenu({
       trigger={({ open, toggle, controls }) => (
         <button
           type="button"
-          className={`${mapButton} ${value.lighting || value.businesses || value.help ? 'text-accent-strong' : ''}`}
+          className={mapButton}
           onClick={toggle}
           aria-label="Layers"
           title="Layers"
@@ -89,13 +99,22 @@ export function LayersMenu({
           aria-expanded={open}
           aria-controls={controls}
         >
-          <Icon name="layers" size={20} />
+          <Icon name="layers" size={20} className={accent ? 'text-accent-strong' : undefined} />
         </button>
       )}
     >
       {() => (
         <div>
           <p className="px-3 pt-2 pb-1 text-[13px] font-medium text-muted">Map layers</p>
+          {/* First, so it shows without scrolling: it's only here on a small phone, where the panel can be too short. */}
+          {onMapTypeChange && (
+            <SwitchRow
+              label="Satellite"
+              hint="Imagery with street names"
+              on={satellite}
+              onToggle={() => onMapTypeChange(satellite ? 'roadmap' : 'satellite')}
+            />
+          )}
           {ITEMS.map((it) => (
             <div key={it.key}>
               <SwitchRow
