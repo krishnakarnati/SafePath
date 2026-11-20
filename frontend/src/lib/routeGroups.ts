@@ -4,36 +4,117 @@ import { formatPercent } from './time'
 
 /** Routes with an identical path (`same_as`) merged into one option. */
 export interface RouteGroup {
-  /** First kind in API order (fastest → balanced → comfort); used for selection and rating. */
+  /** The kind the row is named after (a main kind before Balanced); used for selection and rating. */
   primary: RouteKind
   kinds: RouteKind[]
   route: Route
   name: string
   highlight: string
+  /**
+   * Shown only under "More options". People pick the fastest or the most comfortable route
+   * (issue #31), so Balanced is tucked away when it's a path of its own.
+   */
+  secondary: boolean
+  /**
+   * Kinds left out because they walk nearly the same as this option (a Balanced lookalike). A
+   * selection of one of them lands here, not on the first row, when routes are recalculated.
+   */
+  standsFor: RouteKind[]
 }
 
-export function groupRoutes(routes: Route[]): RouteGroup[] {
-  const groups: { kinds: RouteKind[]; route: Route }[] = []
+/** The two options people actually choose between; Balanced only names a group it shares with neither. */
+const MAIN_KINDS: readonly RouteKind[] = ['fastest', 'comfort']
+
+/**
+ * Options in API order. Balanced is left out altogether when it's nearly the same walk as Fastest or
+ * Most comfortable, so "More options" only appears when it offers something clearly different.
+ */
+export function groupRoutes(routes: Route[], isNight = false): RouteGroup[] {
+  const all: { kinds: RouteKind[]; route: Route }[] = []
   for (const r of routes) {
-    const g = groups.find((x) => x.kinds.some((k) => r.same_as.includes(k)))
+    const g = all.find((x) => x.kinds.some((k) => r.same_as.includes(k)))
     if (g) g.kinds.push(r.kind)
-    else groups.push({ kinds: [r.kind], route: r })
+    else all.push({ kinds: [r.kind], route: r })
   }
-  return groups.map((g, i) => ({
-    primary: g.kinds[0],
-    kinds: g.kinds,
-    route: g.route,
-    name: g.kinds.map((k) => ROUTE_KIND_LABEL[k]).join(' · '),
-    highlight: highlightFor(
-      g,
-      groups.map((x) => x.route),
-      i,
-    ),
-  }))
+  const isMain = (g: { kinds: RouteKind[] }) => g.kinds.some((k) => MAIN_KINDS.includes(k))
+  // Most comfortable first: a lookalike that matches both options is closer in spirit to comfort.
+  const mains = all.filter(isMain).sort((a, b) => Number(b.kinds.includes('comfort')) - Number(a.kinds.includes('comfort')))
+  const standsFor = new Map<{ kinds: RouteKind[]; route: Route }, RouteKind[]>()
+  const groups = all.filter((g) => {
+    if (isMain(g)) return true
+    const twin = mains.find((m) => nearlySame(g.route, m.route))
+    if (twin) standsFor.set(twin, [...(standsFor.get(twin) ?? []), ...g.kinds])
+    return !twin
+  })
+  const fastest = routes.find((r) => r.kind === 'fastest') ?? null
+  return groups.map((g, i) => {
+    const main = g.kinds.filter((k) => MAIN_KINDS.includes(k))
+    const shown = main.length ? main : g.kinds
+    return {
+      primary: shown[0],
+      kinds: g.kinds,
+      route: g.route,
+      name: shown.map((k) => ROUTE_KIND_LABEL[k]).join(' · '),
+      highlight:
+        tradeOff(g, fastest, isNight) ??
+        highlightFor(
+          g,
+          groups.map((x) => x.route),
+          i,
+        ),
+      secondary: main.length === 0,
+      standsFor: standsFor.get(g) ?? [],
+    }
+  })
 }
 
+/** Different paths that a walker wouldn't tell apart: within 90 s, 5 points of lighting, 3 open places and 5 points of bar area. */
+function nearlySame(a: Route, b: Route): boolean {
+  return (
+    Math.abs(a.duration_s - b.duration_s) < 90 &&
+    Math.abs(a.lit_share - b.lit_share) < 0.05 &&
+    Math.abs(a.open_businesses - b.open_businesses) < 3 &&
+    Math.abs(a.bar_area_share - b.bar_area_share) < 0.05
+  )
+}
+
+/** The option showing `kind`: its own row, or the row it was left out as a lookalike of. */
 export function groupOf(groups: RouteGroup[], kind: RouteKind): RouteGroup | undefined {
-  return groups.find((g) => g.kinds.includes(kind))
+  return groups.find((g) => g.kinds.includes(kind)) ?? groups.find((g) => g.standsFor.includes(kind))
+}
+
+/**
+ * The trade-off against the fastest route in one line, benefit first: "Passes 14 more open places · +3 min".
+ * Null for a fastest-only option, which keeps its own highlight.
+ */
+export function tradeOff(g: { kinds: RouteKind[]; route: Route }, fastest: Route | null, isNight: boolean): string | null {
+  if (g.kinds.includes('fastest')) {
+    return g.kinds.includes('comfort') ? 'Shortest, and the most comfortable for your settings' : null
+  }
+  if (!fastest) return null
+  const r = g.route
+  // Difference of the minutes shown on each row, so "32 min" and "35 min" read as +3, never +2.
+  const extraMin = Math.round(r.duration_s / 60) - Math.round(fastest.duration_s / 60)
+  const time = extraMin >= 1 ? `+${extraMin} min` : 'same time'
+
+  const lit =
+    r.lit_share >= fastest.lit_share + 0.05
+      ? `${formatPercent(r.lit_share)} near streetlights vs ${formatPercent(fastest.lit_share)}`
+      : null
+  const moreOpen = r.open_businesses - fastest.open_businesses
+  const open = moreOpen >= 2 ? `passes ${moreOpen} more open places` : null
+  const bars = fastest.bar_area_share >= 0.05 && r.bar_area_share + 0.05 <= fastest.bar_area_share ? 'avoids bar areas' : null
+  // Lighting only counts after dark, so lead with it then; by day, open places matter more.
+  const gain = isNight ? (lit ?? open ?? bars) : (open ?? bars ?? lit)
+  if (gain) return `${capitalize(gain)} · ${time}`
+  // Nothing single stands out: fall back to the overall score, the same as the backend's reason line.
+  if (r.comfort_score > fastest.comfort_score) return `Comfort score ${r.comfort_score} vs ${fastest.comfort_score} · ${time}`
+  // A different path that scores no better (common by day, or where no lights are mapped): say so plainly.
+  return `About as comfortable as the fastest · ${time}`
+}
+
+function capitalize(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1)
 }
 
 /** One plain-language highlight: what this option is uniquely best at. */

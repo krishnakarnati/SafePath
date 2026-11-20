@@ -20,6 +20,10 @@ LAYERS = {
         "Cycling_Infrastructure/FeatureServer/0",
         {"ACTIVETRANSPORTID", "CATEGORY", "SUBCATEGORY", "FEATURE_TYPE", "STATUS"},
     ),
+    "cambridge_cycling": (
+        "https://maps.cambridge.ca/arcgispub03/rest/services/OpenData3/MapServer/2",
+        {"ASSSET_ID", "ASSET_TYPE", "TYPE", "STATUS"},
+    ),
     "kitchener_traffic": (
         "https://services1.arcgis.com/qAo1OsXi67t7XgmS/ArcGIS/rest/services/"
         "Traffic_Volumes/FeatureServer/0",
@@ -60,6 +64,20 @@ def _retryable(exc: Exception) -> bool:
     return isinstance(exc, (OSError, IncompleteRead, json.JSONDecodeError, UnicodeError))
 
 
+def object_id_field(metadata: dict) -> str:
+    """MapServer layers may declare their OID only in the field definitions."""
+    oid_fields = [f["name"] for f in metadata.get("fields", [])
+                  if isinstance(f, dict) and f.get("type") == "esriFieldTypeOID" and isinstance(f.get("name"), str)]
+    declared = metadata.get("objectIdField")
+    if declared is not None:
+        if declared not in oid_fields:
+            raise ValueError("Missing object ID field")
+        return declared
+    if len(oid_fields) != 1:
+        raise ValueError("Missing or ambiguous object ID field")
+    return oid_fields[0]
+
+
 def check_layer(url: str, required_fields: set[str]) -> dict:
     metadata = arcgis_json(url)
     if metadata.get("geometryType") != "esriGeometryPolyline":
@@ -69,9 +87,7 @@ def check_layer(url: str, required_fields: set[str]) -> dict:
         raise ValueError("Missing field definitions")
     field_types = {field["name"]: field.get("type") for field in fields
                    if isinstance(field, dict) and isinstance(field.get("name"), str)}
-    oid = metadata.get("objectIdField")
-    if not isinstance(oid, str) or field_types.get(oid) != "esriFieldTypeOID":
-        raise ValueError("Missing object ID field")
+    object_id_field(metadata)
     missing = required_fields - field_types.keys()
     if missing:
         raise ValueError(f"Missing fields: {', '.join(sorted(missing))}")
@@ -91,7 +107,7 @@ def main() -> int:
             failed = True
         else:
             logger.info("%s: polyline, ID %s, up to %d records per response",
-                        name, layer["objectIdField"], layer["maxRecordCount"])
+                        name, object_id_field(layer), layer["maxRecordCount"])
     return int(failed)
 
 

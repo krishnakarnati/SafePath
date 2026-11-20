@@ -341,11 +341,12 @@ export function helpLayer(places: Business[], onClick: (b: Business) => void, se
 
 // --- Routes ----------------------------------------------------------------
 
-/** Routes the user is not looking at, de-duplicated by `same_as`. */
-function otherRoutes(routes: Route[], selected: RouteKind): Route[] {
+/** Routes the user is not looking at, de-duplicated by `same_as`, minus any tucked under "More options". */
+function otherRoutes(routes: Route[], selected: RouteKind, hidden: readonly RouteKind[]): Route[] {
   const out: Route[] = []
   for (const r of routes) {
     if (r.kind === selected || r.same_as.includes(selected)) continue
+    if (hidden.includes(r.kind)) continue
     if (out.some((o) => r.same_as.includes(o.kind))) continue
     out.push(r)
   }
@@ -355,16 +356,18 @@ function otherRoutes(routes: Route[], selected: RouteKind): Route[] {
 export function plannerRouteLayers(opts: {
   routes: Route[]
   selected: RouteKind
+  /** Kinds not offered right now (Balanced while "More options" is closed): not drawn. */
+  hidden?: readonly RouteKind[]
   theme: Theme
   /** Satellite imagery: grey alternatives vanish on aerial photos, so draw them light with an outline. */
   satellite?: boolean
   onSelectRoute: (kind: RouteKind) => void
   onSegmentClick: (segment: Segment) => void
 }): Layer[] {
-  const { routes, selected, theme, satellite, onSelectRoute, onSegmentClick } = opts
+  const { routes, selected, hidden = [], theme, satellite, onSelectRoute, onSegmentClick } = opts
   const sel = routes.find((r) => r.kind === selected)
   const muted: Color = satellite ? [226, 232, 240, 235] : theme === 'dark' ? [148, 163, 184, 150] : [100, 116, 139, 150]
-  const others = otherRoutes(routes, selected)
+  const others = otherRoutes(routes, selected, hidden)
   const layers: Layer[] = []
   if (satellite) {
     layers.push(
