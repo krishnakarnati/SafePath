@@ -30,6 +30,7 @@ from .config import (
     INDOOR_HIGHWAYS,
     UTM_EPSG,
 )
+from .feedback import RecentReports
 
 _to_utm = Transformer.from_crs(4326, UTM_EPSG, always_xy=True).transform
 
@@ -88,6 +89,8 @@ class FeatureStore:
     # Shared user-report penalties, refreshed from feedback (0 = no effect).
     report_penalty_night: np.ndarray = field(init=False)
     report_penalty_day: np.ndarray = field(init=False)
+    # Recent reports (#57), replaced as a whole on each refresh.
+    recent: RecentReports = field(init=False)
 
     def __post_init__(self):
         n_nodes, n_seg = len(self.node_lng), len(self.seg_u)
@@ -138,6 +141,7 @@ class FeatureStore:
             self.seg_poi = sparse.csr_matrix((n_seg, len(self.pois)))
         self.report_penalty_night = np.zeros(n_seg)
         self.report_penalty_day = np.zeros(n_seg)
+        self.recent = RecentReports.build([], n_seg)
 
     def avoided_segments(self, places: list[tuple[float, float]], radius_m: float) -> tuple[np.ndarray, np.ndarray]:
         """Return the excluded streets and the projected points for endpoint checks."""
@@ -166,6 +170,12 @@ class FeatureStore:
         x, y = _to_utm(lng, lat)
         d, k = self.node_tree.query([x, y])
         return int(self.routable_nodes[k]), float(d)
+
+    def nearest_segment(self, lat: float, lng: float) -> tuple[int, float]:
+        """Nearest street segment and its distance in metres."""
+        x, y = _to_utm(lng, lat)
+        idx, dist = self.segment_tree.query_nearest(shapely.Point(x, y), return_distance=True)
+        return int(idx[0]), float(dist[0])
 
     def segment_coords(self, i: int) -> np.ndarray:
         return self.coords[self.coord_offsets[i]:self.coord_offsets[i + 1]]

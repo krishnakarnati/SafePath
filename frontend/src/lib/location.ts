@@ -25,15 +25,23 @@ const toError = (err: GeolocationPositionError) => new LocationError(err.code ==
 
 /** Where the device is now. Rejects with a LocationError. */
 export function getPosition(): Promise<LatLng> {
+  return getFix().then((fix) => fix.position)
+}
+
+/**
+ * Where the device is now and how precise that is (`accuracy`, in metres). `maximumAge` is how old a cached fix
+ * may be: a start can reuse one from the last 30 s, a report needs where you are now. Rejects with a LocationError.
+ */
+export function getFix(maximumAge = ONCE.maximumAge): Promise<{ position: LatLng; accuracy: number }> {
   return new Promise((resolve, reject) => {
     if (!('geolocation' in navigator)) {
       reject(new LocationError(false))
       return
     }
     navigator.geolocation.getCurrentPosition(
-      (pos) => resolve(toLatLng(pos)),
+      (pos) => resolve({ position: toLatLng(pos), accuracy: pos.coords.accuracy }),
       (err) => reject(toError(err)),
-      ONCE,
+      { ...ONCE, maximumAge },
     )
   })
 }

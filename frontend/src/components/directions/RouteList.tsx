@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { SCORE_GRADIENT_CSS } from '../../lib/colors'
 import type { RouteGroup } from '../../lib/routeGroups'
 import { formatDistance, formatDuration } from '../../lib/time'
@@ -13,13 +14,24 @@ interface RouteListProps {
   /** Whether secondary options (Balanced) are listed. */
   showMore: boolean
   onShowMore: (open: boolean) => void
+  /** Shown under the selected route's reason (e.g. "Reroute around it"). */
+  selectedExtra?: ReactNode
 }
 
 /**
  * Route options: one row per distinct path; the selected one expands. Fastest and Safest
  * are always listed; Balanced only after "More options" (issue #31).
  */
-export function RouteList({ groups, selected, onSelect, onDetails, updating, showMore, onShowMore }: RouteListProps) {
+export function RouteList({
+  groups,
+  selected,
+  onSelect,
+  onDetails,
+  updating,
+  showMore,
+  onShowMore,
+  selectedExtra,
+}: RouteListProps) {
   const extra = groups.filter((g) => g.secondary)
   // Extras go last, so the two main options always sit together.
   const shown = [...groups.filter((g) => !g.secondary), ...(showMore ? extra : [])]
@@ -74,6 +86,7 @@ export function RouteList({ groups, selected, onSelect, onDetails, updating, sho
               {isSel && (
                 <div className="-mt-1 pb-3.5">
                   <p className="text-[15px] leading-snug text-fg">{g.route.reason}</p>
+                  {selectedExtra && <div className="mt-1">{selectedExtra}</div>}
                   <div className="mt-2.5 flex items-center gap-2 text-[13px] text-muted">
                     <span
                       className="h-1.5 w-10 shrink-0 rounded-full"
