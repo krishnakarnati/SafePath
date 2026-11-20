@@ -87,7 +87,7 @@ Missing values are measured field by field. Notable: Cambridge `TYPE` **1**, `SU
 
 ## Prepared PostGIS schema
 
-[`20261119000000_cycling_foundation.sql`](../supabase/proposals/20261119000000_cycling_foundation.sql) is an **unapproved proposal outside `supabase/migrations/`**. `supabase db push` cannot pick it up. The test harness applies it explicitly only to disposable local Docker databases, removed afterward. No persistent local or remote application database was modified. Deployment requires a separately approved change to promote the SQL into the migration directory after preflight checks.
+[`20261119000000_cycling_foundation.sql`](../supabase/migrations/20261119000000_cycling_foundation.sql) has been restored to **`supabase/migrations/`** and corrected to the latest three-table schema. A future `supabase db push` will apply it if pending; restoring the file does not itself deploy it. The harness now tests this actual migration rather than the proposal reference. Only disposable local Docker databases were modified and removed afterward. Hosted deployment still requires separate approval and the preflight checks below.
 
 | Private table | Purpose / identity |
 |---|---|
@@ -103,9 +103,9 @@ Future stable directed edge IDs should encode way/endpoints/repeatable discrimin
 
 ## Migration history and validation limits
 
-Repository history shows the older `20261118000000_cycling_foundation.sql` proposal in `31c021f`, removed/deferred by `ddd1832`. It is absent from the current migration set. No previous migration was rewritten; the new proposal has a new timestamp. Whether the old proposal was manually installed in **any** developer/staging/production database is **unknown**: repository history cannot establish remote applied state, and no remote database was contacted.
+Repository history shows the older `20261118000000_cycling_foundation.sql` proposal in `31c021f`, removed/deferred by `ddd1832`. It is absent from the current migration set. The `20261119000000` file was restored from `7105e4c` and aligned with the reviewed three-table schema. Whether either older version was applied in a developer/staging/production database is **unknown**: repository history cannot establish remote applied state, and no remote database was contacted. If the nine-table version is already applied anywhere, editing this local file will not upgrade that database; a separately reviewed forward migration is needed.
 
-The reduced SQL proposal and [disposable SQL checks](../supabase/tests/cycling_foundation.sql) are validated on PostgreSQL 16.9 / PostGIS 3.5.2, both with PostGIS in `public` and in `extensions`. The current scope is 3 tables, 10 indexes (including one GiST index) and 3 RLS policies, with spatial queries, constraints, repeated upserts and actual backend/browser-role behaviour tested. See [the validation report](CYCLING_MIGRATION_VALIDATION.md). This local validation does not establish remote Supabase applied state or role/extension configuration.
+The restored three-table migration and [disposable SQL checks](../supabase/tests/cycling_foundation.sql) are validated on PostgreSQL 16.9 / PostGIS 3.5.2, both with PostGIS in `public` and in `extensions`. The current scope is 3 tables, 10 indexes (including one GiST index) and 3 RLS policies, with spatial queries, constraints, repeated upserts and actual backend/browser-role behaviour tested. See [the validation report](CYCLING_MIGRATION_VALIDATION.md). This local validation does not establish remote Supabase applied state or role/extension configuration.
 
 ## Exact rerun commands
 
@@ -144,7 +144,7 @@ Acquisition/audit code is ready for the next step. Database deployment is condit
    uv run --locked python tests/validate_cycling_import.py
    ```
 
-   The harness creates a unique test container with a loopback-only mapped port and tmpfs data, applies the proposal explicitly, runs SQL and importer tests, and removes only its own container in `finally`. Never substitute a production Supabase URL.
+   The harness creates a unique test container with a loopback-only mapped port and tmpfs data, applies the restored migration explicitly, runs SQL and importer tests, and removes only its own container in `finally`. Never substitute a production Supabase URL.
 
 4. Review extension placement/roles in staging and obtain Step 2B.2 deployment authorization before applying anything. The new SQL supports PostGIS in `public` or `extensions` and deliberately fails if `cycling` already exists rather than masking an incompatible schema.
 5. The Step 2B.2 [local importer](CYCLING_IMPORT.md) implements transactional upserts, raw-record retention, identity checks and import/source timestamps. It refuses Supabase and other unverified targets. Review a separately authorized deployment policy before using it outside disposable testing. Missing-record retirement remains unimplemented; partial imports never delete data.

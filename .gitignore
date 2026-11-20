@@ -29,3 +29,6 @@ backend/data/raw_mvp/
 
 # OSMnx HTTP cache
 backend/cache/
+
+#Supabase
+supabase/.temp/

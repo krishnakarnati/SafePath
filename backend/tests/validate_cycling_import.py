@@ -6,6 +6,7 @@ No Supabase credentials or DATABASE_URL are used. Requires a running local Docke
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
 import subprocess
@@ -25,6 +26,7 @@ from safepath.config import PROCESSED_DIR
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND = ROOT / 'backend'
 IMAGE = 'postgis/postgis:16-3.5'
+SCHEMA_SQL = ROOT / 'supabase/migrations/20261119000000_cycling_foundation.sql'
 
 
 def run(*args, input_text=None, env=None, allow_failure=False):
@@ -45,7 +47,8 @@ def main():
     env = {k:v for k,v in os.environ.items() if not k.startswith('PG') and k != 'DATABASE_URL'}
     env['POSTGRES_PASSWORD'] = password
     report = dict(started_at=datetime.now(UTC).isoformat(), image=IMAGE, container=container,
-                  success=False, phases={}, cleanup=False)
+                  success=False, phases={}, cleanup=False, schema_sql=str(SCHEMA_SQL.relative_to(ROOT)),
+                  schema_sql_sha256=hashlib.sha256(SCHEMA_SQL.read_bytes()).hexdigest())
     created = False
 
     def sql(statement, db='postgres'):
@@ -88,7 +91,7 @@ def main():
             "CREATE ROLE service_role NOSUPERUSER NOBYPASSRLS; "
             f"CREATE ROLE cycling_importer LOGIN INHERIT NOSUPERUSER NOBYPASSRLS PASSWORD '{password}'; "
             "GRANT service_role TO cycling_importer;")
-        run('docker','cp',str(ROOT/'supabase/proposals/20261119000000_cycling_foundation.sql'),container+':/tmp/migration.sql')
+        run('docker','cp',str(SCHEMA_SQL),container+':/tmp/migration.sql')
         run('docker','cp',str(ROOT/'supabase/tests/cycling_foundation.sql'),container+':/tmp/check.sql')
         unit_db, live_db = f'cycling_test_{token[:12]}_unit', f'cycling_test_{token[:12]}_live'
         for db in (unit_db, live_db):

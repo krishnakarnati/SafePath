@@ -62,7 +62,7 @@ uv sync --extra pipeline
 uv run --locked python tests/validate_cycling_import.py
 ```
 
-The harness creates unique test resources, synthetic least-privileged roles and two databases (PostGIS in `public` and `extensions`), explicitly applies the unapproved three-table SQL from `supabase/proposals/`, runs SQL/RLS and importer integration tests, then performs real dry-run/pilot/repeat/update/full/repeat imports. It also runs the complete backend suite and Ruff. Passwords exist only in process memory/environment. The task-labelled container and its tmpfs databases are removed in `finally`, even on failure. Docker images are left alone; no volume/network/image pruning occurs. Results are written to the Git-ignored `backend/data/processed/CYCLING_IMPORT_VALIDATION.json` without credentials or raw feature downloads. Nothing is loaded into Supabase.
+The harness creates unique test resources, synthetic least-privileged roles and two databases (PostGIS in `public` and `extensions`), explicitly applies `supabase/migrations/20261119000000_cycling_foundation.sql`, runs SQL/RLS and importer integration tests, then performs real dry-run/pilot/repeat/update/full/repeat imports. It also runs the complete backend suite and Ruff. The report records the tested SQL path and SHA-256, so an old proposal cannot be mistaken for the actual migration. Passwords exist only in process memory/environment. The task-labelled container and its tmpfs databases are removed in `finally`, even on failure. Docker images are left alone; no volume/network/image pruning occurs. Results are written to the Git-ignored `backend/data/processed/CYCLING_IMPORT_VALIDATION.json` without credentials or raw feature downloads. Nothing is loaded into Supabase.
 
 Ordinary backend tests do not create containers or contact live datasets. PostgreSQL integration tests are skipped unless both the dedicated DSN and `SAFEPATH_CYCLING_TEST_CONTAINER` are explicitly set; their fixtures roll back. The harness supplies these only to its own test subprocesses.
 
@@ -89,7 +89,7 @@ GRANT service_role TO cycling_importer;
 SQL
 docker exec "$cycling_name" createdb -U postgres -T template0 "$cycling_db"
 printf "COMMENT ON DATABASE %s IS 'safepath disposable cycling test:%s';\n" "$cycling_db" "$cycling_token" | docker exec -i "$cycling_name" psql -U postgres -v ON_ERROR_STOP=1
-docker cp supabase/proposals/20261119000000_cycling_foundation.sql "${cycling_name}:/tmp/migration.sql"
+docker cp supabase/migrations/20261119000000_cycling_foundation.sql "${cycling_name}:/tmp/migration.sql"
 docker exec "$cycling_name" psql -U postgres -d "$cycling_db" -v ON_ERROR_STOP=1 -f /tmp/migration.sql
 cycling_port="$(docker inspect --format '{{(index (index .NetworkSettings.Ports "5432/tcp") 0).HostPort}}' "$cycling_name")"
 export SAFEPATH_CYCLING_TEST_DATABASE_URL="host=127.0.0.1 port=$cycling_port dbname=$cycling_db user=cycling_importer password=$POSTGRES_PASSWORD"
