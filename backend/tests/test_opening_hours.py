@@ -90,3 +90,15 @@ def test_business_layer_reports_holiday_close_time():
 
     assert business["open"] is True
     assert business["closes_at"] == "14:00"
+
+
+def test_christmas_weekend_observed_dates():
+    for year, boxing_observed in ((2027, (2027, 12, 28)),
+                                  (2032, (2032, 12, 28)),
+                                  (2033, (2033, 12, 27))):
+        christmas = datetime(year, 12, 25, tzinfo=TZ)
+        boxing = datetime(year, 12, 26, tzinfo=TZ)
+        observed = datetime(*boxing_observed, tzinfo=TZ)
+        assert oh.is_public_holiday(christmas)
+        assert oh.is_public_holiday(boxing)
+        assert oh.is_public_holiday(observed)

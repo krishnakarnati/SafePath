@@ -181,6 +181,21 @@ def _observed_fixed_holiday(year: int, month: int, day: int) -> tuple[date, ...]
     return (holiday,)
 
 
+def _christmas_boxing_holidays(year: int) -> tuple[date, ...]:
+    christmas = date(year, 12, 25)
+    boxing = date(year, 12, 26)
+    holidays = {christmas, boxing}
+
+    if christmas.weekday() == 5:  # Christmas Saturday, Boxing Sunday
+        holidays.update((christmas + timedelta(days=2), boxing + timedelta(days=2)))
+    elif christmas.weekday() == 6:  # Christmas Sunday, Boxing Monday
+        holidays.update((christmas + timedelta(days=2), boxing))
+    elif boxing.weekday() == 5:  # Christmas weekday, Boxing Saturday
+        holidays.add(boxing + timedelta(days=2))
+
+    return tuple(sorted(holidays))
+
+
 @lru_cache(maxsize=256)
 def ontario_public_holidays(year: int) -> tuple[date, ...]:
     """Ontario statutory and widely observed public holidays used by OSM ``PH`` rules."""
@@ -193,14 +208,13 @@ def ontario_public_holidays(year: int) -> tuple[date, ...]:
         date(year, 12, 26),
         _nth_weekday(year, 8, 0, 1),
     }
-    for month, day in ((1, 1), (7, 1), (12, 25), (12, 26)):
+    for month, day in ((1, 1), (7, 1)):
         holidays.update(_observed_fixed_holiday(year, month, day))
+    holidays.update(_christmas_boxing_holidays(year))
 
-    # Victoria Day: the Monday preceding 25 May.
     may24 = date(year, 5, 24)
     holidays.add(may24 - timedelta(days=may24.weekday()))
 
-    # Good Friday.
     a = year % 19
     b = year // 100
     c = year % 100
