@@ -458,20 +458,75 @@ def test_endpoint_restricted_oneway_is_not_reversed():
 
 
 def test_endpoint_grants_do_not_leak_into_later_through_routes():
-    r = router([(1, 2, {}), (2, 3, {'access': 'customers'}), (3, 4, {}), (1, 5, {}), (5, 4, {})])
+    r = router([(1, 2, {}), (2, 3, {'access': 'customers'}), (3, 4, {}), (1, 5, {}), (5, 4, {}),
+                (3, 6, {'access': 'customers'})])
     before = r.route(location(1), location(4), max_snap_m=0)
     weights = r.csr.data.copy()
-    assert r.route(location(1), location(3), max_snap_m=0)['endpoint_access_used']
+    assert r.route(location(1), location(6), max_snap_m=0)['endpoint_access_used']
     assert r.route(location(1), location(4), max_snap_m=0) == before
     assert (r.csr.data == weights).all()
 
 
 def test_parallel_edges_are_minimized_separately_for_through_and_endpoint_scope():
     curve = LineString([PLACES[2], (-80.5385, 43.451), PLACES[3]])
-    r = router([(1, 2, {}), (2, 3, {'access': 'customers'}), (2, 3, {'geometry': curve}), (3, 4, {})])
+    r = router([(1, 2, {}), (2, 3, {'access': 'customers'}), (2, 3, {'geometry': curve}), (3, 4, {}),
+                (3, 6, {'access': 'customers'})])
     through = r.route(location(1), location(4), max_snap_m=0)
     assert through['edges'][1]['osm_way_id'] == 102
     assert through['edges'][1]['access_scope'] == 'through'
-    arrive = r.route(location(1), location(3), max_snap_m=0)
-    assert arrive['edges'][-1]['osm_way_id'] == 101
-    assert arrive['edges'][-1]['access_scope'] == 'endpoint'
+    junction = r.route(location(1), location(3), max_snap_m=0)
+    assert junction['edges'][-1]['osm_way_id'] == 102
+    assert not junction['endpoint_access_used']
+    arrive = r.route(location(1), location(6), max_snap_m=0)
+    assert arrive['edges'][1]['osm_way_id'] == 101
+    assert arrive['edges'][1]['access_scope'] == 'endpoint'
+
+
+@pytest.mark.parametrize('access', ['destination', 'customers', 'delivery'])
+@pytest.mark.parametrize(('origin', 'destination', 'expected'), [
+    (2, 4, [2, 1, 5, 4]), (4, 2, [4, 5, 1, 2]),
+    (2, 3, [2, 1, 5, 4, 3]), (3, 2, [3, 4, 5, 1, 2]),
+])
+def test_public_restricted_junctions_do_not_grant_endpoint_access(access, origin, destination, expected):
+    r = router([(1, 2, {}), (2, 3, {'access': access}), (3, 4, {}), (1, 5, {}), (5, 4, {})])
+    route = r.route(location(origin), location(destination), max_snap_m=0)
+    assert route['node_ids'] == expected
+    assert not route['endpoint_access_used']
+    assert all(edge['access_scope'] == 'through' for edge in route['edges'])
+
+
+@pytest.mark.parametrize('outgoing', [False, True])
+def test_oneway_public_incidence_still_blocks_junction_access(outgoing):
+    public = (2, 1, {'oneway': 'yes'}) if outgoing else (1, 2, {'oneway': 'yes'})
+    r = router([public, (2, 3, {'access': 'destination'}), (3, 4, {})])
+    origin, destination = (4, 2) if outgoing else (2, 4)
+    with pytest.raises(cycling.DisconnectedCyclingNetwork):
+        r.route(location(origin), location(destination), max_snap_m=0)
+
+
+def test_endpoint_queries_reuse_cached_numpy_arcs_without_converting_base_matrix(monkeypatch):
+    r = router([(1, 2, {}), (2, 3, {'access': 'customers'})])
+    arrays = r.base_arcs
+    copies = [array.copy() for array in arrays]
+    def forbidden(*args, **kwargs):
+        raise AssertionError('Endpoint queries must not reconvert the full through matrix')
+    monkeypatch.setattr(r.csr, 'tocoo', forbidden)
+    assert r.route(location(1), location(3), max_snap_m=0)['node_ids'] == [1, 2, 3]
+    assert r.route(location(3), location(1), max_snap_m=0)['node_ids'] == [3, 2, 1]
+    assert r.base_arcs is arrays
+    assert all((original == before).all() and not original.flags.writeable
+               for original, before in zip(arrays, copies, strict=True))
+
+
+def test_public_fallback_candidate_uses_through_state_even_with_an_interior_anchor():
+    # Node 6 is restricted-only but cannot depart along its one-way access road.
+    # The request falls back to public node 2, which cannot then use 2--3 as a shortcut.
+    r = router([(1, 2, {}), (2, 3, {'access': 'customers'}), (3, 4, {}),
+                (1, 5, {}), (5, 4, {}), (2, 6, {'access': 'customers', 'oneway': 'yes'})])
+    _, _, search, source, _ = r._select_snaps([(r.node_index[6], 0), (r.node_index[2], 1)],
+                                            [(r.node_index[4], 0)])
+    assert source == r.node_index[2]
+    distances = cycling.csgraph.dijkstra(search.csr, directed=True, indices=source)
+    expected = r.route(location(2), location(4), max_snap_m=0)
+    assert distances[r.node_index[4]] == pytest.approx(expected['network_distance_m'])
+    assert not expected['endpoint_access_used']

@@ -215,6 +215,11 @@ class CyclingRouter:
         # Exactly one entry per pair: CSR duplicate summation cannot corrupt weights.
         self.csr = distance_csr(best, edges, len(self.node_ids))
         self.csr.sort_indices()
+        self.public_incident = (self.csr.getnnz(axis=0) + self.csr.getnnz(axis=1)) > 0
+        base = self.csr.tocoo(copy=False)
+        self.base_arcs = (base.row.copy(), base.col.copy(), base.data.copy())
+        for array in self.base_arcs:
+            array.flags.writeable = False
         self.search = search_graph(self.csr)
         self.weak_labels = self.search.weak
         self.weak_components = len(np.unique(self.weak_labels))
@@ -228,6 +233,14 @@ class CyclingRouter:
             zone_nodes[zone].update((u, v))
         self.endpoint_zones = dict(zones)
         self.endpoint_zone_nodes = dict(zone_nodes)
+        self.endpoint_zone_arcs = {}
+        self.endpoint_zone_rows = {}
+        for zone, indices in zones.items():
+            self.endpoint_zone_arcs[zone] = (
+                np.array([self.node_index[edges[i].u] for i in indices], dtype=self.csr.indices.dtype),
+                np.array([self.node_index[edges[i].v] for i in indices], dtype=self.csr.indices.dtype),
+                np.array([edges[i].length for i in indices], dtype=float))
+            self.endpoint_zone_rows[zone] = np.array(sorted(zone_nodes[zone]), dtype=self.csr.indices.dtype)
         self.statistics = dict(validation_seconds=validated - started, indexing_seconds=perf_counter() - validated,
                                nodes=len(self.node_ids), directed_edges=len(edges), csr_arcs=self.csr.nnz)
         self.cache_identity = None
@@ -300,28 +313,31 @@ class CyclingRouter:
         The extra layers represent travel states at the SAME mapped nodes, never
         geographic links. No transition permits re-entering the origin zone after
         using public roads or leaving the destination zone after entering it.
+        A junction with ANY public incident edge is a public endpoint, not an
+        interior access point, even when that edge is one-way in the other direction.
         """
         n = len(self.node_ids)
         origin_zone, destination_zone = int(self.endpoint_labels[source]), int(self.endpoint_labels[target])
-        origin_nodes = self.endpoint_zone_nodes.get(origin_zone, set())
-        destination_nodes = self.endpoint_zone_nodes.get(destination_zone, set())
+        origin_nodes = self.endpoint_zone_nodes.get(origin_zone, set()) if not self.public_incident[source] else set()
+        destination_nodes = self.endpoint_zone_nodes.get(destination_zone, set()) if not self.public_incident[target] else set()
         if not origin_nodes and not destination_nodes:
             return self.search, origin_nodes, destination_nodes
-        base = self.csr.tocoo()
-        rows, cols, weights = base.row.tolist(), base.col.tolist(), base.data.tolist()
+        rows, cols, weights = ([array] for array in self.base_arcs)
         for zone, nodes, layer, entering in ((origin_zone, origin_nodes, 1, False),
                                             (destination_zone, destination_nodes, 2, True)):
-            for index in self.endpoint_zones.get(zone, []):
-                edge = self.edges[index]
-                rows.append(layer * n + self.node_index[edge.u])
-                cols.append(layer * n + self.node_index[edge.v])
-                weights.append(edge.length)
-            for node in sorted(nodes):
-                a, b = (node, layer * n + node) if entering else (layer * n + node, node)
-                rows.append(a)
-                cols.append(b)
-                weights.append(0.0)  # State change at one node; not a physical edge.
-        matrix = sparse.csr_matrix((weights, (rows, cols)), shape=(3 * n, 3 * n))
+            if not nodes:
+                continue
+            u, v, lengths = self.endpoint_zone_arcs[zone]
+            rows.append(layer * n + u)
+            cols.append(layer * n + v)
+            weights.append(lengths)
+            portals = self.endpoint_zone_rows[zone]
+            a, b = (portals, layer * n + portals) if entering else (layer * n + portals, portals)
+            rows.append(a)
+            cols.append(b)
+            weights.append(np.zeros(len(portals)))  # Same-node state changes, not physical edges.
+        matrix = sparse.csr_matrix((np.concatenate(weights), (np.concatenate(rows), np.concatenate(cols))),
+                                   shape=(3 * n, 3 * n))
         return search_graph(matrix), origin_nodes, destination_nodes
 
     def _select_snaps(self, starts, ends):
@@ -329,6 +345,10 @@ class CyclingRouter:
         n = len(self.node_ids)
 
         def state(row, destination=False):
+            # A fallback may select a public junction even when the original
+            # nearest node was restricted-only. It must enter the through layer.
+            if self.public_incident[row]:
+                return row
             return row + (2 * n if row in destination_nodes else 0) if destination else row + (n if row in origin_nodes else 0)
 
         if starts[0][0] == ends[0][0]:
