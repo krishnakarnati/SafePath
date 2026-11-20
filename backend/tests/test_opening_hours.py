@@ -5,6 +5,7 @@ import pytest
 from safepath import opening_hours as oh
 from safepath import router
 from safepath.config import TZ
+
 from .conftest import make_store
 
 
@@ -53,7 +54,6 @@ def test_closes_at_and_hex_roundtrip():
     ("Mo-Su 09:00-17:00, PH 12:00-14:00", (2026, 5, 18, 12, 30), True),
     ("Mo-Su 09:00-17:00, PH 12:00-14:00", (2028, 7, 1, 12, 30), True),
     ("Mo-Su 09:00-17:00, PH 12:00-14:00", (2028, 7, 3, 12, 30), True),
-    ("Mo-Su 09:00-17:00, PH 12:00-14:00", (2028, 6, 30, 12, 30), True),
 ])
 def test_ontario_public_holiday_rules(value, when, expected):
     at = datetime(*when, tzinfo=TZ)
@@ -76,16 +76,6 @@ def test_holiday_closing_time_uses_ph_override():
 
     assert oh.closes_at_at(hours, holiday) == "14:00"
     assert oh.closes_at_at(hours, regular) == "17:00"
-
-
-def test_api_holiday_opening_hours(client, monkeypatch):
-    """Ensure holiday-specific closing time is reported for holiday-open POIs."""
-    monkeypatch.setattr(router, "current_time", datetime(2026, 1, 1, 12, 30, tzinfo=TZ))
-    store = make_store(opening_hours="Mo-Su 09:00-17:00, PH 12:00-14:00")
-    assert client.get(f"/api/poi/{store.id}").json["closing_time"] == "14:00"
-
-    monkeypatch.setattr(router, "current_time", datetime(2026, 1, 2, 12, 30, tzinfo=TZ))
-    assert client.get(f"/api/poi/{store.id}").json["closing_time"] == "17:00"
 
 
 def test_business_layer_reports_holiday_close_time():

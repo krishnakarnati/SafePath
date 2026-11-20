@@ -135,11 +135,10 @@ def segment_state(store: FeatureStore, seg_idx: np.ndarray | None, eta_s: np.nda
     rows = np.arange(len(store.seg_id)) if seg_idx is None else np.asarray(seg_idx)
     sub = (store.seg_poi if seg_idx is None else store.seg_poi[rows]).tocoo()
     r, j = sub.row, sub.col
-    segment_ids = rows[r]
-    at = slots[segment_ids]
+    at = slots[r]
     known = store.poi_hours_known[j]
     poi_open = store.poi_slots[j, at].copy()
-    _holiday_openings(store, dep, eta_s, segment_ids, j, poi_open)
+    _holiday_openings(store, dep, eta_s, r, j, poi_open)
     open_then = known & poi_open
     kind = store.poi_kind[j]
     n = len(rows)
