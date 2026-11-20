@@ -530,3 +530,118 @@ def test_public_fallback_candidate_uses_through_state_even_with_an_interior_anch
     expected = r.route(location(2), location(4), max_snap_m=0)
     assert distances[r.node_index[4]] == pytest.approx(expected['network_distance_m'])
     assert not expected['endpoint_access_used']
+
+
+def test_fragment_destination_uses_reachable_alternative_and_obeys_radius():
+    r = router([(1, 2, {}), (2, 3, {}), (5, 6, {})])
+    route = r.route(location(3), location(5))
+    assert route['node_ids'] == [3, 2, 1]
+    assert route['snapped_destination']['nearest_node_id'] == 5
+    assert route['snapped_destination']['fallback_used']
+    with pytest.raises(cycling.DisconnectedCyclingNetwork):
+        r.route(location(3), location(5), max_snap_m=5)
+
+
+def test_fallback_considers_network_distance_within_small_extra_snap_budget():
+    detour = LineString([PLACES[1], (-80.55, 43.46), PLACES[2]])
+    r = router([(1, 2, {'geometry': detour}), (2, 4, {}), (5, 4, {}), (6, 3, {})])
+    starts = [(r.node_index[6], 0), (r.node_index[1], 10), (r.node_index[5], 12)]
+    end = [(r.node_index[4], 0)]
+    selected, *_ = r._select_snaps(starts, end)
+    assert selected == starts[2]  # Two extra unverified metres avoid a long mapped detour.
+    starts[2] = (r.node_index[5], 36)
+    selected, *_ = r._select_snaps(starts, end)
+    assert selected == starts[1]  # Do not trade arbitrarily distant snaps for short routes.
+
+
+def test_runtime_derivative_reuses_audit_and_preserves_exact_routes(tmp_path, monkeypatch):
+    path, boundary = tmp_path / 'graph.graphml', tmp_path / 'cities.json'
+    curve = LineString([PLACES[1], (-80.5395, 43.451), PLACES[2]])
+    network.save_graph(graph([(1, 2, {'geometry': curve}), (1, 2, {}), (2, 3, {'access': 'customers'})]), path)
+    boundary.write_text(json.dumps(document()))
+    first = cycling.CyclingRouter.from_cache(path, boundary)
+    assert not first.statistics['runtime_cache_hit']
+    def forbidden(*args):
+        raise AssertionError('Normal startup must reuse the prior audit, not parse GraphML or re-audit')
+    monkeypatch.setattr(cycling, 'load_graph', forbidden)
+    monkeypatch.setattr(network, 'audit', forbidden)
+    second = cycling.CyclingRouter.from_cache(path, boundary)
+    assert second.statistics['runtime_cache_hit']
+    assert first.validation == second.validation
+    assert len(second.edges) == len(first.edges) == 6
+    assert first.route(location(1), location(3), max_snap_m=0) == second.route(location(1), location(3), max_snap_m=0)
+
+
+@pytest.mark.parametrize('damage', ['payload', 'manifest', 'graph', 'boundaries'])
+def test_runtime_derivative_never_masks_corruption_or_source_changes(tmp_path, damage):
+    from safepath.cycling_runtime import paths
+    path, boundary = tmp_path / 'graph.graphml', tmp_path / 'cities.json'
+    network.save_graph(graph(), path)
+    boundary.write_text(json.dumps(document()))
+    cycling.CyclingRouter.from_cache(path, boundary)
+    payload, manifest = paths(path)
+    {'payload': payload, 'manifest': manifest, 'graph': path, 'boundaries': boundary}[damage].write_text('corrupt')
+    if damage in ('payload', 'manifest'):
+        r = cycling.CyclingRouter.from_cache(path, boundary)
+        assert not r.statistics['runtime_cache_hit']
+        assert r.route(location(1), location(3))['node_ids'] == [1, 2, 3]
+    else:
+        with pytest.raises(cycling.CyclingCacheInvalid):
+            cycling.CyclingRouter.from_cache(path, boundary)
+
+
+def test_full_audit_is_explicit_and_read_only_cache_directory_can_still_route(tmp_path, monkeypatch):
+    path, boundary = tmp_path / 'graph.graphml', tmp_path / 'cities.json'
+    network.save_graph(graph(), path)
+    boundary.write_text(json.dumps(document()))
+    cycling.CyclingRouter.from_cache(path, boundary)
+    audit = network.audit
+    calls = []
+    def checked(*args):
+        calls.append(True)
+        return audit(*args)
+    def unwritable(*args):
+        raise PermissionError('Read-only test directory')
+    monkeypatch.setattr(network, 'audit', checked)
+    monkeypatch.setattr(cycling, 'write_runtime', unwritable)
+    r = cycling.CyclingRouter.from_cache(path, boundary, full_audit=True)
+    assert calls == [True]
+    assert r.statistics['runtime_cache_write_warning']
+    assert r.route(location(1), location(3))['node_ids'] == [1, 2, 3]
+
+
+def test_validation_checks_exported_geometry_and_distances():
+    r = router()
+    route = r.route(location(1), location(3))
+    cli.verify_route(r, route)
+    route['network_distance_m'] += 10
+    with pytest.raises(ValueError, match='network distance'):
+        cli.verify_route(r, route)
+
+
+def test_runtime_source_checksum_detects_same_size_same_mtime_edit(tmp_path):
+    import os
+    path, boundary = tmp_path / 'graph.graphml', tmp_path / 'cities.json'
+    network.save_graph(graph(), path)
+    boundary.write_text(json.dumps(document()))
+    cycling.CyclingRouter.from_cache(path, boundary)
+    before = path.stat()
+    content = path.read_bytes()
+    path.write_bytes(b'not xml' + b' ' * (len(content) - 7))
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    with pytest.raises(cycling.CyclingCacheInvalid):
+        cycling.CyclingRouter.from_cache(path, boundary)
+
+
+def test_runtime_cache_invalidates_after_validation_code_changes(tmp_path, monkeypatch):
+    path, boundary = tmp_path / 'graph.graphml', tmp_path / 'cities.json'
+    network.save_graph(graph(), path)
+    boundary.write_text(json.dumps(document()))
+    cycling.CyclingRouter.from_cache(path, boundary)
+    fingerprint = cycling.fingerprint
+    def changed(*args):
+        return dict(fingerprint(*args), code=['new validation logic'])
+    monkeypatch.setattr(cycling, 'fingerprint', changed)
+    r = cycling.CyclingRouter.from_cache(path, boundary)
+    assert not r.statistics['runtime_cache_hit']
+    assert r.route(location(1), location(3))['node_ids'] == [1, 2, 3]

@@ -28,6 +28,9 @@ from pipeline import cycling_network as network
 from pipeline.cycling_access import decide
 
 from .cycling_cache import load_graph
+from .cycling_runtime import fingerprint
+from .cycling_runtime import read as read_runtime
+from .cycling_runtime import write as write_runtime
 
 DEFAULT_MAX_SNAP_M = 150.0
 BUILD_COMMANDS = ('cd backend; uv sync --extra pipeline; '
@@ -175,12 +178,14 @@ class CyclingRouter:
     for each ordered node pair; reconstruction returns that exact Edge, never a sum.
     """
 
-    def __init__(self, graph, boundary_document):
+    def __init__(self, graph, boundary_document, *, _validated=None):
         started = perf_counter()
         try:
             if network.metadata(graph).get('access_policy_version') != network.ACCESS_POLICY_VERSION:
                 raise ValueError('Old cache excludes endpoint-access streets; run python -m pipeline.cycling_network build --rebuild')
-            self.validation = network.audit(graph, boundary_document)
+            # Only the checksummed local derivative may reuse its prior full audit.
+            # Direct construction and GraphML cache misses still audit completely.
+            self.validation = network.audit(graph, boundary_document) if _validated is None else _validated
             self.coverage = network.study_polygon(boundary_document)
         except Exception as exc:
             raise CyclingCacheInvalid(f'Cycling graph failed Step 3A validation: {exc}') from exc
@@ -246,19 +251,33 @@ class CyclingRouter:
         self.cache_identity = None
 
     @classmethod
-    def from_cache(cls, graph_path=network.GRAPH, boundaries_path=network.BOUNDARIES):
+    def from_cache(cls, graph_path=network.GRAPH, boundaries_path=network.BOUNDARIES, *, full_audit=False):
         graph_path, boundaries_path = Path(graph_path), Path(boundaries_path)
         before = cache_signature(graph_path, boundaries_path)
         started = perf_counter()
         try:
             document = json.loads(boundaries_path.read_text(encoding='utf-8'))
-            graph = load_graph(graph_path)
+            identity = fingerprint(graph_path, boundaries_path)
+            cached = None if full_audit else read_runtime(graph_path, identity)
+            graph, validation = cached if cached is not None else (load_graph(graph_path), None)
             if network.metadata(graph).get('graph_kind') != 'cycling_riding':
                 raise ValueError('Not a built Step 3A cycling graph')
         except Exception as exc:
             raise CyclingCacheInvalid(f'Cannot load the cycling cache: {exc}. Rebuild with: {BUILD_COMMANDS}') from exc
         loaded = perf_counter()
-        router = cls(graph, document)
+        router = cls(graph, document, _validated=validation)
+        cache_hit = cached is not None
+        del cached
+        compiled = perf_counter()
+        cache_warning = None
+        if not cache_hit:
+            if cache_signature(graph_path, boundaries_path) != before:
+                raise CyclingCacheInvalid('Cycling cache changed while loading; retry after the build completes.')
+            try:
+                write_runtime(graph_path, identity, graph, router.validation)
+            except OSError as exc:
+                # Read-only deployments can still route using their authoritative graph.
+                cache_warning = str(exc)
         # NetworkX cached views form reference cycles. Release the large XML-loader
         # graph after compilation rather than retaining it until a later GC cycle.
         del graph
@@ -267,7 +286,9 @@ class CyclingRouter:
             raise CyclingCacheInvalid('Cycling cache changed while loading; retry after the build completes.')
         router.cache_identity = dict(path=str(graph_path.resolve()), size_bytes=before[0], modified_ns=before[1],
                                      boundary_size_bytes=before[2], boundary_modified_ns=before[3])
-        router.statistics.update(graph_loading_seconds=loaded - started, total_loading_seconds=perf_counter() - started)
+        router.statistics.update(graph_loading_seconds=loaded - started, total_loading_seconds=perf_counter() - started,
+                                 runtime_cache_hit=cache_hit, runtime_cache_write_warning=cache_warning,
+                                 runtime_cache_write_seconds=perf_counter() - compiled if not cache_hit else 0)
         return router
 
     def _snap_candidates(self, value, *, endpoint, max_snap_m):
@@ -365,7 +386,7 @@ class CyclingRouter:
                     selected.append(candidate)
             return selected
 
-        memo, best = {}, None
+        memo, feasible = {}, []
         same_weak = search.weak[state(starts[0][0])] == search.weak[state(ends[0][0], True)]
         destinations = representatives(ends, True)
         for a in representatives(starts):
@@ -391,14 +412,31 @@ class CyclingRouter:
                 if int(search.strong[target]) not in memo[component]:
                     continue
                 rank = (a[1] + b[1], max(a[1], b[1]), a[1], self.node_ids[a[0]], self.node_ids[b[0]])
-                if best is None or rank < best[0]:
-                    best = rank, a, b, source, target
-        if best is None:
+                feasible.append((rank, a, b, source, target))
+        if not feasible:
             details = dict(snapped_origin=self._snap_record(starts[0], starts),
                            snapped_destination=self._snap_record(ends[0], ends))
             if same_weak:
                 raise NoDirectedCyclingRoute('No candidate pair within max_snap_m has a cycling route in this direction.', details=details)
             raise DisconnectedCyclingNetwork('No candidate pair within max_snap_m connects through the cycling network.', details=details)
+        feasible.sort(key=lambda pair: pair[0])
+        best = feasible[0]
+        # Preserve an already reachable nearest pair. For fallback only, compare
+        # actual directed network costs among up to eight close alternatives.
+        # A 25 m extra-snap budget prevents shortening a route by moving its ends
+        # far along the road. SCC representatives bound work on dense fragments.
+        if best[1] != starts[0] or best[2] != ends[0]:
+            distances = {}
+            ranked = []
+            for pair in feasible[:8]:
+                rank, a, b, source, target = pair
+                if rank[0] > best[0][0] + 25:
+                    continue
+                if source not in distances:
+                    distances[source] = csgraph.dijkstra(search.csr, directed=True, indices=source)
+                total = float(distances[source][target]) + rank[0]
+                ranked.append(((total, rank), pair))
+            best = min(ranked, key=lambda item: item[0])[1]
         _, start, end, source, target = best
         return start, end, search, source, target
 
