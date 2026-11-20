@@ -83,6 +83,7 @@ import { Icon } from './ui/Icon'
 
 const FALLBACK_CENTER: LatLng = { lat: 43.4643, lng: -80.5204 }
 const NO_BUSINESSES: Business[] = []
+const NO_KINDS: RouteKind[] = []
 const PANEL_W = 400
 const PANEL_GAP = 16
 // Desktop: the side panels (directions, and Buddy Matching's md:bottom) stop this far above the map's bottom edge, which
@@ -272,6 +273,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const [departure, setDeparture] = useState<Departure>({ mode: 'now' })
   // Normal navigation by default: the fastest route is selected; comfort/balanced are options.
   const [selectedKind, setSelectedKind] = useState<RouteKind>('fastest')
+  // Balanced sits under "More options" (issue #31); closed for each new trip.
+  const [moreOpen, setMoreOpen] = useState(false)
   const [pickMode, setPickMode] = useState<Field | null>(null)
   const [locating, setLocating] = useState(false)
   const [locateError, setLocateError] = useState<string | null>(null)
@@ -333,6 +336,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   if (tripKey !== prevTripKey) {
     setPrevTripKey(tripKey)
     setSelectedKind(askedKind ?? 'fastest')
+    setMoreOpen(false)
     setDetailsOpen(false)
     setBusiness(null)
     setSegment(null)
@@ -382,9 +386,17 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       ? routes.data
       : null
   const routesPending = routeKey !== null && (routes.loading || routeKey !== debouncedRouteKey)
-  const groups = useMemo(() => (routeData ? groupRoutes(routeData.routes) : []), [routeData])
+  const groups = useMemo(() => (routeData ? groupRoutes(routeData.routes, routeData.is_night) : []), [routeData])
   const selectedGroup: RouteGroup | null = groupOf(groups, selectedKind) ?? groups[0] ?? null
   const selectedRoute = selectedGroup?.route ?? null
+  // A selected Balanced route keeps "More options" open, so the selection never disappears.
+  const showMore = moreOpen || Boolean(selectedGroup?.secondary)
+  // Routes not offered in the list aren't drawn on the map either (left out, or under closed "More options").
+  const hiddenKinds = useMemo(() => {
+    const listed = groups.filter((g) => showMore || !g.secondary).flatMap((g) => g.kinds)
+    const hidden = (routeData?.routes ?? []).map((r) => r.kind).filter((k) => !listed.includes(k))
+    return hidden.length ? hidden : NO_KINDS
+  }, [groups, showMore, routeData])
 
   // --- Layers ---
   const lighting = useFetch(lightingRequested ? 'lighting' : null, (signal) => api.getLightingLayer({ signal }))
@@ -558,6 +570,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         ...plannerRouteLayers({
           routes: routeData.routes,
           selected: selectedPrimary,
+          hidden: hiddenKinds,
           theme: resolvedTheme,
           satellite: mapType === 'satellite',
           onSelectRoute,
@@ -590,6 +603,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     heatmap,
     routeData,
     selectedPrimary,
+    hiddenKinds,
     resolvedTheme,
     mapType,
     onSelectRoute,
@@ -735,7 +749,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
 
   const avoidanceNotice = routeData?.unavailable_routes?.length ? (
     <p role="status" className="py-2 text-sm text-muted">
-      Balanced and most comfortable routes are unavailable. {routeData.unavailable_routes[0].reason}
+      Only the fastest route is available. {routeData.unavailable_routes[0].reason}
     </p>
   ) : null
   let routeBody: ReactNode
@@ -783,6 +797,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           groups={groups}
           selected={selectedGroup}
           onSelect={(g) => setSelectedKind(g.primary)}
+          showMore={showMore}
+          onShowMore={setMoreOpen}
           onDetails={() => {
             setDetailsOpen(true)
             if (!desktop) setSheetSnap('full')

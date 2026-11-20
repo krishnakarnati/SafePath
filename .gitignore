@@ -1,13 +1,17 @@
 # Python
 __pycache__/
 *.pyc
-.venv/
+.venv*/
 .pytest_cache/
 .ruff_cache/
 
 # SafePath data (rebuilt by the pipeline)
 backend/data/raw/
 backend/data/processed/
+# Generated cycling reports belong in backend/data/processed, never in documentation.
+docs/CYCLING_AUDIT.json
+docs/CYCLING_REGIONAL_SOURCE.json
+docs/CYCLING_IMPORT_VALIDATION.json
 backend/data/feedback/
 
 # Node
@@ -16,6 +20,10 @@ dist/
 
 # Env
 .env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
 .env.local
 *.local
 
@@ -25,3 +33,7 @@ backend/data/raw_mvp/
 
 # OSMnx HTTP cache
 backend/cache/
+
+# Supabase local metadata
+supabase/.temp/
+supabase/.branches/

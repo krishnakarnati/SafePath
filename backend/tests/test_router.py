@@ -227,3 +227,10 @@ def test_darkness_is_judged_when_you_reach_each_part(store):
     assert before["routes"][0]["segments"][0]["penalties"]["lighting"] == 0
     assert after["routes"][0]["segments"][0]["penalties"]["lighting"] == pytest.approx(0.9)
     assert after["is_night"] is True  # left in daylight, but part of the walk is after dark
+
+
+def test_nonholiday_segment_scoring_uses_weekly_slot_fast_path(store, monkeypatch):
+    monkeypatch.setattr(router.oh, "is_open_at",
+                        lambda *_args, **_kwargs: pytest.fail("date-aware evaluator used on a normal day"))
+
+    router.segment_state(store, None, np.zeros(len(store.seg_id)), router.departure_info(FRIDAY_13))

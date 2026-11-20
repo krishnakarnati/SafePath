@@ -8,13 +8,13 @@ Walking routes cover all of Waterloo Region: Kitchener, Waterloo and Cambridge. 
 
 ## Repository
 
-| path | what | stack |
-|------|------|-------|
-| [`frontend/`](frontend/) | web app (mobile-responsive) | React + TypeScript, Tailwind, Google Maps JS (`@vis.gl/react-google-maps`), deck.gl |
-| [`backend/`](backend/) | comfort router, routing/feedback/data API, data pipeline | Python, FastAPI, SciPy (csgraph), OSMnx |
-| [`supabase/`](supabase/) | database schema | Supabase (PostgreSQL + PostGIS) |
-| [`docs/API.md`](docs/API.md) | API contract shared by web and (later) mobile | |
-| [`prototype/`](prototype/) | the earlier Leaflet demo with mock data (kept for reference) | vanilla JS |
+| path                         | what                                                         | stack                                                                               |
+|------------------------------|--------------------------------------------------------------|-----------------------------------------------------------------------------------|
+| [`frontend/`](frontend/)     | web app (mobile-responsive)                                  | React + TypeScript, Tailwind, Google Maps JS (`@vis.gl/react-google-maps`), deck.gl |
+| [`backend/`](backend/)       | comfort router, routing/feedback/data API, data pipeline     | Python, FastAPI, SciPy (csgraph), OSMnx                                             |
+| [`supabase/`](supabase/)     | database schema                                              | Supabase (PostgreSQL + PostGIS)                                                     |
+| [`docs/API.md`](docs/API.md) | API contract shared by web and (later) mobile                |                                                                                     |
+| [`prototype/`](prototype/)   | the earlier Leaflet demo with mock data (kept for reference) | vanilla JS                                                                          |
 
 ## Quick start
 
