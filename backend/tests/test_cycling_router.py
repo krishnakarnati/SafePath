@@ -1,5 +1,7 @@
 """Distance-only cycling queries on tiny, deterministic source-derived graphs."""
 import json
+import subprocess
+import sys
 from dataclasses import replace
 
 import networkx as nx
@@ -11,7 +13,7 @@ from pipeline import cycling_route as cli
 from safepath import cycling_router as cycling
 
 PLACES = {1: (-80.54, 43.45), 2: (-80.539, 43.45), 3: (-80.538, 43.45),
-          4: (-80.537, 43.45), 5: (-80.54, 43.451)}
+          4: (-80.537, 43.45), 5: (-80.54, 43.451), 6: (-80.54, 43.4511)}
 
 
 def location(node):
@@ -141,9 +143,9 @@ def test_connectors_are_reported_but_never_drawn_as_cycling_links():
     assert route['snapped_origin']['connector_access_verified'] is False
 
 
-def test_nearby_disconnected_path_does_not_resnap_to_a_connected_node():
+def test_disconnected_paths_still_fail_when_no_reachable_candidate_pair_exists():
     r = router([(1, 2, {}), (3, 4, {})])
-    with pytest.raises(cycling.DisconnectedCyclingNetwork, match='no alternative snap'):
+    with pytest.raises(cycling.DisconnectedCyclingNetwork, match='No candidate pair'):
         r.route(location(1), location(4))
 
 
@@ -342,3 +344,134 @@ def test_replacement_during_loading_does_not_publish_a_stale_router(tmp_path, mo
     monkeypatch.setattr(cycling, 'load_graph', replaced)
     with pytest.raises(cycling.CyclingCacheInvalid, match='changed while loading'):
         cycling.CyclingRouter.from_cache(path, boundary)
+
+
+def test_runtime_import_and_cached_route_work_without_pipeline_extra(tmp_path):
+    path, boundary = tmp_path / 'graph.graphml', tmp_path / 'cities.json'
+    network.save_graph(graph(), path)
+    boundary.write_text(json.dumps(document()))
+    program = '''
+import importlib.abc, sys
+class NoPipelineExtra(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, *args):
+        if fullname.split('.')[0] in {'osmnx', 'geopandas'}:
+            raise ModuleNotFoundError('Optional pipeline package unavailable: ' + fullname)
+sys.meta_path.insert(0, NoPipelineExtra())
+from safepath.cycling_router import CyclingRouter
+router = CyclingRouter.from_cache(sys.argv[1], sys.argv[2])
+assert router.route((43.45, -80.54), (43.45, -80.538))['node_ids'] == [1, 2, 3]
+assert 'osmnx' not in sys.modules and 'geopandas' not in sys.modules
+print('Runtime without pipeline extra: PASS')
+'''
+    result = subprocess.run([sys.executable, '-c', program, str(path), str(boundary)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+def test_old_cache_requires_rebuild_to_restore_endpoint_access_streets():
+    g = graph()
+    manifest = json.loads(g.graph['cycling_metadata'])
+    del manifest['access_policy_version']
+    g.graph['cycling_metadata'] = json.dumps(manifest)
+    with pytest.raises(cycling.CyclingCacheInvalid, match='build --rebuild'):
+        cycling.CyclingRouter(g, document())
+
+
+def test_fragment_origin_uses_nearby_reachable_node_within_radius():
+    r = router([(1, 2, {}), (2, 3, {}), (3, 4, {}), (5, 6, {})])
+    result = r.route(location(5), location(4))
+    assert result['node_ids'] == [1, 2, 3, 4]
+    assert result['snapping_fallback_used']
+    assert result['snapped_origin']['nearest_node_id'] == 5
+    assert 0 < result['snapped_origin']['distance_m'] <= 150
+    assert result['geometry']['coordinates'][0] == list(PLACES[1])
+    assert result['distance_m'] > result['network_distance_m']
+    assert result == r.route(location(5), location(4))
+    with pytest.raises(cycling.DisconnectedCyclingNetwork):
+        r.route(location(5), location(4), max_snap_m=5)
+
+
+def test_oneway_origin_fallback_uses_reachable_candidate_without_reversing_edges():
+    g = graph([(1, 2, {'oneway': 'yes'}), (1, 3, {'oneway': 'yes'}), (3, 4, {})])
+    r = cycling.CyclingRouter(g, document())
+    result = r.route(location(2), location(4))
+    assert result['snapped_origin']['fallback_used']
+    assert result['node_ids'][0] in (1, 3) and result['node_ids'][-1] == 4
+    assert all(g.has_edge(edge['u'], edge['v'], edge['key']) for edge in result['edges'])
+    assert all((edge['u'], edge['v']) != (2, 1) for edge in result['edges'])
+    with pytest.raises(cycling.NoDirectedCyclingRoute):
+        r.route(location(2), location(4), max_snap_m=0)
+
+
+def test_oneway_destination_fallback_can_choose_a_reachable_arrival_node():
+    r = router([(1, 2, {}), (3, 2, {'oneway': 'yes'})])
+    result = r.route(location(1), location(3))
+    assert result['node_ids'] == [1, 2]
+    assert result['snapped_destination']['fallback_used']
+    assert result['snapped_destination']['nearest_node_id'] == 3
+    with pytest.raises(cycling.NoDirectedCyclingRoute):
+        r.route(location(1), location(3), max_snap_m=0)
+
+
+@pytest.mark.parametrize('access', ['destination', 'customers', 'delivery'])
+def test_endpoint_restricted_roads_allow_arrival_and_departure(access):
+    r = router([(1, 2, {}), (2, 3, {'access': access})])
+    arrive = r.route(location(1), location(3), max_snap_m=0)
+    depart = r.route(location(3), location(1), max_snap_m=0)
+    assert arrive['node_ids'] == [1, 2, 3]
+    assert [e['access_scope'] for e in arrive['edges']] == ['through', 'endpoint']
+    assert depart['node_ids'] == [3, 2, 1]
+    assert [e['access_scope'] for e in depart['edges']] == ['endpoint', 'through']
+    assert arrive['endpoint_access_used'] and depart['endpoint_access_used']
+    assert arrive['network_distance_m'] == pytest.approx(depart['network_distance_m'])
+
+
+def test_restricted_street_is_not_a_through_shortcut_between_public_endpoints():
+    r = router([(1, 2, {}), (2, 3, {'access': 'destination'}), (3, 4, {}), (1, 5, {}), (5, 4, {})])
+    result = r.route(location(1), location(4), max_snap_m=0)
+    assert result['node_ids'] == [1, 5, 4]
+    assert not result['endpoint_access_used']
+    assert all(edge['access_scope'] == 'through' for edge in result['edges'])
+
+
+def test_restricted_prefix_cannot_be_reentered_after_public_travel_or_left_in_suffix():
+    r = router([(1, 2, {'access': 'customers'}), (1, 6, {'access': 'customers'}),
+                (6, 3, {'access': 'customers'}), (3, 4, {'access': 'customers'}),
+                (2, 3, {}), (4, 5, {})])
+    assert r.route(location(1), location(5), max_snap_m=0)['node_ids'] == [1, 6, 3, 4, 5]
+    assert r.route(location(5), location(1), max_snap_m=0)['node_ids'] == [5, 4, 3, 6, 1]
+
+
+def test_two_endpoints_within_one_restricted_area_and_identical_restricted_point():
+    r = router([(1, 2, {'access': 'destination'}), (2, 3, {'access': 'destination'})])
+    assert r.csr.nnz == 0
+    result = r.route(location(1), location(3), max_snap_m=0)
+    assert result['node_ids'] == [1, 2, 3] and result['endpoint_access_used']
+    point = r.route(location(2), location(2), max_snap_m=0)
+    assert point['geometry'] == dict(type='Point', coordinates=list(PLACES[2]))
+
+
+def test_endpoint_restricted_oneway_is_not_reversed():
+    r = router([(1, 2, {}), (2, 3, {'access': 'delivery', 'oneway': 'yes'})])
+    assert r.route(location(1), location(3), max_snap_m=0)['node_ids'] == [1, 2, 3]
+    with pytest.raises(cycling.NoDirectedCyclingRoute):
+        r.route(location(3), location(1), max_snap_m=0)
+
+
+def test_endpoint_grants_do_not_leak_into_later_through_routes():
+    r = router([(1, 2, {}), (2, 3, {'access': 'customers'}), (3, 4, {}), (1, 5, {}), (5, 4, {})])
+    before = r.route(location(1), location(4), max_snap_m=0)
+    weights = r.csr.data.copy()
+    assert r.route(location(1), location(3), max_snap_m=0)['endpoint_access_used']
+    assert r.route(location(1), location(4), max_snap_m=0) == before
+    assert (r.csr.data == weights).all()
+
+
+def test_parallel_edges_are_minimized_separately_for_through_and_endpoint_scope():
+    curve = LineString([PLACES[2], (-80.5385, 43.451), PLACES[3]])
+    r = router([(1, 2, {}), (2, 3, {'access': 'customers'}), (2, 3, {'geometry': curve}), (3, 4, {})])
+    through = r.route(location(1), location(4), max_snap_m=0)
+    assert through['edges'][1]['osm_way_id'] == 102
+    assert through['edges'][1]['access_scope'] == 'through'
+    arrive = r.route(location(1), location(3), max_snap_m=0)
+    assert arrive['edges'][-1]['osm_way_id'] == 101
+    assert arrive['edges'][-1]['access_scope'] == 'endpoint'

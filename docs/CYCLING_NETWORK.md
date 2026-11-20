@@ -1,6 +1,21 @@
 # KWC cycling network — Step 3A
 
-Step 3B now adds backend-only distance routing over this cache; see [CYCLING_ROUTING.md](CYCLING_ROUTING.md) for the algorithm, node-snapping limitations, real route results and commands. The Step 3A graph and access policy are unchanged.
+Step 3B adds backend-only distance routing over this cache; see [CYCLING_ROUTING.md](CYCLING_ROUTING.md). The November 20 review adds **access policy 2**: local-access streets are retained separately from through roads. Walking acquisition/routing is unchanged.
+
+## Current reviewed cache: access policy 2
+
+The existing local OSM candidate snapshot was rebuilt without another download. The current graph has **188,569 nodes, 385,211 directed arcs, 38,951 OSM ways and 204,352 source segments**, totalling **4,540.0745 km** of source-segment length / **8,652.6827 km** of directed-arc length. Of these, **380,147 arcs remain through-accessible** and **5,064 are endpoint-only**. The additional streets are not usable as general through shortcuts.
+
+Full topology has **428 weak / 894 strong components**, including restricted streets. Through-only connectivity remains **516 weak / 1,032 strong components**; component audits and cross-city probes explicitly exclude endpoint-only links when describing through access. A connection in full topology alone does not establish a permitted through route.
+
+Current graph-content SHA-256: `d1a5c1f5eba9cc5c7afc5f11e70f5686d43d111ddd075c78e09986a7b19874f2`. Native GraphML save/reload validation passed. GraphML schema remains 1; graph metadata now records `access_policy_version=2`, and every arc records `access_scope`. The router rejects older caches that omitted local-access streets with an explicit rebuild instruction:
+
+```bash
+cd backend
+uv run python -m pipeline.cycling_network build --rebuild
+```
+
+OSMnx is imported lazily only for acquisition and native graph I/O. Shared paths, projection, geometry and audit helpers can be imported by production routing without the optional pipeline extra. Base-dependency import, cache validation and routing were tested using `uv sync --frozen --no-dev` without OSMnx or GeoPandas installed.
 
 This standalone preparation pipeline builds and validates a directed OpenStreetMap cycling graph. It adds no cycling routing, comfort weights, API, frontend, traffic ingestion or municipal-feature matching. It never opens a database connection or applies the pending SQL proposal. Walking acquisition, graph files, feature processing and SciPy routing remain unchanged.
 
@@ -33,7 +48,7 @@ The municipal union receives a **500 m** buffer in UTM17N (EPSG:32617), then ret
 ## Riding access and direction
 
 - Mode-specific bicycle access overrides general vehicle/access restrictions. Direction-specific bicycle/vehicle/access permissions are evaluated separately; `motor_vehicle=no` alone does not prohibit a bicycle.
-- `yes`, `designated`, `official` and `permissive` bicycle access are accepted; `discouraged` remains legal-access evidence, not a comfort recommendation. Explicit `no`, private, destination/customer/delivery-only, permit-required, agricultural/forestry-only, `use_sidepath` and `dismount` links are excluded from this general through-riding graph. No walking/dismount legs are invented.
+- `yes`, `designated`, `official` and `permissive` bicycle access are accepted; `discouraged` remains legal-access evidence, not a comfort recommendation. Explicit `no`, private, permit-required, agricultural/forestry-only, `use_sidepath` and `dismount` links remain excluded. Destination/customer/delivery restrictions are retained as **endpoint-only**, with their original tags and basis. They are unavailable to general through routing; Step 3B allows only an anchored restricted access prefix/suffix. Site conditions and customer/delivery purpose still apply. No walking/dismount legs are invented.
 - Ordinary primary/secondary/tertiary/unclassified/residential/living/service roads use an explicitly recorded **public-road default assumption** when there is no prohibiting tag. An unsigned service road is flagged for review. Dedicated cycleways have their own recorded default. These defaults are assumptions, not legal certification; missing raw tags remain missing.
 - Footways, pedestrian streets, paths, tracks and trunk roads need positive bicycle or vehicle permission. Generic pedestrian `access=yes` alone is insufficient. Ambiguous candidates remain in the raw cache and exclusion audit. Motorways, construction/proposed/abandoned ways, steps, corridors and other non-riding classes are excluded.
 - `oneway:bicycle` (and the legacy `bicycle:oneway`) takes precedence over general `oneway`; roundabouts default to forward-only. `oneway:bicycle=no` enables legitimate reverse cycling. Legacy `opposite*` cycleway tags and supported side-specific cycle-lane `:oneway` values preserve contraflow. An explicit bicycle-oneway tag takes precedence over cycle-lane inference. Unknown/conflicting direction values are excluded, or flagged when only lane detail is unresolved and the ordinary road direction remains usable.
@@ -108,7 +123,9 @@ uv run python -m pytest -q
 uv run ruff check .
 ```
 
-## Real-world validation results
+## Original Step 3A validation results (historical through-only cache)
+
+The following counts/hash describe the original November 19 through-only cache, before access policy 2. Use the reviewed-cache section above and the current generated audit for current totals.
 
 Live acquisition completed on **2026-11-19, America/Toronto**. Overpass reported an OSM base of **2026-11-20T03:49:20Z** (November 19, 22:49 EST). Graph preparation used that native cached response; it was not a second fresh download. The complete response contained 447,222 node/way elements before spatial truncation; the buffered candidate graph contained **354,394 nodes and 406,377 source segments**. The three actual municipal boundaries were fetched live as well.
 

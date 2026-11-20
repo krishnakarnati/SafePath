@@ -11,26 +11,36 @@ Files added:
 - `backend/pipeline/cycling_route.py`: single-route CLI, explicit location verification and real KWC validation/performance runner.
 - `backend/tests/test_cycling_router.py`: offline deterministic tests, including comparison with independent NetworkX distance results.
 
-Step 3A was verified against the actual cache, not assumed complete. The input contains **186,381 nodes and 380,147 directed arcs**. Shared Step 3A validation checks source access/direction rules, IDs, geometry, geodesic lengths, boundaries and connectivity once per load. The full graph-content hash from the new streaming reader matches the previously validated native OSMnx reader exactly:
+Step 3A was verified against the actual cache, not assumed complete. After review, **access policy 2** retains local-access streets separately: the current input has **188,569 nodes and 385,211 directed arcs**, of which **380,147 are through-accessible and 5,064 endpoint-only**. Shared validation checks access/direction/scope, IDs, geometry, geodesic lengths, boundaries and through-only connectivity once per load. Current graph-content hash:
 
 ```text
-218a8bd6c2c098866ac2dde448bd32a863766096144468be52e7460b51ce7856
+d1a5c1f5eba9cc5c7afc5f11e70f5686d43d111ddd075c78e09986a7b19874f2
 ```
 
 See [CYCLING_NETWORK.md](CYCLING_NETWORK.md) for acquisition, access assumptions, the 500 m municipal-union buffer, source attribution and retained disconnected components. The graph is usable for basic routing but has known access-data gaps; none was repaired by inventing a connection or granting missing bicycle permission.
 
 The walking router uses SciPy Dijkstra over its feature store. Its store is symmetric and its reconstruction assumes one segment per pair, so reusing that wrapper would lose cycling direction/parallel-edge semantics. Cycling reuses SciPy, the project's WGS84/UTM17N conventions, and Step 3A loading/validation utilities, with a separate directed index. No walking refactor was needed.
 
+Shared network helpers no longer import OSMnx at module import time. Optional imports are local to acquisition/native graph I/O. Production can import and run `safepath.cycling_router` with core dependencies only: a separate `uv sync --frozen --no-dev` environment, without OSMnx or GeoPandas, passed import, cached-graph validation and route calculation. Acquisition/rebuilding still uses the pipeline extra. Old caches that omitted restricted streets are rejected with an explicit `build --rebuild` instruction; they cannot silently supply incomplete endpoint routing.
+
+Review changes also update `pipeline/cycling_access.py` to distinguish endpoint permission, `pipeline/cycling_network.py` to retain/audit scope and import OSMnx lazily, and both cycling test modules. The CLI validation report records endpoint-access use, fallback flags and selected snap records.
+
 ## Algorithm and exact edge identity
 
 1. Validate the graph once, retain all directed Edge records and compact them into reusable routing arrays/records. Repeated raw way tags share storage. The temporary NetworkX loader graph is released after compilation.
-2. Assign node rows in sorted OSM-ID order. For each **ordered** node pair select the shortest permitted edge, breaking equal-edge ties by stable cycling ID/key. Construct a directed SciPy CSR matrix with one entry per pair, preventing CSR duplicate summation from adding parallel-edge lengths together.
-3. Run [`scipy.sparse.csgraph.dijkstra`](https://docs.scipy.org/doc/scipy/reference/generated/scipy.sparse.csgraph.dijkstra.html) with `directed=True`, positive distance weights and a single origin. Reconstruct predecessor nodes, then resolve each hop to the exact selected `(u, v, key, cycling_edge_id)` record.
+2. Assign node rows in sorted OSM-ID order. For each **ordered** node pair select the shortest edge separately for through and endpoint-only access, breaking equal-edge ties by stable cycling ID/key. Build directed CSR indexes without summing parallel-edge lengths. Through routing never includes endpoint-only arcs.
+3. Select reachable endpoint candidates using a strongly-connected-component condensation graph, including directionality. At most the two nearest candidates per SCC are needed to retain the best distinct-node pair. There is no Dijkstra per candidate pair. Run [`scipy.sparse.csgraph.dijkstra`](https://docs.scipy.org/doc/scipy/reference/generated/scipy.sparse.csgraph.dijkstra.html) once for the chosen pair, reconstruct state/node predecessors, then resolve physical hops to the exact selected `(u, v, key, cycling_edge_id)` records.
 4. Recheck the selected edges against Step 3A bicycle-access rules. Assemble their actual geometry, checking orientation and exact endpoint continuity. Preserve curves and intermediate vertices, removing only consecutive duplicate positions. Never draw a replacement chord for a curved edge or insert a segment across a gap.
 
 All parallel records remain available even when the distance-only CSR chooses a minimum. Bicycle contraflow is usable only when Step 3A contains the corresponding permitted reverse arc. A general one-way road is never automatically made bidirectional. Invalid/missing/nonpositive/nonfinite/inconsistent lengths fail validation rather than being clamped into apparently usable weights.
 
 Results are deterministic for unchanged input and the tested Python/library environment. SciPy does not promise the same equal-cost *whole path* across library versions; engine versions and graph provenance are returned. No travel time, elevation, traffic or comfort score is invented.
+
+### Endpoint-only streets
+
+Destination/customer/delivery tags are retained as `access_scope="endpoint"`, rather than being deleted or made generally public. A connected restricted zone is eligible only when anchored at the original nearest origin/destination node. Query-specific travel states allow a **restricted prefix → public through travel → restricted suffix**. A trip wholly inside one eligible restricted zone also works. Once public travel begins it cannot re-enter the origin access layer; after entering destination access it cannot leave for another public shortcut. Private/prohibited/unknown bicycle access remains blocked, including node restrictions and conditional rules.
+
+Zero-cost transitions change travel state at the **same OSM node**; they add no geographic road, geometry or distance. Every physical edge still has a positive validated length and preserves its direction/key. Access basis and scope remain visible in the response. Customer/delivery eligibility depends on trip purpose and site conditions; routing to an endpoint does not certify those conditions. The system does not infer untagged property boundaries from a gate or grant broad access to unrelated nearby sites.
 
 ## Coordinate formats and node snapping
 
@@ -38,13 +48,13 @@ Python input is **`(latitude, longitude)`**, `Coordinate(lat, lng)`, or **`{"lat
 
 This is an explicitly **node-based baseline**, matching the existing walking architecture. Step 3A retains intermediate OSM shape nodes, so candidates are more frequent than intersections alone. Edge snapping would require virtual directed-edge splitting, partial curved geometries and direction-aware same-edge cases; it is deferred rather than approximated with illegal links.
 
-- A reusable UTM17N KD-tree selects the nearest retained OSM node. Reported snap distances are WGS84 geodesic metres.
-- The default maximum is **150 m**, configurable per call via `max_snap_m` and via CLI `--max-snap-m`. The actual nearest node is retained; exceeding the limit is an explicit error.
-- Report up to four nearby node candidates within 5 m of the nearest projected distance, from the eight nearest nodes examined. Their weak-component labels expose possible ambiguity. This is diagnostic, not an assertion that any alternative is accessible from the input.
-- No automatic snap to the largest component or a farther reachable road. A nearby disconnected trail, opposite carriageway or grade-separated path is never connected by proximity. Weak components distinguish disconnection from failure to find a route in the requested direction.
-- Node snapping can miss a long edge whose endpoints are far away, select the wrong road side/level, add a detour, or choose a tiny disconnected fragment. A suitable connected node does not establish a legal way to reach it from a building entrance or across a river/fence.
+- A reusable UTM17N KD-tree finds candidates inside a slightly expanded radius; final eligibility/ranking uses WGS84 geodesic metres.
+- The maximum is **150 m**, configurable per call via `max_snap_m` or CLI `--max-snap-m`. Only candidates actually within that limit are eligible. If the nearest pair is reachable it remains selected.
+- When the nearest pair is disconnected or fails in the requested direction, choose the reachable pair with the smallest combined snap distance, with stable tie breaks. This can select a nearby connected street or a usable arrival/departure node on a one-way network. Initial distinct snaps cannot be collapsed onto one node or merely swapped to make a failed trip appear successful.
+- Snap records disclose `fallback_used`, original `nearest_node_id`/distance, chosen node/distance, candidate count and up to four nearby candidates. Their weak-component labels refer to the through index and are local diagnostics, not persistent component identities or proof of a legal connector.
+- Reachability checks use mapped directed paths; geographically close roads are never stitched together. Node snapping can still select the wrong carriageway/level or require an inaccessible connector. A reachable alternative does not establish a legal way to reach it from a building entrance or across a river/fence.
 
-**Connector distances are unverified distances, not cycling infrastructure.** `network_distance_m` is the sum of traversed graph-edge lengths. `connector_distance_m` is the sum of origin/destination straight-line geodesic snap distances; `distance_m` is their sum. Only the network portion appears in route geometry. The objective minimizes network distance between these fixed snaps; this is not a claim of the shortest legal route between arbitrary exact building points.
+**Connector distances are unverified distances, not cycling infrastructure.** `network_distance_m` sums traversed physical edges. `connector_distance_m` sums the chosen origin/destination geodesic snap distances; `distance_m` is their sum. Only network geometry is drawn. Candidate selection prioritizes the nearest reachable endpoints, then Dijkstra minimizes network distance for that pair and its access context. It does not globally minimize total distance over all possible snaps or certify connectors as legal cycling links.
 
 Identical requested coordinates produce no trip: zero network/connector/total distance, no edges, and a GeoJSON Point at the snapped node; actual snap diagnostics are still returned. Distinct requested coordinates that snap to the same node also return a Point and no network edges, but include both unverified connector distances. No invalid zero-length LineString is returned.
 
@@ -71,10 +81,12 @@ The response is JSON-compatible and includes:
 |---|---|
 | `origin`, `destination` | Original latitude/longitude objects |
 | `snapped_origin`, `snapped_destination` | Node IDs, coordinates, snap distances, method, nearby candidates, unverified-connector flag |
+| `snapping_fallback_used` | Whether connectivity/direction required a different endpoint node |
+| `endpoint_access_used` | Whether a physical restricted access leg was traversed |
 | `network_distance_m` | Actual traversed edge-length sum |
 | `connector_distance_m`, `distance_m` | Unverified connector estimates and combined reported total |
 | `node_ids` | Ordered actual OSM node IDs |
-| `edges` | Ordered u/v/key, cycling ID, source-segment ID, OSM way ID, distance, name/highway, access basis/ambiguities and actual edge GeoJSON |
+| `edges` | Ordered u/v/key, cycling ID, source-segment ID, OSM way ID, distance, name/highway, access basis/scope/ambiguities and actual edge GeoJSON |
 | `geometry` | Continuous GeoJSON LineString, or Point when no network movement is needed |
 | `edge_count`, `highway_distance_m` | Traversed arc count and distance distribution |
 | `graph` | Content hash, original acquisition/configuration metadata, cache identity and engine versions |
@@ -91,8 +103,8 @@ All domain failures derive from `CyclingError`, with a stable `.code`, message a
 | `cycling_cache_invalid` | Corrupt/incompatible schema, failed access/length/geometry validation, dangling data, or discontinuous geometry |
 | `outside_cycling_area` | Origin or destination outside the supported buffered polygon |
 | `snap_too_far` | Nearest node exceeds the configured maximum |
-| `disconnected_cycling_network` | Snaps belong to different weak components |
-| `no_directed_cycling_route` | Same weak component but no directed path in the requested direction |
+| `disconnected_cycling_network` | No eligible candidate pair within the limit connects through the permitted network |
+| `no_directed_cycling_route` | Candidate weak connectivity exists but no eligible directed route exists |
 
 Connectivity failures include both successful snap records so a future caller can explain the selected endpoints. The CLI emits an error JSON object on stderr and exits nonzero for a failed single-route request. The multi-trip validator records each failure alongside successes; it does not invent substitute routes. A supported cache schema does not imply fresh OSM data: provenance timestamps remain visible, and data refresh is explicit.
 
@@ -105,7 +117,7 @@ cd backend
 uv sync --frozen --extra pipeline
 ```
 
-If the Step 3A graph is absent, build it explicitly:
+If the Step 3A graph is absent, download and build it explicitly. If an existing cache predates access policy 2, only `build --rebuild` is needed, using the already downloaded candidate snapshot:
 
 ```bash
 uv run python -m pipeline.cycling_network download
@@ -162,17 +174,17 @@ Distances were calculated, not hardcoded expectations:
 | Uptown → Kitchener City Hall | 3,351.322 m | 3,391.974 m | 195 | 11.96 / 28.70 m |
 | Kitchener City Hall → Galt City Hall | 20,274.222 m | 20,338.145 m | 546 | 28.70 / 35.23 m |
 
-Every successful trip passed available bicycle-access checks and geometry continuity checks, and five repeat calculations produced identical complete route responses. The validated graph-content hash remains identical to Step 3A. These are minimum-distance results on the available directed graph, not comfort recommendations or proof that every real-world turn/connector is legal.
+Every successful trip passed available bicycle-access checks and geometry continuity checks, and five repeat calculations produced identical complete route responses. All five original representative routes retain their previous node/edge distances after the review fixes. The new cache hash changes because endpoint-access streets/scopes are now retained. These are minimum-distance results on the available directed graph, not comfort recommendations or proof that every real-world turn/connector is legal.
 
 Independent checks of the exported GeoJSON also found valid line geometry and geodesic length sums matching the reported network distances within **0.000001 m**. Network/straight-line distance ratios between snapped endpoints were **1.277, 1.341, 1.055, 1.172 and 1.145**, respectively. No extreme geometric detour appeared in these five samples; these ratios do not establish access-data completeness.
 
-**Known failure retained:** the Step 3A UW fragment [node 1976894076](https://www.openstreetmap.org/node/1976894076), at 43.4728674 / -80.541882, still returns `disconnected_cycling_network` when routed to Uptown. Its origin snap distance is **0 m**, and the destination snap is **11.96 m**; no network distance or edge sequence is fabricated. Its coordinates come from the actual current graph. It sits on the six-node bicycle-permitted footway island surrounded by footways with unknown bicycle permission. No broader permission, alternate snap or invented link was introduced. The successful university trip starts at a different verified campus point; it does not prove every UW endpoint is connected.
+**UW fragment fallback now succeeds:** the request at [node 1976894076](https://www.openstreetmap.org/node/1976894076), 43.4728674 / -80.541882, selects reachable node **1606967779** about **40.03 m** away and arrives at Uptown with an **11.96 m** destination snap. Network distance is **2,084.506 m**, combined reported distance **2,136.494 m**, over **144 physical arcs**. The response explicitly flags the fallback. The six-node island and its unknown-permission adjoining footways are unchanged; no missing road or bicycle permission was invented. The 40 m connector remains unverified and is not drawn as cycling infrastructure. Tightening the radius to exclude reachable alternatives still produces a clear failure.
 
 ## Performance and quality
 
 Live performance measurements and limitations are recorded with the validation snapshot. This is a cold graph load followed by warm calculations in the same process, not a claim about public API latency. Each standalone CLI invocation starts a new process and must load/validate again. Future FastAPI integration should initialize one reusable router before accepting interactive cycling requests.
 
-Final measured snapshot: **2026-11-20T17:27:55Z**, Windows, Python **3.12.16**, SciPy **1.18.1**, NetworkX **3.7**, and Step 3A OSMnx **2.1.1** metadata.
+The following timing table records the **pre-review baseline**, 2026-11-20T17:27:55Z. Current reviewed-cache measurements are recorded in the generated validation report; Windows/Python **3.12.16**, SciPy **1.18.1**, NetworkX **3.7** and source OSMnx **2.1.1** were used. Runtime imports do not require OSMnx.
 
 | Cold-load measurement | Result |
 |---|---:|
@@ -194,12 +206,26 @@ Final measured snapshot: **2026-11-20T17:27:55Z**, Windows, Python **3.12.16**, 
 
 These timings include input/snapping, the directed search, permission rechecks and response/geometry construction, excluding JSON printing and disk exports. They vary with CPU contention and machine state. The generic OSMnx/NetworkX XML load initially retained roughly **5 GiB**; the schema-specific streaming reader preserves the same graph digest at the measured lower memory footprint. Full integrity validation remains the main startup cost; no validation is skipped merely to improve timings. A later compact, validated runtime cache could reduce cold-start cost, but no additional cache format or infrastructure is introduced here.
 
-**347 backend tests passed, 8 database-dependent tests skipped; Ruff passed.** The **50 new routing tests** use small synthetic graphs and local temporary files; they never download KWC or connect to a database. Coverage includes one-way/contraflow permissions, exact parallel-edge selection, an independent NetworkX distance oracle, curved/reverse geometry, discontinuities, same-position/zero-edge responses, connector accounting, coordinate validation, nearby parallel components, distance thresholds, unavailable/corrupt/incompatible caches, file replacement/invalidation and CLI validation success/failure reporting. Streaming/native OSMnx reader audits agree in synthetic round-trip tests and on the full real cache's content hash.
+**367 backend tests passed, 8 database-dependent tests skipped; Ruff passed.** Regression coverage now includes production import/routing with optional packages blocked, legacy-policy cache rejection, reachable fragment/one-way origin and destination alternatives, strict snap limits, endpoint arrival/departure for all three restriction types, fully restricted trips, restricted one-way direction, and prevention of restricted through shortcuts or re-entry after public travel. Tests also verify separate parallel-edge selection by access scope and that endpoint grants do not leak between requests. Audit tests distinguish full topology from through-only connectivity. Existing distance/parallel-edge/geometry/cache tests and pedestrian tests also pass. A separate actual base-only installation was validated with `uv sync --frozen --no-dev`; neither OSMnx nor GeoPandas was installed there.
+
+### Reviewed-cache live validation
+
+The policy-2 snapshot was revalidated at **2026-11-20T18:21:16Z**. The five original KWC trips remain successful with unchanged network distances. Median warm times were **20.69, 17.97, 23.19, 23.03 and 29.98 ms** in table order; the UW-fragment fallback took **19.54 ms** median. Cold initialization was **117.71 s** (55.41 s streaming load, 57.72 s full audit, 3.94 s compilation plus cleanup); peak/resident memory were **979.89 / 903.34 MiB**. These are measured single-process results, not guaranteed service latencies.
+
+Additional probes used exact node coordinates from the same cached OSM graph, with `max_snap_m=0` for the restricted access legs:
+
+| Probe | Actual source | Result |
+|---|---|---|
+| Destination-only entry → interior | Way **99354367**, nodes **24942091 → 12457794678** | **6.503 m**, endpoint scope used |
+| Customer-only entry → interior | Way **775869717**, nodes **300707133 → 9454709368** | **8.899 m**, endpoint scope used |
+| One-way sink → Kitchener City Hall | Node **15062379** | Reachable fallback node **10795848526**, **34.80 m** snap, **7,324.195 m** network distance |
+
+The sink is also in a small through component; synthetic same-component one-way cases independently verify `NoDirectedCyclingRoute` recovery. No suitable delivery-only public-entry/interior pair was found by this snapshot probe; delivery arrival/departure and directionality were validated synthetically, not claimed as a successful live example. Extra probe inputs, selected edge IDs and outcomes are in ignored `review_access_validation.json`; current scope/component metrics are in `audit.json`.
 
 ## Readiness and remaining limits
 
-**Ready as the basic distance-routing foundation for Step 4 development.** Existing walking, frontend, API and Supabase functionality remain unchanged; Step 4 has not been implemented. Cold-start cost, node-based endpoint uncertainty and the known UW fragment remain explicit practical limitations before interactive production use.
+**Ready as the basic distance-routing foundation for Step 4 development.** Existing walking, frontend, API and Supabase functionality remain unchanged; Step 4 has not been implemented. Cold-start cost and unverified node-snap connectors remain practical limitations. The UW fragment no longer forces failure when a reachable alternative exists within the configured radius.
 
 Step 3A access defaults still apply: many ordinary roads/services lack explicit bicycle tags, barriers may be uncertain, and timed/lane-specific permissions are conservatively excluded. This module does not add a turn-restriction engine (`no_*`, `only_*`, via-way/node, bicycle exceptions or timed turns). Routes are not guaranteed legal under every unmapped or unimplemented restriction. Geographic proximity never substitutes for mapped connectivity.
 
-Future comfort weighting must calculate costs on **all retained parallel Edge records**, then reselect the minimum-cost edge for each ordered node pair and rebuild the directed search index. Reusing the current distance-only pair selection could discard a longer, more comfortable parallel option. Exact edge/way/source-segment identities and full geometry are preserved to support that work, without adding any comfort calculation now.
+Future comfort weighting must calculate costs on **all retained parallel Edge records**, then reselect the minimum-cost edge for each ordered node pair and access scope and rebuild the directed search index. It must preserve the restricted prefix/suffix state rules. Reusing distance-only pair selection could discard a longer, more comfortable parallel option. Exact edge/way/source-segment identities and full geometry remain available, without adding comfort calculation now.

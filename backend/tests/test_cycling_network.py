@@ -214,6 +214,45 @@ def test_arbitrary_walking_graph_cannot_be_used_as_cycling_candidates():
         cycling.build_graph(raw)
 
 
+@pytest.mark.parametrize('access', ['destination', 'customers', 'delivery'])
+def test_endpoint_access_is_retained_but_classified_separately(access):
+    decision = decide({'highway': 'residential', 'access': access}, allow_endpoint=True)
+    assert decision.directions == decision.endpoint_directions == (1, -1)
+    graph = cycling.build_graph(source([(1, 2, {'access': access})]))
+    assert {edge['access_scope'] for _, _, edge in graph.edges(data=True)} == {'endpoint'}
+    cycling.audit(graph)
+
+
+def test_endpoint_permission_does_not_override_prohibitions_or_unknown_footway_access():
+    for tags in ({'highway': 'residential', 'access': 'private'},
+                 {'highway': 'residential', 'access': 'destination', 'bicycle': 'no'},
+                 {'highway': 'footway', 'access': 'customers'},
+                 {'highway': 'residential', 'access': 'delivery', 'access:conditional': 'no @ (night)'}):
+        assert not decide(tags, allow_endpoint=True).directions
+    assert not decide({'highway': 'residential', 'access': 'destination'}, {'access': 'private'}, allow_endpoint=True).directions
+
+
+def test_direction_specific_and_node_endpoint_scopes_survive_graph_validation():
+    raw = source([(1, 2, {'bicycle:forward': 'yes', 'bicycle:backward': 'destination'})])
+    graph = cycling.build_graph(raw)
+    assert graph[1][2][0]['access_scope'] == 'through'
+    assert graph[2][1][0]['access_scope'] == 'endpoint'
+    cycling.audit(graph)
+    raw.nodes[1]['access'] = 'customers'
+    graph = cycling.build_graph(raw)
+    assert {data['access_scope'] for _, _, data in graph.edges(data=True)} == {'endpoint'}
+    cycling.audit(graph)
+
+
+def test_full_topology_audit_does_not_claim_through_connectivity_across_endpoint_roads():
+    raw = source([(1, 2, {}), (2, 3, {'access': 'customers'}), (3, 4, {})])
+    graph = cycling.build_graph(raw)
+    report = cycling.audit(graph)
+    assert report['weak_components'] == 1
+    assert report['through_weak_components'] == 2
+    assert report['access_scope_directed_edges'] == {'through': 4, 'endpoint': 2}
+
+
 def test_installed_osmnx_source_orientation_and_parallel_way_contract(tmp_path):
     # Exercise the installed OSMnx reader, not a hand-built approximation of its flags.
     path = tmp_path / 'source.osm'

@@ -17,7 +17,6 @@ from pathlib import Path
 
 import networkx as nx
 import numpy as np
-import osmnx as ox
 import shapely
 from pyproj import Geod, Transformer
 from scipy.spatial import cKDTree
@@ -34,6 +33,7 @@ GRAPH = OUTPUT / 'cycling_network.graphml'
 REPORT = OUTPUT / 'audit.json'
 BUFFER_M = 500
 SCHEMA = 1
+ACCESS_POLICY_VERSION = 2
 FILTER = '["highway"]["area"!~"yes"]'
 CITIES = {'kitchener': 2062153, 'waterloo': 2062154, 'cambridge': 2062152}
 GEOD = Geod(ellps='WGS84')
@@ -108,6 +108,8 @@ def get_boundaries(*, refresh=False):
         document = json.loads(BOUNDARIES.read_text(encoding='utf-8'))
         municipal_geometries(document)
         return document
+    import osmnx as ox
+
     features = []
     for city, relation in CITIES.items():
         # Relation IDs disambiguate Cambridge, Ontario from other cities with that name.
@@ -138,6 +140,7 @@ def acquisition_settings(*, fresh=False, endpoint='https://overpass-api.de/api')
     payloads, including cached payloads, before OSMnx can build a plausible partial graph.
     The native OSMnx HTTP client/retry/cache remains in use.
     """
+    import osmnx as ox
     from osmnx import _overpass
 
     updates = dict(use_cache=not fresh, cache_folder=RAW / 'http_cache', all_oneway=True,
@@ -181,6 +184,8 @@ def metadata(graph):
 
 
 def load_candidates(path=CANDIDATES):
+    import osmnx as ox
+
     graph = ox.load_graphml(path, edge_dtypes={'oneway': str})
     if metadata(graph).get('source_direction') != 'osmnx_all_oneway':
         raise ValueError('Candidate graph must preserve OSM source directions')
@@ -188,6 +193,8 @@ def load_candidates(path=CANDIDATES):
 
 
 def download(document, *, rebuild=False, fresh=False, endpoint='https://overpass-api.de/api'):
+    import osmnx as ox
+
     if CANDIDATES.exists() and not rebuild:
         graph = load_candidates()
         if metadata(graph)['boundary_hash'] != boundary_hash(document):
@@ -231,7 +238,7 @@ def build_graph(raw):
                 if k not in {'length', 'geometry', 'osmid', 'reversed'}}
         # OSMnx all_oneway still reverses ways tagged -1/reverse/T. Undo that first.
         source_u, source_v = (v, u) if tags.get('oneway') in {'-1', 'reverse', 'T'} else (u, v)
-        decision = decide(tags, raw.nodes[source_u], raw.nodes[source_v])
+        decision = decide(tags, raw.nodes[source_u], raw.nodes[source_v], allow_endpoint=True)
         flags.update(decision.ambiguities)
         if not decision.directions:
             reason = decision.excluded_reason
@@ -261,6 +268,7 @@ def build_graph(raw):
             edge.update(osm_tags=tags, source_u=source_u, source_v=source_v, source_segment_id=segment,
                         cycling_edge_id=f'{segment}:{direction}', cycling_direction=direction,
                         access_basis=basis, ambiguities=list(decision.ambiguities),
+                        access_scope='endpoint' if direction in decision.endpoint_directions else 'through',
                         oneway=len(decision.directions) == 1, reversed=direction == -1, length=length,
                         geometry=geometry if direction == 1 else LineString(list(geometry.coords)[::-1]))
             graph.add_edge(start, end, **edge)
@@ -271,12 +279,13 @@ def build_graph(raw):
     filter_gaps, gap_samples = Counter(), []
     for u, v, attributes in raw.edges(data=True):
         if u in labels and v in labels and labels[u] != labels[v]:
-            reason = decide(attributes, raw.nodes[u], raw.nodes[v]).excluded_reason
+            reason = decide(attributes, raw.nodes[u], raw.nodes[v], allow_endpoint=True).excluded_reason
             filter_gaps[reason or 'unexpected_eligible_gap'] += 1
             if len(gap_samples) < 20:
                 gap_samples.append(dict(osmid=int(attributes['osmid']), u=u, v=v, reason=reason,
                                         highway=attributes.get('highway'), bicycle=attributes.get('bicycle')))
     manifest = {**manifest, 'built_at': now(), 'graph_kind': 'cycling_riding',
+                'access_policy_version': ACCESS_POLICY_VERSION,
                 'length_method': 'WGS84 ellipsoidal geodesic over oriented OSM node geometry',
                 'source_nodes': raw.number_of_nodes(), 'source_segments': raw.number_of_edges(),
                 'excluded_source_segments': dict(excluded), 'excluded_sample_osm_ways': excluded_samples,
@@ -290,6 +299,8 @@ def build_graph(raw):
 
 
 def save_graph(graph, path):
+    import osmnx as ox
+
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + '.tmp')
@@ -301,6 +312,8 @@ def save_graph(graph, path):
 
 
 def load_graph(path=GRAPH):
+    import osmnx as ox
+
     graph = ox.load_graphml(path, edge_dtypes={'source_u': int, 'source_v': int, 'cycling_direction': int})
     if metadata(graph).get('graph_kind') != 'cycling_riding':
         raise ValueError('Not a built cycling graph')
@@ -312,11 +325,14 @@ def audit(graph, document=None):
     if not isinstance(graph, nx.MultiDiGraph) or not graph.is_directed() or str(graph.graph.get('crs')).upper() != 'EPSG:4326':
         raise ValueError('Expected a directed WGS84 MultiDiGraph')
     manifest = metadata(graph)
+    if manifest.get('access_policy_version', 1) not in (1, ACCESS_POLICY_VERSION):
+        raise ValueError('Unsupported cycling access policy; rebuild the cycling graph')
     if not graph.number_of_edges():
         raise ValueError('Empty cycling graph')
     digest = hashlib.sha256()
     missing, classes, bicycle, access, directions, ambiguity = (Counter() for _ in range(6))
     segments, ways, edge_ids = {}, set(), set()
+    scope_counts, scope_lengths, through_nodes = Counter(), Counter(), set()
     bounds = [math.inf, math.inf, -math.inf, -math.inf]
     for node, attributes in sorted(graph.nodes(data=True)):
         x, y = float(attributes['x']), float(attributes['y'])
@@ -338,11 +354,19 @@ def audit(graph, document=None):
             if not np.allclose(point[:2], (graph.nodes[node]['x'], graph.nodes[node]['y']), atol=1e-7, rtol=0):
                 raise ValueError(f'Geometry direction/endpoints disagree: {u}, {v}, {key}')
         su, sv, direction = edge['source_u'], edge['source_v'], edge['cycling_direction']
-        allowed = decide(edge['osm_tags'], graph.nodes[su], graph.nodes[sv])
+        endpoint_policy = manifest.get('access_policy_version', 1) == ACCESS_POLICY_VERSION
+        allowed = decide(edge['osm_tags'], graph.nodes[su], graph.nodes[sv], allow_endpoint=endpoint_policy)
         if direction not in allowed.directions or (u, v) != ((su, sv) if direction == 1 else (sv, su)):
             raise ValueError(f'Prohibited or incorrectly directed cycling edge: {u}, {v}, {key}')
         if edge['oneway'] != (len(allowed.directions) == 1) or edge['access_basis'] != allowed.bases[allowed.directions.index(direction)]:
             raise ValueError('Cycling access/direction metadata disagrees with policy')
+        if endpoint_policy and edge.get('access_scope') != ('endpoint' if direction in allowed.endpoint_directions else 'through'):
+            raise ValueError('Cycling endpoint-access scope disagrees with policy')
+        scope = edge.get('access_scope', 'through')
+        scope_counts[scope] += 1
+        scope_lengths[scope] += length
+        if scope == 'through':
+            through_nodes.update((u, v))
         if edge['cycling_edge_id'] in edge_ids:
             raise ValueError('Duplicate cycling edge identity')
         edge_ids.add(edge['cycling_edge_id'])
@@ -360,6 +384,10 @@ def audit(graph, document=None):
                                  sort_keys=True, default=str).encode())
     weak = sorted(nx.weakly_connected_components(graph), key=len, reverse=True)
     strong = sorted(nx.strongly_connected_components(graph), key=len, reverse=True)
+    through_graph = nx.subgraph_view(graph, filter_node=lambda node: node in through_nodes,
+                                    filter_edge=lambda u, v, key: graph.edges[u, v, key].get('access_scope', 'through') == 'through')
+    through_weak = sorted(nx.weakly_connected_components(through_graph), key=len, reverse=True)
+    through_strong = sorted(nx.strongly_connected_components(through_graph), key=len, reverse=True)
     result = dict(schema_version=SCHEMA, provenance=manifest, nodes=graph.number_of_nodes(),
                   directed_edges=graph.number_of_edges(), unique_osm_ways=len(ways), physical_segments=len(segments),
                   directed_length_km=total / 1000, physical_length_km=sum(segments.values()) / 1000,
@@ -372,6 +400,12 @@ def audit(graph, document=None):
                   general_access_directed_edges=dict(access), directions=dict(directions), missing_attributes=dict(missing),
                   ambiguous_directed_edges=sum(bool(e['ambiguities']) for _, _, e in graph.edges(data=True)),
                   ambiguity_flags_directed_edges=dict(ambiguity), graph_content_sha256=digest.hexdigest())
+    result.update(access_scope_directed_edges=dict(scope_counts),
+                  access_scope_directed_length_km={scope: length / 1000 for scope, length in scope_lengths.items()},
+                  through_nodes=len(through_nodes), through_weak_components=len(through_weak),
+                  through_strong_components=len(through_strong),
+                  through_largest_weak_nodes=len(through_weak[0]) if through_weak else 0,
+                  through_largest_strong_nodes=len(through_strong[0]) if through_strong else 0)
     if document is not None:
         if manifest['boundary_hash'] != boundary_hash(document):
             raise ValueError('Cached graph belongs to different municipal boundaries')
@@ -379,7 +413,9 @@ def audit(graph, document=None):
         points = shapely.points([(attrs['x'], attrs['y']) for _, attrs in graph.nodes(data=True)])
         result['municipal_nodes'] = {city: int(shapely.covers(boundary, points).sum()) for city, boundary in cities.items()}
         result['nodes_outside_municipal_union'] = int((~shapely.covers(shapely.union_all(list(cities.values())), points)).sum())
-        result['connectivity_probes'] = connectivity_probes(graph, weak, strong)
+        result['connectivity_probes'] = (connectivity_probes(through_graph, through_weak, through_strong)
+                                         if through_nodes else dict(unavailable='No through-accessible nodes'))
+        result['connectivity_probes']['access_scope'] = 'through_only'
     return result
 
 

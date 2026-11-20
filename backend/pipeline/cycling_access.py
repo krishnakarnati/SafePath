@@ -6,7 +6,8 @@ Directions are relative to the ORIGINAL OSM way-node order, not motor-traffic or
 from dataclasses import dataclass
 
 ALLOW = {'yes', 'designated', 'official', 'permissive', 'discouraged'}
-DENY = {'no', 'private', 'destination', 'customers', 'delivery', 'agricultural', 'forestry',
+ENDPOINT_ONLY = {'destination', 'customers', 'delivery'}
+DENY = {'no', 'private', 'agricultural', 'forestry',
         'permit', 'permit_required', 'use_sidepath', 'dismount'}
 ROAD_DEFAULT = {'primary', 'primary_link', 'secondary', 'secondary_link', 'tertiary', 'tertiary_link',
                 'unclassified', 'residential', 'living_street', 'service', 'road'}
@@ -34,18 +35,28 @@ class Decision:
     bases: tuple[str, ...] = ()
     ambiguities: tuple[str, ...] = ()
     excluded_reason: str | None = None
+    endpoint_directions: tuple[int, ...] = ()
 
 
 def conditional(tags):
     return any(tags.get(key) for key in CONDITIONAL)
 
 
-def permission(tags, direction, *, node=False):
+def permission(tags, direction, *, node=False, allow_endpoint=False):
     suffix = 'forward' if direction == 1 else 'backward'
+    endpoint_basis = None
     for key in (f'bicycle:{suffix}', 'bicycle', f'vehicle:{suffix}', 'vehicle', f'access:{suffix}', 'access'):
         value = tag(tags, key)
         if not value:
             continue
+        if value in ENDPOINT_ONLY:
+            if not allow_endpoint:
+                return False, f'{key}={value}'
+            endpoint_basis = f'endpoint:{key}={value}'
+            if node or key.startswith(('bicycle', 'vehicle')):
+                return True, endpoint_basis
+            # Destination access alone does not establish bicycle permission on a footway.
+            break
         if value in DENY:
             return False, f'{key}={value}'
         if value not in ALLOW:
@@ -59,14 +70,14 @@ def permission(tags, direction, *, node=False):
     if node:
         if tag(tags, 'barrier') in {'wall', 'fence', 'retaining_wall', 'block'}:
             return False, 'blocking_barrier'
-        return True, 'node_no_explicit_prohibition'
+        return True, endpoint_basis or 'node_no_explicit_prohibition'
     highway = tag(tags, 'highway')
     if highway in ROAD_DEFAULT:
         if tag(tags, 'service') == 'private':
             return False, 'service=private'
-        return True, 'public_road_default'
+        return True, endpoint_basis or 'public_road_default'
     if highway == 'cycleway':
-        return True, 'cycleway_default'
+        return True, endpoint_basis or 'cycleway_default'
     return False, 'ambiguous_no_bicycle_permission'
 
 
@@ -80,7 +91,7 @@ def direction_values(value):
     return ()
 
 
-def decide(tags, start_node=None, end_node=None):
+def decide(tags, start_node=None, end_node=None, *, allow_endpoint=False):
     """Return riding directions, preserving uncertainty without guessing through restrictions."""
     nodes = (start_node or {}, end_node or {})
     highway = tag(tags, 'highway')
@@ -123,19 +134,24 @@ def decide(tags, start_node=None, end_node=None):
     if any(tag(tags, k) for k in ('bicycle:lanes', 'access:lanes')):
         # Unsupported lane permissions must not be treated as whole-way permission.
         return Decision((), ambiguities=('lane_access_unresolved',), excluded_reason='lane_access_unresolved')
-    allowed, bases, rejected = [], [], []
+    allowed, bases, rejected, endpoint_directions = [], [], [], []
     for direction in sorted(directions, reverse=True):
-        permitted, basis = permission(tags, direction)
+        permitted, basis = permission(tags, direction, allow_endpoint=allow_endpoint)
         for node in nodes:
-            node_allowed, node_basis = permission(node, direction, node=True)
+            node_allowed, node_basis = permission(node, direction, node=True, allow_endpoint=allow_endpoint)
             if not node_allowed:
                 permitted, basis = False, 'node:' + node_basis
+            elif permitted and node_basis.startswith('endpoint:'):
+                basis = 'endpoint:node:' + node_basis.removeprefix('endpoint:') + ';' + basis
         if permitted:
             allowed.append(direction)
             bases.append(basis)
+            if basis.startswith('endpoint:'):
+                endpoint_directions.append(direction)
         else:
             rejected.append(basis)
             if 'ambiguous_' in basis:
                 flags.append(basis)
     return Decision(tuple(allowed), tuple(bases), tuple(sorted(set(flags))),
-                    None if allowed else (rejected[0] if rejected else 'no_permitted_direction'))
+                    None if allowed else (rejected[0] if rejected else 'no_permitted_direction'),
+                    tuple(endpoint_directions))

@@ -123,6 +123,9 @@ def validate_kwc(router, locations_path=LOCATIONS, output=VALIDATION, *, cache_r
                                 total_distance_m=route['distance_m'], connector_distance_m=route['connector_distance_m'],
                                 edge_count=route['edge_count'], origin_snap_m=route['snapped_origin']['distance_m'],
                                 destination_snap_m=route['snapped_destination']['distance_m'],
+                                snapping_fallback_used=route['snapping_fallback_used'],
+                                endpoint_access_used=route['endpoint_access_used'],
+                                snapped_origin=route['snapped_origin'], snapped_destination=route['snapped_destination'],
                                 initial_route_ms=initial_ms, repeated_route_ms=timings,
                                 permissions_checked=True, geometry_continuous=True, deterministic=True,
                                 highway_distance_m=route['highway_distance_m'], geojson_path=str(path)))
