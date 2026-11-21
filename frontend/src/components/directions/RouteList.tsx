@@ -16,7 +16,7 @@ interface RouteListProps {
 }
 
 /**
- * Route options: one row per distinct path; the selected one expands. Fastest and Safest
+ * Route options: one row per distinct path; the selected one expands. Fastest and Most comfortable
  * are always listed; Balanced only after "More options" (issue #31).
  */
 export function RouteList({ groups, selected, onSelect, onDetails, updating, showMore, onShowMore }: RouteListProps) {
