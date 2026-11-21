@@ -2,7 +2,13 @@ import type { AvoidancePolicy } from '../api/types'
 
 /** Used by mocks and older /config responses; current backends supply this contract. */
 const radius = 200
-export const DEFAULT_AVOIDANCE: AvoidancePolicy = { radius_m: radius, clearance_m: radius + 1, max_places: 20 }
+export const DEFAULT_AVOIDANCE: AvoidancePolicy = {
+  radius_m: radius,
+  clearance_m: radius + 1,
+  max_places: 20,
+  area_radius_m: 75,
+  max_areas: 5,
+}
 
 export function avoidancePolicy(policy?: AvoidancePolicy): AvoidancePolicy {
   return policy &&

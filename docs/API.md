@@ -150,9 +150,15 @@ say "same as fastest".
     }
   ],
   "businesses": [ Business ],
-  "help_places": [ Business ]
+  "help_places": [ Business ],
+  "reported_areas": [{ "lat": 43.4651, "lng": -80.5228 }]
 }
 ```
+
+- `reported_areas`: centres of places on this route where people nearby recently reported
+  problems (see [Recent reports](#recent-reports)). When it isn't empty, `reason` ends with
+  "People nearby recently reported problems on part of this route." Areas the trip starts,
+  stops or ends in are never listed, since no route can go round them.
 
 - `score` is the segment comfort score 0–1 (1 = most comfortable) used to colour the map.
 - `lit_fraction` is the share of the segment within `radius_m` (see `/layers/lighting`) of a mapped light pole.
@@ -281,8 +287,35 @@ A route's `help_places` lists the ones within `help_near_m` (`/config`) of it, i
 }
 ```
 
-→ `201 { "ok": true, "id": "…" }`. Shared reports affect routing only after several independent
-reports, decay over time, and are never shown individually.
+Send either `segment_id` (a street tapped on the map) or `location: {lat, lng}` (where the person
+is, for reporting while walking). A `location` is matched to the nearest street within 50 m, or
+422 if there's none; it is kept, rounded to about 10 m (4 decimal places), to group reports made
+near each other (see [Recent reports](#recent-reports)).
+
+→ `201 { "ok": true, "id": "…", "segment_id": "123456-789012", "name": "King Street North" }`
+(the street the report was saved on; `name` is null for unnamed paths). Shared reports are never
+shown individually. They affect routing in two ways:
+
+- Long term: once 3 different sessions have reported a street, with a 30-day half-life.
+- Short term ([Recent reports](#recent-reports)): once 2 different sessions report nearby within 2 hours.
+
+### Recent reports
+
+Reports from at least 2 different sessions within 150 m and 2 hours of each other make a *recent
+area*, which lasts 6 hours after its latest report (and doesn't count before its first). A
+session counts once however many reports it sends, so one report, or one session reporting twice,
+changes nothing for anyone else. Sessions are anonymous ids chosen by the app, so this can't stop
+someone deliberately sending reports under several ids; a limit on reports (#6) is the follow-up. A
+report's time is `observed_at` (never later than when it was sent), so a report about last week
+counts only towards the long-term rule. Map reports count at the middle of their street.
+
+Streets within 75 m of an area's centre get a small `reports` penalty while the area lasts (judged
+at the time the walker reaches them), so balanced and comfort keep away from it a little, and
+routes that still pass it list it in `reported_areas`. Fastest never changes. The API reloads
+reports at most once a minute (on the next `/route`), so a new report affects routes within about a
+minute; if that fails, routing carries on with the reports it had. Before the location migration is
+run, location reports are saved without their location. The numbers live in `backend/safepath/config.py` (`RECENT_REPORT_*`), and every
+category currently counts the same (`RECENT_REPORT_CATEGORY_WEIGHT`).
 
 ## User study
 
@@ -325,7 +358,16 @@ fastest, balanced, comfort. Buffers are measured from the saved coordinate, not 
 The frontend keeps the list on this device, independently of account comfort-weight syncing.
 
 
-`GET /config` supplies `avoidance: {radius_m, clearance_m, max_places}`. Routing, map circles,
+### Areas to avoid on one trip
+
+`POST /route` also accepts optional `avoid_areas: [{lat, lng}, ...]` (maximum 5): spots to keep
+away from on this trip only, such as a reported area ("Reroute around it") or the spot someone just
+reported. Unlike `avoid_places` they aren't forbidden: balanced and comfort count streets within
+75 m as 5 times longer, so a route may start or end inside one (it leaves the shortest way) and goes
+through only when there's no reasonable way round. Fastest ignores them. Clients can tell there was
+no way round when the chosen route still lists the area in `reported_areas`.
+
+`GET /config` supplies `avoidance: {radius_m, clearance_m, max_places, area_radius_m, max_areas}`. Routing, map circles,
 mock routing and response validation use this policy; the current defaults are 200 m, a 201 m
 conservative clearance, and 20 places. The constants live in `backend/safepath/config.py`.
 The browser keeps one fallback policy for older configuration responses and offline mocks.

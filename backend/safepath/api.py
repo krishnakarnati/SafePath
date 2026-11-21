@@ -35,15 +35,18 @@ from .config import (
     DISCLAIMER,
     FACTOR_KEYS,
     FACTORS,
+    MAX_AVOID_AREAS,
     MAX_AVOID_PLACES,
+    RECENT_REPORT_AREA_M,
     REPORT_CATEGORIES,
+    REPORT_LOCATION_MAX_M,
+    REPORT_REFRESH_S,
     STUDY_TRIPS_PATH,
     THRESHOLDS,
 )
 from .store import FeatureStore, load
 
 log = logging.getLogger("safepath")
-REPORT_REFRESH_S = 300
 ReportCategory = Literal[tuple(k for k, _ in REPORT_CATEGORIES)]  # type: ignore[valid-type]
 RouteKind = Literal["fastest", "balanced", "comfort"]
 
@@ -65,6 +68,7 @@ class RouteRequest(BaseModel):
     destination: LatLng
     waypoints: list[LatLng] = Field(default_factory=list, max_length=5)
     avoid_places: list[LatLng] = Field(default_factory=list, max_length=MAX_AVOID_PLACES)
+    avoid_areas: list[LatLng] = Field(default_factory=list, max_length=MAX_AVOID_AREAS)
     departure_time: datetime | None = None
     weights: Weights = Weights()
 
@@ -78,11 +82,20 @@ class RouteFeedback(BaseModel):
 
 
 class SegmentReport(BaseModel):
-    segment_id: str = Field(max_length=64)
+    """A street report: ``segment_id`` from tapping the map, or ``location`` (where the person is,
+    #57), which is matched to the nearest street."""
+    segment_id: str | None = Field(None, max_length=64)
+    location: LatLng | None = None
     category: ReportCategory
     observed_at: datetime | None = None
     comment: str | None = Field(None, max_length=2000)
     session_id: str = Field(max_length=64)
+
+    @model_validator(mode="after")
+    def one_place(self):
+        if (self.segment_id is None) == (self.location is None):
+            raise ValueError("Send either segment_id or location")
+        return self
 
 
 class StudyResponse(BaseModel):
@@ -125,10 +138,13 @@ def refresh_reports(force: bool = False):
     if not force and time.monotonic() - state.reports_loaded_at < REPORT_REFRESH_S:
         return
     try:
+        reports = state.feedback.segment_reports()
         night, day = feedback.report_penalties(
-            state.feedback.segment_reports(), state.store.seg_index, len(state.store.seg_id),
+            reports, state.store.seg_index, len(state.store.seg_id),
             segment_mappings=state.segment_id_mappings)
         state.store.report_penalty_night, state.store.report_penalty_day = night, day
+        areas = feedback.recent_report_areas(reports, state.store, segment_mappings=state.segment_id_mappings)
+        state.store.recent = feedback.RecentReports.build(areas, len(state.store.seg_id))
     except Exception:  # noqa: BLE001 — reports are a bonus factor; routing must keep working
         log.exception("could not refresh segment reports")
     state.reports_loaded_at = time.monotonic()
@@ -164,7 +180,8 @@ def health():
 def get_config():
     return {
         "factors": [f.__dict__ for f in FACTORS],
-        "avoidance": {"radius_m": AVOID_RADIUS_M, "clearance_m": AVOID_CLEARANCE_M, "max_places": MAX_AVOID_PLACES},
+        "avoidance": {"radius_m": AVOID_RADIUS_M, "clearance_m": AVOID_CLEARANCE_M, "max_places": MAX_AVOID_PLACES,
+                      "area_radius_m": RECENT_REPORT_AREA_M, "max_areas": MAX_AVOID_AREAS},
         "report_categories": [{"key": k, "label": label} for k, label in REPORT_CATEGORIES],
         "study_area": state.store.study_area,
         "bounds": state.store.bounds,
@@ -184,7 +201,8 @@ def post_route(req: RouteRequest):
         result = router.plan(state.store, (req.origin.lat, req.origin.lng),
                              (req.destination.lat, req.destination.lng), req.departure_time, weights,
                              [(p.lat, p.lng) for p in req.waypoints],
-                             [(p.lat, p.lng) for p in req.avoid_places])
+                             [(p.lat, p.lng) for p in req.avoid_places],
+                             [(p.lat, p.lng) for p in req.avoid_areas])
     except router.OutsideStudyArea as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     state.cache.put(result["request_id"], {
@@ -241,12 +259,29 @@ def post_route_feedback(body: RouteFeedback):
 
 @app.post("/feedback/segment", status_code=201)
 def post_segment_report(body: SegmentReport):
-    if body.segment_id not in state.store.seg_index:
+    s = state.store
+    if body.location is not None:
+        i, distance = s.nearest_segment(body.location.lat, body.location.lng)
+        if distance > REPORT_LOCATION_MAX_M:
+            raise HTTPException(status_code=422, detail="No street close enough to this location")
+        segment_id = s.seg_id[i]
+        # Kept (to about 10 m) to group reports made near each other: reports from two people steer
+        # routes away from that spot for a few hours (feedback.recent_report_areas).
+        lat, lng = round(body.location.lat, 4), round(body.location.lng, 4)
+    elif body.segment_id in s.seg_index:
+        segment_id, lat, lng = body.segment_id, None, None
+    else:
         raise HTTPException(status_code=404, detail="Unknown segment")
     observed = router.local_time(body.observed_at)
     is_night, _, _ = router.is_dark(observed)
-    row = {**body.model_dump(), "observed_at": observed.isoformat(), "is_night": is_night}
-    return {"ok": True, "id": state.feedback.insert("segment_reports", row)}
+    row = {**body.model_dump(exclude={"location"}), "segment_id": segment_id,
+           "observed_at": observed.isoformat(), "is_night": is_night}
+    if lat is not None:
+        row.update(lat=lat, lng=lng)
+    report_id = state.feedback.insert("segment_reports", row)
+    # Routes pick the report up at the next refresh (REPORT_REFRESH_S), not here: reloading on
+    # every report would let a burst of reports slow down routing for everyone.
+    return {"ok": True, "id": report_id, "segment_id": segment_id, "name": s.name[s.seg_index[segment_id]]}
 
 
 @app.get("/study/trips")

@@ -24,6 +24,8 @@ import { useMapBars, type ThemeState } from '../hooks/useTheme'
 import { BUSINESS_BADGE_ZOOM, splitBadges } from '../lib/businessMarkers'
 import { departureIso, type Departure } from '../lib/departure'
 import { formatLatLng } from '../lib/geo'
+import { businessName } from '../lib/business'
+import { locateForReport, nearestHelp, REPORTED_LINE, sameArea, unavoidedAreas } from '../lib/reportHere'
 import { useMapsAvailable } from '../lib/mapsAvailable'
 import { askedRoute, tripFromAsk, unfilledNotice, type FoundPlaces } from '../lib/ask'
 import { storedHome, storeHome } from '../lib/home'
@@ -37,7 +39,7 @@ import { supabase } from '../lib/supabase'
 import { uuid } from '../lib/session'
 import { addStop, moveStop, quickPickTarget, removeStop, routeTripKey, selectedPlaces } from '../lib/tripStops'
 import { groupOf, groupRoutes, type RouteGroup } from '../lib/routeGroups'
-import { formatClock } from '../lib/time'
+import { formatClock, formatDistance } from '../lib/time'
 import { AskDialog } from './ask/AskDialog'
 import { HomeDialog } from './ask/Home'
 import { BusinessPanel } from './business/BusinessPanel'
@@ -68,7 +70,7 @@ import {
   studyAreaLayer,
 } from './map/layers'
 import { LayersMenu, type LayerVisibility } from './map/LayersMenu'
-import { MapControls } from './map/MapControls'
+import { MapControls, ReportButton } from './map/MapControls'
 import { MapTypeToggle } from './map/MapTypeToggle'
 import { MapNotice } from './map/MapNotice'
 import { MapView } from './map/MapView'
@@ -78,11 +80,12 @@ import { AppMenu } from './menu/AppMenu'
 import { DeleteAccountDialog } from './menu/DeleteAccountDialog'
 import { QuickPicks } from './search/QuickPicks'
 import { SearchPill } from './search/SearchPill'
-import { btnSecondary } from './ui/buttons'
+import { btnPrimary, btnSecondary, btnText } from './ui/buttons'
 import { Icon } from './ui/Icon'
 
 const FALLBACK_CENTER: LatLng = { lat: 43.4643, lng: -80.5204 }
 const NO_BUSINESSES: Business[] = []
+const NO_AREAS: LatLng[] = []
 const NO_KINDS: RouteKind[] = []
 const PANEL_W = 400
 const PANEL_GAP = 16
@@ -316,6 +319,15 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const [prefsOpen, setPrefsOpen] = useState(false)
   const [aboutOpen, setAboutOpen] = useState(false)
   const [rated, setRated] = useState<ReadonlySet<string>>(new Set())
+  // Report while walking (#57).
+  const [reportHere, setReportHere] = useState<LatLng | null>(null)
+  const [reportLocating, setReportLocating] = useState(false)
+  const [reportFallback, setReportFallback] = useState<string | null>(null)
+  const [helpNearHere, setHelpNearHere] = useState<ReturnType<typeof nearestHelp> | 'loading'>(null)
+  // Spots to keep away from on this trip only; kept while the destination and stops stay the same.
+  const [tripAvoid, setTripAvoid] = useState<{ key: string; areas: LatLng[] }>({ key: '', areas: [] })
+  // The route to show once a reroute from here changes the start.
+  const [nextKind, setNextKind] = useState<RouteKind | null>(null)
   const [sheetSnap, setSheetSnap] = useState<Snap>('peek')
   const [sheetPx, setSheetPx] = useState(0)
   const setAvoidPlaces = useCallback(
@@ -335,7 +347,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const [prevTripKey, setPrevTripKey] = useState(tripKey)
   if (tripKey !== prevTripKey) {
     setPrevTripKey(tripKey)
-    setSelectedKind(askedKind ?? 'fastest')
+    setSelectedKind(nextKind ?? askedKind ?? 'fastest')
+    setNextKind(null)
     setMoreOpen(false)
     setDetailsOpen(false)
     setBusiness(null)
@@ -359,6 +372,9 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   )
   const depIso = departureIso(departure)
   const places = selectedPlaces(stops)
+  const avoidKey = JSON.stringify(stops.slice(1).map((s) => s.place?.position ?? null))
+  const tripAvoidAreas = tripAvoid.key === avoidKey ? tripAvoid.areas : NO_AREAS
+  const maxAreas = avoidPolicy.max_areas ?? 5
 
   // --- Routes (debounced so preference taps and typing do not flood the API) ---
   const routeRequest: RouteRequest | null =
@@ -368,6 +384,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           destination: destination.position,
           waypoints: places.slice(1, -1).map((p) => p.position),
           avoid_places: avoidPlaces.map((p) => p.position),
+          ...(tripAvoidAreas.length ? { avoid_areas: tripAvoidAreas } : {}),
           departure_time: depIso,
           weights,
         }
@@ -489,7 +506,54 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     else if (!next.stops[0].place) ensureOrigin()
   }
 
+  // --- Report while walking (#57) ---
+  const startReportHere = () => {
+    setReportFallback(null)
+    setReportLocating(true)
+    void locateForReport().then((r) => {
+      setReportLocating(false)
+      if (!r.ok) {
+        setReportFallback(
+          r.reason === 'imprecise'
+            ? "Couldn't pin down your street."
+            : r.reason === 'denied'
+              ? 'Location is off.'
+              : "Couldn't find you.",
+        )
+        return
+      }
+      setUserPosition(r.position)
+      setReportHere(r.position)
+      setHelpNearHere('loading')
+      api
+        .getHelpLayer(null)
+        .then((res) => setHelpNearHere(nearestHelp(res.places, r.position)))
+        .catch(() => setHelpNearHere(null))
+    })
+  }
+  const here = (p: LatLng): PlaceValue => ({ position: p, label: 'Your location', source: 'gps' })
+  /** A new comfort route from where you are that keeps away from the spot you reported. */
+  const rerouteFromHere = (p: LatLng) => {
+    setTripAvoid({ key: avoidKey, areas: [...tripAvoidAreas, p].slice(-maxAreas) })
+    setSelectedKind('comfort')
+    if (!origin || origin.position.lat !== p.lat || origin.position.lng !== p.lng) setNextKind('comfort')
+    setOrigin(here(p))
+    setDetailsOpen(false)
+    setReportHere(null)
+  }
+  const walkToHelp = (p: LatLng, place: Business) => {
+    setStops([
+      { id: 'start', place: here(p) },
+      { id: 'end', place: { position: { lat: place.lat, lng: place.lng }, label: businessName(place), source: 'search' } },
+    ])
+    setPanTarget(null)
+    setDetailsOpen(false)
+    setReportHere(null)
+  }
+
   const back = () => {
+    setTripAvoid({ key: '', areas: [] })
+    setReportFallback(null)
     setDirectionsOpen(false)
     setTripChanges({})
     setAskedKind(null)
@@ -528,7 +592,10 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   )
 
   const onSelectRoute = useCallback((kind: RouteKind) => setSelectedKind(kind), [])
-  const onSegmentClick = useCallback((s: Segment) => setSegment(s), [])
+  const onSegmentClick = useCallback((s: Segment) => {
+    setReportFallback(null)
+    setSegment(s)
+  }, [])
   const onBusinessClick = useCallback((b: Business) => setBusiness(b), [])
 
   // --- Map layers ---
@@ -747,6 +814,48 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     </p>
   )
 
+  // A route through a recently reported place: offer to go round it (for this trip only), or say
+  // there's no way round once that's been tried. Fastest never changes, so it points to the others.
+  const freshAreas = unavoidedAreas(selectedRoute?.reported_areas, tripAvoidAreas)
+  const throughAvoided = Boolean(selectedRoute?.reported_areas?.some((a) => tripAvoidAreas.some((b) => sameArea(a, b))))
+  const fastestOnly = Boolean(selectedGroup && selectedGroup.kinds.every((k) => k === 'fastest'))
+  const rerouteAround = () => {
+    setTripAvoid({ key: avoidKey, areas: [...tripAvoidAreas, ...freshAreas].slice(-maxAreas) })
+    // Fastest never changes, so switch to the other main option (Balanced stays under More options).
+    if (selectedGroup?.kinds.includes('fastest')) setSelectedKind('comfort')
+  }
+  const canReport = directionsOpen && Boolean(routeData)
+  const reportedAction = freshAreas.length ? (
+    <button type="button" className={`${btnText} -ml-3`} onClick={rerouteAround} disabled={routesPending}>
+      <Icon name="route" size={16} /> Reroute around it
+    </button>
+  ) : throughAvoided ? (
+    <p className="text-sm text-muted">
+      {fastestOnly
+        ? 'The other routes keep away from it where they can.'
+        : 'There’s no reasonable way around it on this walk. This route spends the least time there.'}
+    </p>
+  ) : null
+  // Phone peek: one row, so the route summary stays in view (the full line is in the route's reason).
+  const reportedNotice = selectedRoute?.reported_areas?.length ? (
+    <div role="status" className="flex items-center gap-2 text-sm text-fg">
+      <Icon name="alert" size={16} className="shrink-0 text-muted" />
+      <span className="min-w-0 flex-1" title={REPORTED_LINE}>
+        Recent reports on this route
+      </span>
+      {freshAreas.length > 0 && (
+        <button
+          type="button"
+          className="min-h-9 shrink-0 rounded-full px-2 text-sm font-medium text-accent-strong hover:bg-accent-soft disabled:opacity-45"
+          onClick={rerouteAround}
+          disabled={routesPending}
+        >
+          Reroute around it
+        </button>
+      )}
+    </div>
+  ) : null
+
   const avoidanceNotice = routeData?.unavailable_routes?.length ? (
     <p role="status" className="py-2 text-sm text-muted">
       Only the fastest route is available. {routeData.unavailable_routes[0].reason}
@@ -799,6 +908,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           onSelect={(g) => setSelectedKind(g.primary)}
           showMore={showMore}
           onShowMore={setMoreOpen}
+          selectedExtra={reportedAction}
           onDetails={() => {
             setDetailsOpen(true)
             if (!desktop) setSheetSnap('full')
@@ -814,6 +924,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     routeData && selectedGroup && !routes.error ? (
       <>
         {avoidanceNotice}
+        {reportedNotice}
         <RouteSummary group={selectedGroup} onExpand={() => setSheetSnap('half')} />
       </>
     ) : (
@@ -847,6 +958,19 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       {stops.findIndex((s) => s.id === pickMode) === 0 ? 'the start' : `stop ${stops.findIndex((s) => s.id === pickMode)}`}
       <button type="button" className="ml-1 min-h-11 px-1 font-semibold text-accent-strong" onClick={() => setPickMode(null)}>
         Cancel
+      </button>
+    </MapNotice>
+  )
+  const reportNotice = reportFallback && (
+    <MapNotice tone="warn">
+      <Icon name="flag" size={16} />
+      <span>{reportFallback} Tap your street on the route to report it.</span>
+      <button
+        type="button"
+        className="ml-1 min-h-9 px-1 font-semibold text-accent-strong"
+        onClick={() => setReportFallback(null)}
+      >
+        OK
       </button>
     </MapNotice>
   )
@@ -899,13 +1023,15 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
 
   const mapOverlays = (
     <>
-      {/* Bottom-left: layers (desktop), key chips and attribution. Hidden behind a full phone sheet. */}
+      {/* Bottom-left: Report (phone, on a route), layers (desktop), key chips and attribution. Hidden behind a full phone sheet. */}
       <div
         className={`pointer-events-none absolute flex max-w-[calc(100%-5rem)] flex-col items-start gap-2 transition-[left,bottom] duration-200 ${
           sheetVisible && sheetSnap === 'full' ? 'hidden' : ''
         }`}
         style={{ left: desktop ? PANEL_GAP : 8, bottom: 6 + aboveSheet }}
       >
+        {/* Phone: the right-hand column is crowded, so Report sits here, above the key chips, and moves with them. */}
+        {!desktop && canReport && <ReportButton onClick={startReportHere} busy={reportLocating} />}
         <div className="flex items-end gap-2">
           {desktop && layersMenu}
           {desktop && mapTypeToggle}
@@ -939,10 +1065,16 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           className="pointer-events-none absolute right-3 transition-[bottom] duration-200 md:right-4"
           style={{ bottom: (desktop ? 28 : 24) + aboveSheet }}
         >
-          <MapControls onLocated={setUserPosition} onError={setMapLocateError} showZoom={mapButtons.zoom} />
+          <MapControls
+            onLocated={setUserPosition}
+            onError={setMapLocateError}
+            showZoom={mapButtons.zoom}
+            onReport={desktop && canReport ? startReportHere : undefined}
+            reporting={reportLocating}
+          />
         </div>
       )}
-      {desktop && (offlineNotice || mapLocateNotice || pickNotice || lightingNotice || helpNotice) && (
+      {desktop && (offlineNotice || mapLocateNotice || pickNotice || reportNotice || lightingNotice || helpNotice) && (
         <div
           className="pointer-events-none absolute top-[calc(1rem+env(safe-area-inset-top))] flex flex-col items-center gap-2"
           style={{ left: leftInset, right: 72 }}
@@ -950,6 +1082,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           {offlineNotice}
           {mapLocateNotice}
           {pickNotice}
+          {reportNotice}
           {lightingNotice}
           {helpNotice}
         </div>
@@ -1050,7 +1183,43 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           }}
         />
       )}
-      <ReportSegmentDialog segment={segment} categories={cfg?.report_categories ?? []} onClose={() => setSegment(null)} />
+      <ReportSegmentDialog
+        segment={segment}
+        here={segment ? null : reportHere}
+        categories={cfg?.report_categories ?? []}
+        onClose={() => {
+          setSegment(null)
+          setReportHere(null)
+        }}
+        afterHere={
+          reportHere && (
+            <div className="divide-y divide-line rounded-xl bg-surface-2 px-3">
+              <div className="flex items-center gap-3 py-3">
+                <p className="flex-1 text-[15px] text-fg">Reroute through busier streets?</p>
+                <button type="button" className={btnPrimary} onClick={() => rerouteFromHere(reportHere)}>
+                  Reroute
+                </button>
+              </div>
+              {helpNearHere === 'loading' ? (
+                <p className="py-3 text-sm text-muted">Finding the nearest help…</p>
+              ) : helpNearHere ? (
+                <div className="flex items-center gap-3 py-3">
+                  <p className="min-w-0 flex-1 text-sm">
+                    <span className="block font-medium text-fg">{businessName(helpNearHere.place)}</span>
+                    <span className="text-muted">
+                      Nearest {helpNearHere.place.category === 'police' ? 'police station' : 'hospital'} ·{' '}
+                      <span className="whitespace-nowrap">{formatDistance(helpNearHere.distance_m)}</span>
+                    </span>
+                  </p>
+                  <button type="button" className={btnSecondary} onClick={() => walkToHelp(reportHere, helpNearHere.place)}>
+                    Walk there
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          )
+        }
+      />
       {cfg && weights && (
         <PreferencesDialog
           open={prefsOpen}
@@ -1212,6 +1381,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
             {!offlineInSheet && offlineNotice}
             {mapLocateNotice}
             {pickNotice}
+            {reportNotice}
             {lightingNotice}
             {helpNotice}
           </div>

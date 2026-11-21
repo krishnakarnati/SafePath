@@ -2,7 +2,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from safepath import api, feedback
-from safepath.config import AVOID_CLEARANCE_M, AVOID_RADIUS_M, MAX_AVOID_PLACES
+from safepath.config import (
+    AVOID_CLEARANCE_M,
+    AVOID_RADIUS_M,
+    MAX_AVOID_AREAS,
+    MAX_AVOID_PLACES,
+    RECENT_REPORT_AREA_M,
+)
 
 from .conftest import A, B, make_store
 
@@ -28,7 +34,8 @@ def test_config(client):
     assert set(body["bounds"]) == {"west", "south", "east", "north"}
     assert "guarantee" in body["disclaimer"]
     assert body["help_near_m"] == 250
-    assert body["avoidance"] == {"radius_m": AVOID_RADIUS_M, "clearance_m": AVOID_CLEARANCE_M, "max_places": MAX_AVOID_PLACES}
+    assert body["avoidance"] == {"radius_m": AVOID_RADIUS_M, "clearance_m": AVOID_CLEARANCE_M, "max_places": MAX_AVOID_PLACES,
+                                 "area_radius_m": RECENT_REPORT_AREA_M, "max_areas": MAX_AVOID_AREAS}
 
 
 def test_route_and_feedback_flow(client, tmp_path):
