@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { inAppBrowser, installPlatform, useInstall } from '../../hooks/useInstall'
-import { inviteDue, notePlanned, noteInvited, storedInvite } from '../../lib/installInvite'
+import { INVITE_AGAIN_AFTER, inviteDue, notePlanned, noteInvited, storedInvite } from '../../lib/installInvite'
 import { btnText, iconButton } from '../ui/buttons'
 import { Icon } from '../ui/Icon'
 import { InstallSheet } from './InstallSheet'
@@ -19,11 +19,28 @@ export function InstallInvite({ planned, hidden }: { planned: boolean; hidden: b
   const [hadRoutes, setHadRoutes] = useState(false)
   if (planned && !hadRoutes) setHadRoutes(true)
   const record = planned || hadRoutes ? { ...stored, planned: true } : stored
-  const [now] = useState(() => Date.now())
+  const [now, setNow] = useState(() => Date.now())
   const [steps, setSteps] = useState(false)
   useEffect(() => {
     if (planned) notePlanned()
   }, [planned])
+  // A tab can stay open for days: look again when it's back in view, and when the two weeks run out while it's open.
+  useEffect(() => {
+    const refresh = () => setNow(Date.now())
+    document.addEventListener('visibilitychange', refresh)
+    window.addEventListener('focus', refresh)
+    return () => {
+      document.removeEventListener('visibilitychange', refresh)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [])
+  const again = record.shown === 1 ? record.last + INVITE_AGAIN_AFTER : null
+  useEffect(() => {
+    if (again === null || again <= now) return
+    // Timers can't wait longer than about 24.8 days; a shorter wait just checks again then.
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(again - now, 2 ** 31 - 1))
+    return () => window.clearTimeout(timer)
+  }, [again, now])
 
   const platform = installPlatform(navigator.userAgent, navigator.maxTouchPoints)
   // Chrome on Android offers its prompt only while SafePath isn't installed, so without one it may well be installed
@@ -49,7 +66,7 @@ export function InstallInvite({ planned, hidden }: { planned: boolean; hidden: b
             type="button"
             className={btnText}
             onClick={() => {
-              setRecord(noteInvited(record, now))
+              setRecord(noteInvited(record, Date.now()))
               // Chrome's own prompt when it has offered one; otherwise the steps for this browser.
               if (canPrompt) void install().catch(() => setSteps(true))
               else setSteps(true)
@@ -57,7 +74,12 @@ export function InstallInvite({ planned, hidden }: { planned: boolean; hidden: b
           >
             Install
           </button>
-          <button type="button" className={iconButton} aria-label="Not now" onClick={() => setRecord(noteInvited(record, now))}>
+          <button
+            type="button"
+            className={iconButton}
+            aria-label="Not now"
+            onClick={() => setRecord(noteInvited(record, Date.now()))}
+          >
             <Icon name="close" size={20} />
           </button>
         </section>

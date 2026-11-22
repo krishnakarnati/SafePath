@@ -721,6 +721,55 @@ test('on Android the invitation waits for Chrome’s own prompt; a computer and 
   }
 })
 
+test('in a tab left open, the invitation keeps the time it was closed and comes back two weeks on', async () => {
+  const now = Date.now
+  let clock = now()
+  Date.now = () => clock
+  // The two-week wait; shorter timers run as usual.
+  const waits: { run: () => void; ms: number }[] = []
+  const setTimeout = dom.window.setTimeout
+  dom.window.setTimeout = ((run: () => void, ms = 0) =>
+    ms > DAY ? waits.push({ run, ms }) : setTimeout(run, ms)) as typeof dom.window.setTimeout
+  const stored = () => JSON.parse(dom.window.localStorage.getItem(INVITE_KEY) ?? 'null')
+  try {
+    dom.window.localStorage.setItem(INVITE_KEY, JSON.stringify({ planned: true, shown: 0, last: 0 }))
+    useAgent(IPHONE_SAFARI)
+    await phonePlanner()
+    assert.equal(inviting(), true)
+    clock += 60 * 60 * 1000
+    await click('Not now')
+    assert.equal(stored().last, clock, 'when it was closed, an hour after the page opened')
+
+    // Still the same page, back in view two weeks on.
+    clock += 14 * DAY - 60_000
+    await act(async () => document.dispatchEvent(new dom.window.Event('visibilitychange')))
+    assert.equal(inviting(), false, 'not quite two weeks')
+    clock += 60_000
+    await act(async () => dom.window.dispatchEvent(new dom.window.Event('focus')))
+    assert.equal(inviting(), true, 'back in view after two weeks')
+    await render(null)
+
+    // Or with the page in view all along: a timer brings it back when the two weeks are up.
+    dom.window.localStorage.setItem(INVITE_KEY, JSON.stringify({ planned: true, shown: 1, last: clock }))
+    waits.length = 0
+    await phonePlanner()
+    assert.equal(inviting(), false)
+    assert.deepEqual(
+      waits.map((w) => w.ms),
+      [14 * DAY],
+    )
+    clock += 14 * DAY
+    await act(async () => waits.splice(0).forEach((w) => w.run()))
+    assert.equal(inviting(), true, 'on time, without reopening the page')
+  } finally {
+    await render(null)
+    Date.now = now
+    dom.window.setTimeout = setTimeout
+    Reflect.deleteProperty(dom.window.navigator, 'userAgent')
+    dom.window.localStorage.removeItem(INVITE_KEY)
+  }
+})
+
 test('after a reload with layers open, the first Back leaves', async () => {
   // The browser keeps the layer entries and their state, but the page comes back with nothing open.
   const reloaded = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/privacy.html' })
