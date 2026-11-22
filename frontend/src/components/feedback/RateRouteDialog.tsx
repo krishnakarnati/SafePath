@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { api } from '../../api/client'
 import type { RouteKind } from '../../api/types'
-import { ROUTE_KIND_LABEL } from '../../lib/colors'
 import { getSessionId } from '../../lib/session'
 import { btnPrimary, btnSecondary, input } from '../ui/buttons'
 import { Dialog } from '../ui/Dialog'
@@ -49,7 +48,7 @@ export function RateRouteDialog({ open, requestId, routeKind, onClose, onSubmitt
       open={open}
       onClose={onClose}
       title="Rate this route"
-      description={`How comfortable does the ${ROUTE_KIND_LABEL[routeKind].toLowerCase()} route look or feel to you?`}
+      description="How comfortable does this route look or feel to you?"
     >
       <form
         onSubmit={(e) => {
