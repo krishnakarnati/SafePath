@@ -5,17 +5,22 @@ import { getPosition, type LocationError } from '../../lib/location'
 import { mapButton } from '../ui/buttons'
 import { Icon } from '../ui/Icon'
 
-/** Bottom-right stack: my location, then zoom in/out (replaces Google's default controls). */
+/** Bottom-right stack: report (on a route), my location, then zoom in/out (replaces Google's default controls). */
 export function MapControls({
   onLocated,
   onError,
   showZoom = true,
+  onReport,
+  reporting = false,
 }: {
   onLocated: (p: LatLng) => void
   /** Shows what went wrong somewhere else (the planner's notices); without it, a bubble above the button does. */
   onError?: (message: string | null) => void
   /** False leaves out zoom in and out where there's no room for them (pinch and double-tap still zoom). */
   showZoom?: boolean
+  /** While a route is open: report what you notice where you are (#57). */
+  onReport?: () => void
+  reporting?: boolean
 }) {
   const map = useMap()
   const [locating, setLocating] = useState(false)
@@ -57,6 +62,7 @@ export function MapControls({
           {error}
         </p>
       )}
+      {onReport && <ReportButton onClick={onReport} busy={reporting} />}
       <button
         type="button"
         className={mapButton}
@@ -90,5 +96,21 @@ export function MapControls({
         </div>
       )}
     </div>
+  )
+}
+
+/** "Report" pill for reporting where you are while on a route (#57). */
+export function ReportButton({ onClick, busy }: { onClick: () => void; busy: boolean }) {
+  return (
+    <button
+      type="button"
+      className="pointer-events-auto inline-flex h-11 items-center gap-2 rounded-full bg-surface pr-4 pl-3 text-[15px] font-medium text-fg shadow-float transition-colors duration-150 hover:bg-surface-2 disabled:opacity-70"
+      onClick={onClick}
+      disabled={busy}
+      aria-label="Report what you notice where you are"
+    >
+      <Icon name="flag" size={18} className={busy ? 'animate-pulse text-accent' : undefined} />
+      {busy ? 'Finding you…' : 'Report'}
+    </button>
   )
 }

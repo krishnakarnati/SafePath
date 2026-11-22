@@ -18,9 +18,10 @@ import type {
   Weights,
 } from '../api/types'
 import { FACTOR_KEYS } from '../api/types'
-import { haversineM, pathLengthM, toLatLng } from '../lib/geo'
+import { haversineM, pathLengthM, pointAlong, toLatLng } from '../lib/geo'
 import { avoidancePolicy } from '../lib/avoidancePolicy'
 import { pathAvoidsPlaces } from '../lib/avoidPlaces'
+import { REPORTED_LINE } from '../lib/reportHere'
 import { uuid } from '../lib/session'
 import { toTorontoIso, torontoWeekdayMinutes } from '../lib/time'
 import { ApiError } from '../api/errors'
@@ -35,6 +36,40 @@ const NEAR_M = 70
 const HELP_NEAR_M = mockConfig.help_near_m ?? 250
 const BALANCED_FACTOR = 0.3
 const LIT_FRACTION: Record<LightingState, number> = { lit: 0.9, partial: 0.45, none: 0 }
+
+// Recent reports (#57), like the backend's short-term rule. The mock has one seeded area, as if two
+// other people had just reported halfway along the hand-drawn fastest walk, so the line and
+// "Reroute around it" can be tried without a backend. Your own mock reports are one session, so
+// on their own they change nothing, as on the real backend.
+export const MOCK_REPORT_LINE = REPORTED_LINE
+const AREA_M = AVOIDANCE.area_radius_m ?? 75
+// Mirrors of backend/safepath/config.py (AVOID_AREA_FACTOR, REPORT_WEIGHT × RECENT_REPORT_PENALTY,
+// RECENT_REPORT_DURATION_H). Like the mock's other weights they're copies, so keep them in step.
+const AREA_FACTOR = 5
+const REPORT_WEIGHT = 0.5
+const RECENT_H = 6
+// The seeded reports were sent just before the app opened.
+const SEEDED_AT = Date.now() - 10 * 60_000
+const [areaLng, areaLat] = pointAlong(
+  DC_TO_UPTOWN.fastest.flatMap((leg) => leg.coords),
+  0.5,
+)
+export const MOCK_RECENT_AREAS: LatLng[] = [{ lat: Math.round(areaLat * 1e6) / 1e6, lng: Math.round(areaLng * 1e6) / 1e6 }]
+const areaPolicy = { ...AVOIDANCE, radius_m: AREA_M, clearance_m: AREA_M }
+const near = (coords: LngLat[], area: LatLng) => !pathAvoidsPlaces(coords, [area], areaPolicy)
+/** The seeded area counts from its reports for 6 hours, like the backend (not before anyone reported). */
+const recentAreasAt = (at: Date) =>
+  at.getTime() >= SEEDED_AT && at.getTime() < SEEDED_AT + RECENT_H * 3600_000 ? MOCK_RECENT_AREAS : []
+
+/** Areas a route passes, leaving out any the walk starts or ends in (there's no way around those). */
+function reportedAreas(geometry: LngLat[], ends: LatLng[], at: Date): LatLng[] {
+  return recentAreasAt(at).filter((a) => near(geometry, a) && !ends.some((p) => near([[p.lng, p.lat]], a)))
+}
+
+function withReportLine(route: Route): Route {
+  if (route.reported_areas?.length) route.reason = `${route.reason} ${MOCK_REPORT_LINE}`
+  return route
+}
 
 interface Candidate {
   legs: Leg[]
@@ -239,11 +274,13 @@ function scoreCandidate(c: Candidate, weights: Weights, departure: Date): Scored
   }
 }
 
-function cost(s: Scored, weights: Weights): number {
-  return s.segments.reduce(
-    (sum, seg) => sum + seg.length_m * (1 + FACTOR_KEYS.reduce((a, k) => a + weights[k] * seg.penalties[k], 0)),
-    0,
-  )
+/** Balanced/comfort cost: the factors, plus recent reports (× `reportWeight`) and the trip's avoided areas. */
+function cost(s: Scored, weights: Weights, reportWeight = 0, recent: LatLng[] = [], avoidAreas: LatLng[] = []): number {
+  return s.segments.reduce((sum, seg) => {
+    const reported = recent.some((a) => near(seg.coords, a)) ? reportWeight : 0
+    const avoided = avoidAreas.some((a) => near(seg.coords, a)) ? AREA_FACTOR : 1
+    return sum + seg.length_m * (1 + reported + FACTOR_KEYS.reduce((a, k) => a + weights[k] * seg.penalties[k], 0)) * avoided
+  }, 0)
 }
 
 function mainStreets(s: Scored): string[] {
@@ -313,10 +350,12 @@ function mockSingleRoute(req: RouteRequest, exactEndpoints = false, rawParts?: M
   )
   const argmin = (list: Scored[], f: (s: Scored) => number) =>
     list.length ? list.reduce((best, s) => (f(s) < f(best) ? s : best), list[0]) : undefined
+  const recent = recentAreasAt(at)
+  const avoidAreas = req.avoid_areas ?? []
   const pick: Partial<Record<RouteKind, Scored>> = {
     fastest: argmin(scored, (s) => s.length),
-    balanced: argmin(eligible, (s) => cost(s, halfWeights)),
-    comfort: argmin(eligible, (s) => cost(s, weights)),
+    balanced: argmin(eligible, (s) => cost(s, halfWeights, REPORT_WEIGHT * BALANCED_FACTOR, recent, avoidAreas)),
+    comfort: argmin(eligible, (s) => cost(s, weights, REPORT_WEIGHT, recent, avoidAreas)),
   }
   const kinds: RouteKind[] = ['fastest', 'balanced', 'comfort']
 
@@ -335,6 +374,7 @@ function mockSingleRoute(req: RouteRequest, exactEndpoints = false, rawParts?: M
         main_streets: mainStreets(s),
         segments: s.segments,
         businesses: s.businesses.filter((b) => b.open === true),
+        reported_areas: reportedAreas(s.geometry, [req.origin, req.destination], at),
         legs: [
           {
             from_index: 0,
@@ -353,6 +393,7 @@ function mockSingleRoute(req: RouteRequest, exactEndpoints = false, rawParts?: M
   const darkDuringWalk = night || routes.some((r) => r.segments.some((s) => s.penalties.lighting > 0))
   for (const r of routes) {
     r.reason = reasonFor(r.kind, r, fastest, r.same_as, darkDuringWalk)
+    withReportLine(r)
     if (!rawParts) r.help_places = helpNear(r.geometry, at)
   }
 
@@ -374,6 +415,8 @@ function mockSingleRoute(req: RouteRequest, exactEndpoints = false, rawParts?: M
 export function mockRoute(req: RouteRequest): RouteResponse {
   if ((req.avoid_places?.length ?? 0) > AVOIDANCE.max_places)
     throw new ApiError(422, `A maximum of ${AVOIDANCE.max_places} places can be avoided.`)
+  if ((req.avoid_areas?.length ?? 0) > (AVOIDANCE.max_areas ?? 5))
+    throw new ApiError(422, `A maximum of ${AVOIDANCE.max_areas ?? 5} areas can be avoided on one trip.`)
   const waypoints = req.waypoints ?? []
   if (waypoints.length > 5) throw new ApiError(422, 'A trip supports at most 5 intermediate stops.')
   const points = [req.origin, ...waypoints, req.destination]
@@ -452,6 +495,9 @@ export function mockRoute(req: RouteRequest): RouteResponse {
           .slice(0, 2)
           .map(([name]) => name),
         reason: '',
+        reported_areas: MOCK_RECENT_AREAS.filter((a) => parts.some((p) => p.reported_areas?.includes(a))).filter(
+          (a) => !points.some((p) => near([[p.lng, p.lat]], a)),
+        ),
       }
     })
     .filter((route): route is Route => route !== null)
@@ -460,6 +506,7 @@ export function mockRoute(req: RouteRequest): RouteResponse {
       .filter((r) => r !== route && JSON.stringify(r.geometry) === JSON.stringify(route.geometry))
       .map((r) => r.kind)
     route.reason = reasonFor(route.kind, route, routes[0], route.same_as, night)
+    withReportLine(route)
     route.help_places = helpNear(route.geometry, start)
   }
   const sun = sunTimes(start, req.origin.lat, req.origin.lng)

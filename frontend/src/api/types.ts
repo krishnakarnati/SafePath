@@ -76,6 +76,9 @@ export interface AvoidancePolicy {
   radius_m: number
   clearance_m: number
   max_places: number
+  /** Trip-only `avoid_areas`: streets this close to one are avoided. Missing from older backends. */
+  area_radius_m?: number
+  max_areas?: number
 }
 
 export interface ConfigResponse {
@@ -110,6 +113,11 @@ export interface RouteRequest {
   waypoints?: LatLng[]
   /** Personal places excluded by 200 m from balanced and comfort; fastest ignores them. */
   avoid_places?: LatLng[]
+  /**
+   * Spots to keep away from on this trip only ("Reroute around it", or right after a report).
+   * Balanced and comfort treat nearby streets as much longer, so a route can still start inside one.
+   */
+  avoid_areas?: LatLng[]
   /** null = leave now */
   departure_time: IsoDateTime | null
   /** Missing weights use defaults. */
@@ -176,6 +184,11 @@ export interface Route {
   /** Police stations and hospitals within `help_near_m`, in the order you pass them. Missing from older backends. */
   help_places?: Business[]
   legs?: RouteLeg[]
+  /**
+   * Centres of places on this route where people nearby reported feeling uncomfortable recently
+   * (the reason line then says so). Never lists one the trip starts, stops or ends in. Missing from older backends.
+   */
+  reported_areas?: LatLng[]
 }
 
 export interface RouteLeg {
@@ -274,8 +287,8 @@ export interface RouteFeedbackRequest {
   session_id: string
 }
 
-export interface SegmentFeedbackRequest {
-  segment_id: string
+/** Send `segment_id` (a street tapped on the map) or `location` (where you are; the nearest street is used). */
+export type SegmentFeedbackRequest = ({ segment_id: string; location?: never } | { location: LatLng; segment_id?: never }) & {
   category: ReportCategoryKey
   observed_at: IsoDateTime
   comment?: string
@@ -285,6 +298,12 @@ export interface SegmentFeedbackRequest {
 export interface CreatedResponse {
   ok: boolean
   id: string
+}
+
+export interface SegmentFeedbackResponse extends CreatedResponse {
+  /** The street the report was saved on, and its name (null for unnamed paths). Missing from older backends. */
+  segment_id?: string
+  name?: string | null
 }
 
 // ---------------------------------------------------------------------------

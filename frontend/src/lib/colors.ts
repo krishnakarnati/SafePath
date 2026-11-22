@@ -59,7 +59,7 @@ export const LIGHTING_LABEL: Record<LightingState, string> = {
 export const ROUTE_KIND_LABEL: Record<RouteKind, string> = {
   fastest: 'Fastest',
   balanced: 'Balanced',
-  comfort: 'Safest',
+  comfort: 'Most comfortable',
 }
 
 export const ROUTE_KIND_BLURB: Record<RouteKind, string> = {

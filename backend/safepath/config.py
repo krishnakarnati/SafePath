@@ -69,6 +69,27 @@ BALANCED_SCALE = 0.4
 REPORT_WEIGHT = 0.5
 REPORT_MIN_SESSIONS = 3        # independent reports before a segment is affected
 REPORT_HALF_LIFE_DAYS = 30
+REPORT_REFRESH_S = 60          # how often the API reloads reports
+REPORT_LOCATION_MAX_M = 50.0   # a report sent with a location goes to the nearest street this close
+
+# Recent reports (#57): when people nearby report feeling uncomfortable around the same time, routes
+# keep away from that area a little for a few hours. One report on its own changes nothing.
+RECENT_REPORT_MIN_SESSIONS = 2        # different sessions, each counted once
+RECENT_REPORT_CLUSTER_M = 150.0       # reports this close together are about the same place
+RECENT_REPORT_WINDOW_H = 2.0          # ...and this close in time
+RECENT_REPORT_DURATION_H = 6.0        # the area lasts this long after its latest report
+RECENT_REPORT_AREA_M = 75.0           # streets this close to the area's centre are affected
+RECENT_REPORT_PENALTY = 1.0           # "reports" penalty on those streets (× REPORT_WEIGHT)
+# How much one session's report counts towards RECENT_REPORT_MIN_SESSIONS, by category.
+RECENT_REPORT_CATEGORY_WEIGHT = {
+    "poor_lighting": 1.0, "few_people": 1.0, "harassment_experienced": 1.0,
+    "sidewalk_problem": 1.0, "winter_conditions": 1.0, "other": 1.0,
+}
+# Spots someone asked to keep away from for one trip ("Reroute around it", or right after
+# reporting). Unlike avoid_places a route may start inside one; it just leaves the shortest way.
+MAX_AVOID_AREAS = 5
+AVOID_AREA_FACTOR = 5.0               # streets within RECENT_REPORT_AREA_M cost this many times more,
+                                      # so a detour of up to a few hundred metres is taken
 
 # Shared personal-avoidance contract, exposed through /config.
 AVOID_RADIUS_M = 200.0
@@ -105,6 +126,7 @@ REPORT_CATEGORIES = [
     ("winter_conditions", "Snow or ice"),
     ("other", "Other"),
 ]
+assert set(RECENT_REPORT_CATEGORY_WEIGHT) == {k for k, _ in REPORT_CATEGORIES}
 
 
 @dataclass(frozen=True)

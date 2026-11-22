@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { api } from '../../api/client'
-import type { ReportCategory, ReportCategoryKey, Segment } from '../../api/types'
+import type { LatLng, ReportCategory, ReportCategoryKey, Segment } from '../../api/types'
 import { LIGHTING_LABEL, scoreColor, rgbCss, scoreLabel } from '../../lib/colors'
 import { getSessionId } from '../../lib/session'
 import { formatDistance, formatPercent, toTorontoIso, torontoInputValues, torontoWallTimeToDate } from '../../lib/time'
@@ -8,33 +8,67 @@ import { btnPrimary, btnSecondary, input, label as labelCls } from '../ui/button
 import { Dialog } from '../ui/Dialog'
 
 interface ReportSegmentDialogProps {
+  /** A street tapped on the map: the full form. */
   segment: Segment | null
+  /** Where you are, while walking (#57): one tap on a type sends it, for now, from here. */
+  here?: LatLng | null
   categories: ReportCategory[]
   onClose: () => void
+  /** Shown after a report from `here` is sent (reroute, nearest help). */
+  afterHere?: ReactNode
 }
 
-export function ReportSegmentDialog({ segment, categories, onClose }: ReportSegmentDialogProps) {
+const COMBINED_NOTE =
+  'Reports are combined with others and never shown individually. Routes only change once different people report the same place, and the effect fades over time.'
+
+export function ReportSegmentDialog({ segment, here = null, categories, onClose, afterHere }: ReportSegmentDialogProps) {
   const [doneFor, setDoneFor] = useState<string | null>(null)
-  const done = segment !== null && doneFor === segment.id
+  const [street, setStreet] = useState<string | null>(null)
+  const targetKey = segment ? segment.id : here ? `here:${here.lat},${here.lng}` : null
+  const done = targetKey !== null && doneFor === targetKey
+  // Closed from outside (e.g. after Reroute): forget the last report, so reporting again from the
+  // same spot opens a fresh form (adjust state during render, no effect needed).
+  if (targetKey === null && doneFor !== null) {
+    setDoneFor(null)
+    setStreet(null)
+  }
   const close = () => {
     setDoneFor(null)
+    setStreet(null)
     onClose()
   }
-  const title = done ? 'Thanks for the report' : segment?.name ? `Report a problem on ${segment.name}` : 'Report a problem here'
+  const title = done
+    ? 'Thanks for the report'
+    : segment
+      ? segment.name
+        ? `Report a problem on ${segment.name}`
+        : 'Report a problem here'
+      : 'What do you notice here?'
   return (
-    <Dialog open={segment !== null} onClose={close} title={title}>
-      {segment && done && (
+    <Dialog open={targetKey !== null} onClose={close} title={title}>
+      {targetKey && done && (
         <div className="space-y-4">
-          <p className="text-sm text-muted">
-            Reports are combined with others. They only affect routing after several independent reports, fade over time, and are
-            never shown individually.
-          </p>
+          {here && !segment && street && <p className="text-[15px] text-fg">Saved for {street}.</p>}
+          <p className="text-sm text-muted">{COMBINED_NOTE}</p>
+          {here && !segment && afterHere}
           <div className="flex justify-end">
-            <button type="button" className={btnPrimary} onClick={close}>
+            <button type="button" className={here && !segment && afterHere ? btnSecondary : btnPrimary} onClick={close}>
               Done
             </button>
           </div>
         </div>
+      )}
+      {here && !segment && !done && (
+        <QuickReport
+          key={targetKey}
+          position={here}
+          categories={categories}
+          onCancel={close}
+          onDone={(name) => {
+            setStreet(name)
+            setDoneFor(targetKey)
+          }}
+        />
       )}
       {segment && !done && (
         // Keyed by segment so every segment starts with a fresh form.
@@ -47,6 +81,65 @@ export function ReportSegmentDialog({ segment, categories, onClose }: ReportSegm
         />
       )}
     </Dialog>
+  )
+}
+
+const sendFromHere = (location: LatLng, category: ReportCategoryKey) =>
+  api.postSegmentFeedback({ location, category, observed_at: toTorontoIso(new Date()), session_id: getSessionId() })
+
+/** One tap sends: no map, no typing. The street is found from where you are, the time is now. */
+function QuickReport({
+  position,
+  categories,
+  onCancel,
+  onDone,
+}: {
+  position: LatLng
+  categories: ReportCategory[]
+  onCancel: () => void
+  onDone: (street: string | null) => void
+}) {
+  const [sending, setSending] = useState<ReportCategoryKey | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  async function send(cat: ReportCategoryKey) {
+    setSending(cat)
+    setError(null)
+    try {
+      onDone((await sendFromHere(position, cat)).name ?? null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Something went wrong.')
+      setSending(null)
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-muted">Sent for the street you're on, as of now. Nobody else sees your report.</p>
+      <div className="grid gap-2 sm:grid-cols-2" role="group" aria-label="Report type">
+        {categories.map((c) => (
+          <button
+            key={c.key}
+            type="button"
+            disabled={sending !== null}
+            onClick={() => void send(c.key)}
+            className={`min-h-12 rounded-xl border px-3 text-left text-[15px] font-medium transition-colors duration-150 disabled:cursor-not-allowed ${
+              sending === c.key
+                ? 'border-accent bg-accent-soft text-fg'
+                : 'border-line text-fg hover:bg-surface-2 disabled:opacity-60'
+            }`}
+          >
+            {sending === c.key ? 'Sending…' : c.label}
+          </button>
+        ))}
+      </div>
+      {error && <p className="text-sm text-danger">{error}</p>}
+      <div className="flex justify-end">
+        <button type="button" className={btnSecondary} onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </div>
   )
 }
 

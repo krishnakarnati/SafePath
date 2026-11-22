@@ -837,7 +837,7 @@ test('badges stacked north–south use the map projection, so they never overlap
   assert.equal(splitBadges([a, place('far', latAt(y + 40), -80.5225)], zoom).badges.length, 2)
 })
 
-test('fastest and safest are the main options; a distinct balanced route waits under More options', () => {
+test('fastest and most comfortable are the main options; a distinct balanced route waits under More options', () => {
   const [fastest, balanced, comfort] = mockRoute({ origin: a, destination: c }).routes
   const route = (base: typeof fastest, kind: typeof fastest.kind, same_as: (typeof fastest.kind)[]) => ({
     ...base,
@@ -855,21 +855,21 @@ test('fastest and safest are the main options; a distinct balanced route waits u
     [
       ['Fastest', false],
       ['Balanced', true],
-      ['Safest', false],
+      ['Most comfortable', false],
     ],
   )
   // A different path that walks almost the same as a main option isn't offered at all.
   const lookalike = { ...middle, duration_s: 820, lit_share: 0.68, open_businesses: 5 }
   assert.deepEqual(
     groupRoutes([fast, lookalike, cosy]).map((g) => g.name),
-    ['Fastest', 'Safest'],
+    ['Fastest', 'Most comfortable'],
   )
   // Picked Balanced, then a settings change made it a lookalike: the selection follows it to the
   // option it matched, instead of jumping to the first row (Fastest).
   assert.equal(groupOf(three, 'balanced')?.name, 'Balanced')
   const recalculated = groupRoutes([fast, lookalike, cosy])
   assert.equal(groupOf(recalculated, 'balanced')?.primary, 'comfort')
-  // A lookalike of Fastest goes to Fastest; one matching both goes to Safest.
+  // A lookalike of Fastest goes to Fastest; one matching both goes to Most comfortable.
   const nearFast = { ...lookalike, duration_s: 640, lit_share: 0.32, open_businesses: 4 }
   assert.equal(groupOf(groupRoutes([fast, nearFast, cosy]), 'balanced')?.primary, 'fastest')
   const sameAll = groupRoutes([fast, { ...fast, kind: 'balanced' as const }, { ...fast, kind: 'comfort' as const }])
@@ -884,16 +884,16 @@ test('fastest and safest are the main options; a distinct balanced route waits u
     merged.map((g) => [g.name, g.primary, g.secondary]),
     [
       ['Fastest', 'fastest', false],
-      ['Safest', 'comfort', false],
+      ['Most comfortable', 'comfort', false],
     ],
   )
-  // Balanced sharing Safest's path: the row is selected and rated as Safest.
+  // Balanced sharing Most comfortable's path: the row is selected and rated as Most comfortable.
   const withComfort = groupRoutes([fast, route(comfort, 'balanced', ['comfort']), route(comfort, 'comfort', ['balanced'])])
   assert.deepEqual(
     withComfort.map((g) => [g.name, g.primary]),
     [
       ['Fastest', 'fastest'],
-      ['Safest', 'comfort'],
+      ['Most comfortable', 'comfort'],
     ],
   )
   const one = groupRoutes([
@@ -902,8 +902,8 @@ test('fastest and safest are the main options; a distinct balanced route waits u
     route(fastest, 'comfort', ['fastest', 'balanced']),
   ])
   assert.equal(one.length, 1)
-  assert.equal(one[0].name, 'Fastest · Safest')
-  assert.equal(one[0].highlight, 'Shortest, and the safest for your settings')
+  assert.equal(one[0].name, 'Fastest · Most comfortable')
+  assert.equal(one[0].highlight, 'Shortest, and the most comfortable for your settings')
 })
 
 test('the comfort option states its trade-off against the fastest route in one line', () => {

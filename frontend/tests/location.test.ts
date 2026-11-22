@@ -3,7 +3,8 @@ import { test } from 'node:test'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createServer } from 'vite'
-import { getPosition, LocationError, permissionState, watch } from '../src/lib/location.ts'
+import { getFix, getPosition, LocationError, permissionState, watch } from '../src/lib/location.ts'
+import { locateForReport } from '../src/lib/reportHere.ts'
 import { mockConfig } from '../src/mocks/data.ts'
 
 /** Sets globals for one test; returns a function that puts the old ones back. */
@@ -42,6 +43,48 @@ test('a position is asked for with high accuracy, a 10 s timeout and fixes up to
     assert.deepEqual(asked, [{ enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }])
   } finally {
     restore()
+  }
+})
+
+test('a report asks for a fresh fix and only uses one precise enough to tell the street', async () => {
+  const asked: PositionOptions[] = []
+  let accuracy = 12
+  const restore = stubGlobals({
+    navigator: {
+      geolocation: {
+        getCurrentPosition(ok: PositionCallback, _fail: PositionErrorCallback, options: PositionOptions) {
+          asked.push(options)
+          ok({ coords: { latitude: 43.47, longitude: -80.54, accuracy } } as GeolocationPosition)
+        },
+      },
+    },
+  })
+  try {
+    assert.deepEqual(await getFix(), { position: { lat: 43.47, lng: -80.54 }, accuracy: 12 })
+    assert.deepEqual(await locateForReport(), { ok: true, position: { lat: 43.47, lng: -80.54 } })
+    assert.equal(asked[1].maximumAge, 5000, 'a report reuses a fix only from the last few seconds')
+    accuracy = 80
+    assert.deepEqual(await locateForReport(), { ok: false, reason: 'imprecise' })
+  } finally {
+    restore()
+  }
+})
+
+test('a report tells location turned off apart from no position', async () => {
+  for (const [code, reason] of [
+    [1, 'denied'],
+    [2, 'unavailable'],
+  ] as const) {
+    const restore = stubGlobals({
+      navigator: {
+        geolocation: { getCurrentPosition: (_ok: PositionCallback, fail: PositionErrorCallback) => fail(failure(code)) },
+      },
+    })
+    try {
+      assert.deepEqual(await locateForReport(), { ok: false, reason })
+    } finally {
+      restore()
+    }
   }
 })
 
