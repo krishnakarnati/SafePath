@@ -2,6 +2,8 @@
  * Typed client for the SafePath API (docs/API.md). With VITE_USE_MOCK=true every call is served
  * from src/mocks/ after a short simulated delay, so the UI works without a backend.
  */
+import { cyclingResponse } from './cycling'
+import type { CyclingApiResponse } from './types'
 import { env } from '../lib/env'
 import type {
   AskRequest,
@@ -109,6 +111,21 @@ export function isAbortError(err: unknown): boolean {
 }
 
 export const api = {
+  postCyclingRoute: (req: RouteRequest, opts?: RequestOptions) =>
+    http<CyclingApiResponse>(
+      'POST',
+      '/cycling/route',
+      {
+        origin: req.origin,
+        destination: req.destination,
+        waypoints: req.waypoints ?? [],
+        preferences: req.cycling_preferences,
+        departure_time: req.departure_time,
+      },
+      opts,
+    ).then((response) => cyclingResponse(req, response)),
+  retryCycling: () => http('POST', '/cycling/retry'),
+
   getConfig: (opts?: RequestOptions) =>
     call(
       (m) => m.config(),

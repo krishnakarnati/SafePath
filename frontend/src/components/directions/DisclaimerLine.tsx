@@ -1,6 +1,6 @@
 import { Icon } from '../ui/Icon'
 
-export const DISCLAIMER_LINE = "SafePath estimates comfort, it can't guarantee safety."
+export const DISCLAIMER_LINE = "SafePath estimates comfort; it can't guarantee safety."
 
 /** The one-line disclaimer shown once on every route view. */
 export function DisclaimerLine() {

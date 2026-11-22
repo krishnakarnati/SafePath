@@ -91,6 +91,41 @@ The importer continues to reject Supabase and other nonlocal targets.
 
 ## Environment
 
+### Cycling API startup
+
+The API prewarms the existing cycling graph and attribute caches in one background
+worker per process. Requests reuse that engine; concurrent requests cannot trigger
+duplicate loads. Missing/corrupt cycling artifacts leave walking available and
+return a clear cycling-only 503. The UI polls during initialization and offers a
+retry after failure. Set `SAFEPATH_CYCLING_PREWARM=false` to load on the first cycling
+request instead. Routing never downloads municipal data or reruns infrastructure matching.
+
+Use the previously prepared local cycling graph and Step 4–6 caches. They are
+gitignored and must be supplied separately on any server; deploying source alone
+does not provide cycling data. Allow for cold-load time and regional graph memory.
+
+From the repository root, start each command block in a separate terminal:
+
+```bash
+cd backend
+uv sync --frozen --extra pipeline
+uv run uvicorn safepath.api:app --reload
+```
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+Configure the frontend as described in its README. Local file mode also needs the
+existing walking snapshot. This integration changes no database or deployment.
+See [the API contract](../docs/API.md#cycling-alternatives) for cycling endpoints
+and the current single-destination limitation. To prepare temporal lighting/business
+attribution from the existing walking snapshot, run `uv run python -m pipeline.cycling_time`.
+For local day/night validation, add `--validate-kwc`. Both commands use existing files
+and write only gitignored derivatives; no downloads or database changes occur.
+
 | var | default | |
 |-----|---------|-|
 | `DATABASE_URL` | – | Supabase Postgres (use the session pooler URL on Render) |

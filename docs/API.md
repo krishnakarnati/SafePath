@@ -379,3 +379,56 @@ times are checked and an all-outdoor route is attempted when retries run out. Pe
 are applied inside `route_around_buildings`, including its outdoor and weighted indoor fallbacks.
 The building fallback may relax uncertain building access but can never relax a personal exclusion.
 Fastest follows the shared building-access rules while ignoring the personal list.
+
+### Cycling alternatives
+
+`POST /cycling/route` calls the existing cycling comfort engine. Example body:
+
+```json
+{
+  "origin": {"lat": 43.472, "lng": -80.544},
+  "destination": {"lat": 43.465, "lng": -80.522},
+  "preferences": {
+    "traffic_avoidance": 60,
+    "infrastructure_preference": 75,
+    "high_speed_avoidance": 60,
+    "residential_preference": 50,
+    "lighting": 60,
+    "businesses": 25,
+    "route_directness": 50
+  },
+  "departure_time": null,
+  "waypoints": []
+}
+```
+
+Preferences are integers from 0 to 100. The response contains `mode: "cycling"`,
+`request_id`, the requested `departure_time`, and the engine's three `routes`
+(`fastest`, `balanced`, `comfort`), including route coordinates, estimated times,
+distances, segment comfort scores, infrastructure/traffic statistics, explanations,
+warnings and `same_as` aliases. Walking streetlight and business metrics are absent.
+Cycling uses the selected Toronto-local departure for civil daylight/twilight/darkness and
+business hours at estimated pass times. Naive datetimes mean Toronto time (first occurrence
+of an ambiguous fall-back hour); nonexistent spring-forward local times are rejected.
+Offset-aware datetimes identify an exact instant. Elapsed riding time advances in UTC.
+Riding remains estimated at 15 km/h; AADT and posted vehicle speeds are static evidence.
+The frontend keeps `route_directness=50` internal; the six visible preferences use 0/25/60/100.
+
+Each route adds a concise `summary` and `time_aware` statistics: departure/arrival,
+dark/twilight/daylight shares, lighting evidence and unknown-coverage shares, distinct
+expected-open and unknown-hours business counts, and limitations. Detailed `reason` and
+warnings remain available. If attribution is unavailable, `time_aware` is null and warnings
+explicitly say those factors were not scored. Streetlight proximity is not guaranteed
+illumination; business proximity does not establish direct access. The shared opening-hours
+model has 15-minute resolution and honors supported Ontario PH overrides.
+
+Spatial attribution reuses the walking store, cached per exact cycling edge. Candidate
+searches use bounded temporal refinement; final comparisons evaluate actual candidate
+traversal times. This is an approximate candidate search, not guaranteed globally optimal
+time-dependent routing. See [cycling comfort](CYCLING_COMFORT.md#time-aware-cycling-integration).
+
+Nonempty `waypoints` return 422 with a clear single-destination limitation; stops
+are never silently dropped. Invalid input and unreachable trips also return 422.
+Initializing or unavailable cycling data returns 503. `GET /cycling/status` reports
+`not_started`, `initializing`, `ready` or `unavailable`; `POST /cycling/retry` retries
+a failed initialization without duplicating an active load. Walking remains on `/route`.

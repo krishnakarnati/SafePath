@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -44,6 +45,8 @@ from .config import (
     STUDY_TRIPS_PATH,
     THRESHOLDS,
 )
+from .cycling_api import CyclingService
+from .cycling_api import create_router as create_cycling_router
 from .store import FeatureStore, load
 
 log = logging.getLogger("safepath")
@@ -64,6 +67,7 @@ class Weights(BaseModel):
 
 
 class RouteRequest(BaseModel):
+    mode: Literal['walking'] = 'walking'
     origin: LatLng
     destination: LatLng
     waypoints: list[LatLng] = Field(default_factory=list, max_length=5)
@@ -159,11 +163,20 @@ async def lifespan(_: FastAPI):
     state.segment_id_mappings = state.feedback.segment_id_mappings()
     refresh_reports(force=True)
     log.info("feature store loaded: %s", state.store.meta["counts"])
-    yield
+    from .cycling_comfort import get_cycling_comfort_router
+
+    state.cycling = CyclingService(lambda: get_cycling_comfort_router(store=state.store))
+    if os.getenv('SAFEPATH_CYCLING_PREWARM', 'true').lower() not in ('false', '0', 'no'):
+        state.cycling.start()
+    try:
+        yield
+    finally:
+        state.cycling.close()
 
 
 app = FastAPI(title="SafePath API", version="0.1.0", lifespan=lifespan)
 app.include_router(create_buddy_router(lambda: state.buddies, refresh_reports))
+app.include_router(create_cycling_router(lambda: state.cycling))
 app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_methods=["GET", "POST"],
                    allow_headers=["*"])
 app.add_middleware(GZipMiddleware, minimum_size=2000)

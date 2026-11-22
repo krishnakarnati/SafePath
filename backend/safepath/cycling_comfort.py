@@ -102,6 +102,7 @@ class CyclingComfortRouter:
     """Immutable reusable numeric components; SQLite is closed before routing."""
 
     def __init__(self, router, attribute_rows, *, policy=DEFAULT_POLICY):
+        self.temporal = None
         self.router = router
         self.policy = CyclingComfortPolicy.model_validate(policy)
         self.through, self.endpoint = PairGroups(router, False), PairGroups(router, True)
@@ -139,7 +140,7 @@ class CyclingComfortRouter:
                     yield attributes
             return cls(router, rows(), policy=policy)
 
-    def _metrics(self, route, stress):
+    def _metrics(self, route, stress, route_stress=None):
         ids = np.array([self.index[e['u'], e['v'], e['key']] for e in route['edges']], dtype=int)
         lengths, c = self.lengths[ids], self.components
         network = float(lengths.sum())
@@ -148,7 +149,7 @@ class CyclingComfortRouter:
             return float(np.dot(lengths, c[key][ids]))
 
         def share(key):
-            return distance(key) / network if network else 0.
+            return float(np.clip(distance(key) / network, 0., 1.)) if network else 0.
 
         def known_mean(value, mask):
             known = distance(mask)
@@ -160,7 +161,8 @@ class CyclingComfortRouter:
                              else [route['geometry']['coordinates']])
         network_seconds = network / (self.policy.cycling_speed_kmh / 3.6)
         connector_seconds = route['connector_distance_m'] / self.policy.connector_speed_mps
-        exposure = float(np.dot(self.times[ids], stress[ids]))
+        route_stress = stress[ids] if route_stress is None else route_stress
+        exposure = float(np.dot(self.times[ids], route_stress))
         route.update(network_duration_s=network_seconds, connector_duration_s=connector_seconds,
                      duration_s=network_seconds + connector_seconds, estimated_time=True,
                      stress_exposure_s=exposure, modeled_stress=exposure / network_seconds if network_seconds else 0.,
@@ -181,9 +183,9 @@ class CyclingComfortRouter:
                          unconfirmed_municipal_infrastructure_share=share('uncertain_municipal_fraction'),
                          osm_facility_share=share('osm_fraction')))
         route['segments'] = [dict(id=edge['cycling_edge_id'], coords=edge['geometry']['coordinates'],
-                                  length_m=edge['length_m'], name=edge['name'], score=float(1 - stress[i]),
+                                  length_m=edge['length_m'], name=edge['name'], score=float(1 - value),
                                   penalties={key: float(c[key][i]) for key in ('traffic', 'high_speed', 'residential', 'infrastructure')})
-                             for edge, i in zip(route['edges'], ids)]
+                             for edge, i, value in zip(route['edges'], ids, route_stress, strict=True)]
         streets = Counter()
         for edge in route['edges']:
             if edge['name']:
@@ -205,30 +207,62 @@ class CyclingComfortRouter:
         route['warnings'] = warnings
         return route
 
-    def alternatives(self, origin, destination, preferences=None, *, max_snap_m=DEFAULT_MAX_SNAP_M):
+    def alternatives(self, origin, destination, preferences=None, *, max_snap_m=DEFAULT_MAX_SNAP_M, departure_time=None):
         started = perf_counter()
         preferences = CyclingPreferences.model_validate({} if preferences is None else preferences)
         stress = stress_components(self.components, preferences)
         baseline = self.router.route(origin, destination, max_snap_m=max_snap_m)
-        fastest = self._metrics(baseline, stress)
+        from .router import local_time
+
+        when = local_time(departure_time)
+        temporal = self.temporal
+        def measure(result):
+            if temporal is None:
+                measured = self._metrics(result, stress)
+                measured['time_aware'] = None
+                measured['warnings'].append('Cycling lighting/business attribution is unavailable; these factors are not scored.')
+                return measured
+            ids, eta = temporal.route_times(result)
+            evaluation = temporal.evaluate(when, eta, ids)
+            measured = self._metrics(result, stress, temporal.stress(stress[ids], preferences, evaluation))
+            measured['time_aware'] = temporal.metrics(measured, evaluation)
+            measured['warnings'].extend(measured['time_aware']['limitations'])
+            for segment, dark, lit, count in zip(measured['segments'], evaluation['dark'], temporal.lit[ids], evaluation['counts'], strict=True):
+                segment.update(dark_fraction=float(dark), streetlight_proximity=float(lit), expected_open_businesses=int(count))
+            return measured
+        fastest = measure(baseline)
+        initial_eta = temporal.initial_times(baseline) if temporal is not None else None
+        initial_stress = temporal.stress(stress, preferences, temporal.evaluate(when, initial_eta)) if temporal is not None else stress
+        searches = 0
         candidates = [fastest]
         p = self.policy
         scales = sorted({p.balanced_weight / 4, p.balanced_weight / 2, p.balanced_weight,
                          p.comfort_weight / 2, p.comfort_weight})
-        if np.any(stress) and fastest['network_distance_m']:
+        if np.any(initial_stress) and fastest['network_distance_m']:
             signatures = {tuple(e['cycling_edge_id'] for e in fastest['edges'])}
             for scale in scales:
                 if scale == 0:
                     continue
-                costs = self.times * (1 + scale * stress)
-                if not np.all(np.isfinite(costs)) or np.any(costs < 0):
-                    raise CyclingCacheInvalid('Cycling routing costs must be finite and nonnegative')
-                view = WeightedRouterView(self, costs, baseline)
-                result = view.route(origin, destination, max_snap_m=max_snap_m)
-                signature = tuple(e['cycling_edge_id'] for e in result['edges'])
-                if signature not in signatures:
-                    signatures.add(signature)
-                    candidates.append(self._metrics(result, stress))
+                estimated_stress = initial_stress.copy()
+                previous = None
+                # Bounded refinement: estimates generate candidates, but selection
+                # uses actual UTC elapsed times on each candidate, never static ETA claims.
+                for _iteration in range(3 if temporal is not None and (preferences.lighting or preferences.businesses) else 1):
+                    costs = self.times * (1 + scale * estimated_stress)
+                    if not np.all(np.isfinite(costs)) or np.any(costs < 0):
+                        raise CyclingCacheInvalid('Cycling routing costs must be finite and nonnegative')
+                    view = WeightedRouterView(self, costs, baseline)
+                    result = view.route(origin, destination, max_snap_m=max_snap_m)
+                    searches += 1
+                    signature = tuple(e['cycling_edge_id'] for e in result['edges'])
+                    if signature not in signatures:
+                        signatures.add(signature)
+                        candidates.append(measure(result))
+                    if temporal is None or signature == previous:
+                        break
+                    previous = signature
+                    ids, eta = temporal.route_times(result)
+                    estimated_stress[ids] = temporal.stress(stress[ids], preferences, temporal.evaluate(when, eta, ids))
         selected = []
         for kind in ('fastest', 'balanced', 'comfort'):
             scale = 0 if kind == 'fastest' else p.balanced_weight if kind == 'balanced' else p.comfort_weight
@@ -245,6 +279,7 @@ class CyclingComfortRouter:
                          max_extra_duration_s=extra, detour_limit_respected=best['duration_s'] <= fastest['duration_s'] + extra + 1e-8,
                          objective_cost_s=best['network_duration_s'] + scale * best['stress_exposure_s'])
             route['reason'] = comparison(route, fastest)
+            route['summary'] = concise_summary(route, fastest, preferences)
             selected.append(route)
         for route in selected:
             signature = [e['cycling_edge_id'] for e in route['edges']]
@@ -255,8 +290,8 @@ class CyclingComfortRouter:
                     snapped=dict(origin=baseline['snapped_origin'], destination=baseline['snapped_destination']),
                     model=dict(policy=p.model_dump(), time_basis='Estimated fixed cycling speed; unverified connectors estimated at walking speed.',
                                comfort_basis='Preference-weighted modeled stress; not a safety guarantee.',
-                               detour_strategy='At most five weighted Dijkstra candidates plus Fastest, filtered by explicit time caps.'),
-                    candidate_searches=sum(scale > 0 for scale in scales) if np.any(stress) and fastest['network_distance_m'] else 0,
+                               detour_strategy='Five weighted scales, up to three temporal refinements each, actual-time candidate evaluation and explicit detour caps.'),
+                    candidate_searches=searches,
                     distinct_candidates=len(candidates), compute_ms=(perf_counter() - started) * 1000)
 
 
@@ -272,6 +307,13 @@ def comparison(route, fastest):
         changes.append(f'uses {dedicated / 1000:.1f} km more protected lanes or cycling paths')
     if major >= 50:
         changes.append(f'avoids {major / 1000:.1f} km of major roads')
+    temporal, base_temporal = route.get('time_aware'), fastest.get('time_aware')
+    if temporal and base_temporal:
+        if temporal['dark_streetlight_proximity_share'] > base_temporal['dark_streetlight_proximity_share'] + .03:
+            changes.append('has more streetlight proximity during dark portions of the ride')
+        extra_open = temporal['expected_open_businesses'] - base_temporal['expected_open_businesses']
+        if extra_open > 0:
+            changes.append(f'passes {extra_open} more businesses expected open when reached')
     if not changes and route['stress_exposure_s'] < fastest['stress_exposure_s'] - 1e-6:
         changes.append('reduces modeled stress for your preferences')
     if not changes:
@@ -309,18 +351,42 @@ def _cached_engine(router, signature, policy):
     return result
 
 
-def get_cycling_comfort_router(*, policy=DEFAULT_POLICY):
+def get_cycling_comfort_router(*, policy=DEFAULT_POLICY, store=None):
     router = get_cycling_router()
     policy = CyclingComfortPolicy.model_validate(policy)
     with _lock:
-        return _cached_engine(router, _signature(), policy)
+        engine = _cached_engine(router, _signature(), policy)
+        if store is not None and (engine.temporal is None or engine.temporal.store is not store):
+            from .cycling_temporal import CyclingTemporal
+
+            engine.temporal = CyclingTemporal.from_store(engine, store)
+        return engine
 
 
-def calculate_cycling_alternatives(origin, destination, preferences=None, *, engine=None, max_snap_m=DEFAULT_MAX_SNAP_M):
+def calculate_cycling_alternatives(origin, destination, preferences=None, *, engine=None, max_snap_m=DEFAULT_MAX_SNAP_M, departure_time=None):
     # Reject preferences/coordinates before potentially expensive cache loading.
     from .cycling_router import Coordinate, validate_snap_limit
 
     validate_snap_limit(max_snap_m)
     preferences = CyclingPreferences.model_validate({} if preferences is None else preferences)
     origin, destination = Coordinate.parse(origin), Coordinate.parse(destination)
-    return (engine or get_cycling_comfort_router()).alternatives(origin, destination, preferences, max_snap_m=max_snap_m)
+    return (engine or get_cycling_comfort_router()).alternatives(origin, destination, preferences, max_snap_m=max_snap_m, departure_time=departure_time)
+
+
+def concise_summary(route, fastest, preferences):
+    if route['kind'] == 'fastest':
+        return 'Fastest and most comfortable for your settings' if 'comfort' in route.get('same_as', []) else ''
+    if route['geometry'] == fastest['geometry']:
+        return 'Same route as Fastest'
+    time = f"+{max(1, round(route['extra_duration_s'] / 60))} min" if route['extra_duration_s'] >= 30 else 'Similar time'
+    current, baseline = route.get('time_aware'), fastest.get('time_aware')
+    if current and baseline:
+        if preferences.lighting and current['dark_streetlight_proximity_share'] > baseline['dark_streetlight_proximity_share'] + .03:
+            return f'More lighting evidence after dark · {time}'
+        if preferences.businesses and current['expected_open_businesses'] > baseline['expected_open_businesses']:
+            return f'More businesses expected open nearby · {time}'
+    if route['protected_dedicated_distance_m'] > fastest['protected_dedicated_distance_m'] + 50:
+        return f'More dedicated cycling paths · {time}'
+    if route['major_road_distance_m'] < fastest['major_road_distance_m'] - 50:
+        return f'Less major-road exposure · {time}'
+    return f'Comfort alternative · {time}'

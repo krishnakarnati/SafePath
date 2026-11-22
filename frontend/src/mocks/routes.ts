@@ -9,7 +9,7 @@ import type {
   LatLng,
   LightingState,
   LngLat,
-  Route,
+  WalkingRoute as Route,
   RouteKind,
   RouteLeg,
   RouteRequest,
@@ -319,7 +319,11 @@ function reasonFor(kind: RouteKind, route: Route, fastest: Route, sameAs: RouteK
 const inServiceArea = (p: LatLng) =>
   p.lat >= SERVICE_BOUNDS.south && p.lat <= SERVICE_BOUNDS.north && p.lng >= SERVICE_BOUNDS.west && p.lng <= SERVICE_BOUNDS.east
 
-function mockSingleRoute(req: RouteRequest, exactEndpoints = false, rawParts?: Map<RouteKind, Scored>): RouteResponse {
+function mockSingleRoute(
+  req: RouteRequest,
+  exactEndpoints = false,
+  rawParts?: Map<RouteKind, Scored>,
+): Omit<RouteResponse, 'routes'> & { routes: Route[] } {
   if (!inServiceArea(req.origin) || !inServiceArea(req.destination)) {
     throw new ApiError(422, 'Start or destination is outside Waterloo Region (Kitchener, Waterloo, Cambridge).')
   }

@@ -10,6 +10,7 @@ import { Icon } from '../ui/Icon'
 export type Field = string
 
 interface DirectionsFieldsProps {
+  mode?: 'walking' | 'cycling'
   stops: TripStop[]
   onChange: (field: Field, v: PlaceValue | null) => void
   onAdd: () => void
@@ -53,7 +54,9 @@ export function DirectionsFields(props: DirectionsFieldsProps) {
         <button type="button" className={iconButton} onClick={props.onBack} aria-label="Back to search">
           <Icon name="back" size={20} />
         </button>
-        <span className="flex-1 text-[15px] font-semibold">Walking directions</span>
+        <span className="flex-1 text-[15px] font-semibold">
+          {props.mode === 'cycling' ? 'Cycling directions' : 'Walking directions'}
+        </span>
         <button type="button" className={iconButton} onClick={props.onSwap} aria-label="Reverse trip" title="Reverse trip">
           <Icon name="swap" size={20} />
         </button>

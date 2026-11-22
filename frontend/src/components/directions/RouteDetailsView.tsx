@@ -1,11 +1,12 @@
 import type { ReactNode } from 'react'
 import type { Business } from '../../api/types'
 import { comfortWords, type RouteGroup } from '../../lib/routeGroups'
-import { formatDistance, formatDuration, formatPercent } from '../../lib/time'
+import { formatDistance, formatDuration, formatPercent, formatClock } from '../../lib/time'
 import { BusinessRow } from '../business/BusinessRow'
 import { btnSecondary, iconButton } from '../ui/buttons'
 import { Icon, type IconName } from '../ui/Icon'
 import { DisclaimerLine } from './DisclaimerLine'
+import { CyclingNotices } from './CyclingNotices'
 
 interface RouteDetailsViewProps {
   group: RouteGroup
@@ -38,6 +39,70 @@ export function RouteDetailsView({
   stopLabels,
 }: RouteDetailsViewProps) {
   const r = group.route
+  if (r.mode === 'cycling')
+    return (
+      <section aria-labelledby="details-heading">
+        <div className="flex items-center gap-1">
+          <button type="button" className={`${iconButton} -ml-2`} onClick={onBack} aria-label="Back to route options">
+            <Icon name="back" size={20} />
+          </button>
+          <h2 id="details-heading" className="text-[17px] font-semibold">
+            {group.name}
+          </h2>
+        </div>
+        <p className="mt-2 text-lg font-semibold">
+          {formatDuration(r.duration_s)} · {formatDistance(r.distance_m)}
+        </p>
+        <ul className="mt-3 space-y-0.5">
+          <Row icon="info" title="Why this route">
+            {r.kind === 'fastest' ? group.highlight : r.reason}
+          </Row>
+          <Row icon="route" title="Cycling infrastructure">
+            {formatPercent(r.cycling.infrastructure_share)} of the mapped route
+          </Row>
+          <Row icon="shield" title="Protected lanes and cycling paths">
+            {formatDistance(r.cycling.protected_dedicated_distance_m)}
+          </Row>
+          <Row icon="route" title="Major roads">
+            {formatDistance(r.cycling.major_road_distance_m)}
+          </Row>
+          <Row icon="shield" title="Comfort">
+            {Math.round(r.comfort_score)}/100
+          </Row>
+          <Row icon="info" title="Extra time versus Fastest">
+            {r.cycling.extra_duration_s < 30 ? 'Similar time' : formatDuration(r.cycling.extra_duration_s)}
+          </Row>
+          <Row icon="info" title="Extra distance versus Fastest">
+            {formatDistance(r.cycling.extra_distance_m ?? 0)}
+          </Row>
+          {r.cycling.time_aware ? (
+            <>
+              <Row icon="bulb" title="Mapped lighting">
+                {formatPercent(r.cycling.time_aware.streetlight_proximity_share)} of the mapped route
+              </Row>
+              <Row icon="info" title="Lighting not mapped">
+                {formatPercent(r.cycling.time_aware.unknown_lighting_share)} of the mapped route
+              </Row>
+              <Row icon="info" title="During your ride">
+                {formatPercent(r.cycling.time_aware.dark_share)} of the route after dark. Depart{' '}
+                {formatClock(r.cycling.time_aware.departure_time)} · arrive {formatClock(r.cycling.time_aware.arrival_time)}
+              </Row>
+              <Row icon="info" title="Businesses expected open nearby">
+                {r.cycling.time_aware.expected_open_businesses} nearby
+                {r.cycling.time_aware.unknown_hours_businesses > 0 &&
+                  `; ${r.cycling.time_aware.unknown_hours_businesses} have no listed hours`}
+              </Row>
+            </>
+          ) : (
+            <Row icon="info" title="Lighting and business data">
+              Not available for this route.
+            </Row>
+          )}
+        </ul>
+        <CyclingNotices route={r} />
+        <DisclaimerLine />
+      </section>
+    )
   const places = [...r.businesses].sort((a, b) => Number(b.open === true) - Number(a.open === true))
   return (
     <section aria-labelledby="details-heading">
