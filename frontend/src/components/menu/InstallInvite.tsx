@@ -37,8 +37,10 @@ export function InstallInvite({ planned, hidden }: { planned: boolean; hidden: b
   const again = record.shown === 1 ? record.last + INVITE_AGAIN_AFTER : null
   useEffect(() => {
     if (again === null || again <= now) return
-    // Timers can't wait longer than about 24.8 days; a shorter wait just checks again then.
-    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(again - now, 2 ** 31 - 1))
+    // From the time it is, not `now`, which can be older: closing the card an hour after the page opened doesn't move
+    // `now`. Timers can't wait longer than about 24.8 days; a shorter wait just checks again then.
+    const wait = Math.max(0, again - Date.now())
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(wait, 2 ** 31 - 1))
     return () => window.clearTimeout(timer)
   }, [again, now])
 

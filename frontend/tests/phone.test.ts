@@ -739,6 +739,11 @@ test('in a tab left open, the invitation keeps the time it was closed and comes 
     clock += 60 * 60 * 1000
     await click('Not now')
     assert.equal(stored().last, clock, 'when it was closed, an hour after the page opened')
+    assert.deepEqual(
+      waits.map((w) => w.ms),
+      [14 * DAY],
+      'two weeks from closing it, not from when the page opened',
+    )
 
     // Still the same page, back in view two weeks on.
     clock += 14 * DAY - 60_000
