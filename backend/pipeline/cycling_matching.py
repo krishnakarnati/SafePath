@@ -155,13 +155,30 @@ def interval_length(intervals):
     return sum(end - start for start, end in intervals_union(intervals))
 
 
-def overlap_intervals(edge, source, tolerance=5):
+def subtract_intervals(intervals, excluded):
+    """Remove portions whose source geometry supports contradictory local headings."""
+    output = []
+    for start, end in intervals_union(intervals):
+        for a, b in intervals_union(excluded):
+            if b <= start or a >= end:
+                continue
+            if a > start:
+                output.append([start, a])
+            start = max(start, b)
+            if start >= end:
+                break
+        if start < end:
+            output.append([start, end])
+    return output
+
+
+def overlap_intervals(edge, source, tolerance=5, *, direction=None):
     """Local segment headings + flat-ended corridor clipping, in projected metres.
 
     Flat caps avoid extending coverage past source endpoints at intersections.
     Linear references preserve fragmented coverage instead of spanning gaps.
     """
-    output, offset = [], 0.0
+    output, opposite, offset = [], [], 0.0
     for a, b in zip(edge.coords, list(edge.coords)[1:]):
         segment = LineString([a, b])
         length = segment.length
@@ -179,9 +196,11 @@ def overlap_intervals(edge, source, tolerance=5):
                 clipped = segment.intersection(LineString([c, d]).buffer(tolerance, cap_style=2))
                 for line in line_parts(clipped):
                     positions = [segment.project(line.interpolate(position, normalized=True)) for position in (0, 1)]
-                    output.append([offset + min(positions), offset + max(positions)])
+                    same = dx * ex + dy * ey > 0
+                    target = output if direction is None or same == (direction == 'forward') else opposite
+                    target.append([offset + min(positions), offset + max(positions)])
         offset += length
-    return intervals_union(output)
+    return subtract_intervals(output, opposite) if direction is not None else intervals_union(output)
 
 
 def grade(tags):
@@ -240,7 +259,9 @@ class FacilityMatcher:
             feature, source = self.features[index], self.lines[index]
             if feature['status'] != 'active' or not eligible_context(feature, edge):
                 continue
-            intervals = overlap_intervals(line, source)
+            direction = feature['direction'] if feature.get('direction_evidence') else 'unknown'
+            local_direction = direction if source.geom_type == 'LineString' and direction in ('forward', 'reverse') else None
+            intervals = overlap_intervals(line, source, direction=local_direction)
             covered = interval_length(intervals)
             if covered < min(5, line.length * .8) or covered < 1:
                 continue
@@ -255,18 +276,8 @@ class FacilityMatcher:
             elif self.competing(edge, line, feature, source, covered):
                 reason = 'parallel_graph_competitor'
             # Source geometry direction is digitization, never inferred traffic flow.
-            direction = feature['direction']
-            if not feature.get('direction_evidence'):
-                direction = 'unknown'
-            if direction in ('forward', 'reverse'):
-                if source.geom_type != 'LineString':
-                    reason = 'multipart_direction_ambiguous'
-                else:
-                    a, b = line.coords[0], line.coords[-1]
-                    c, d = source.coords[0], source.coords[-1]
-                    same = (b[0] - a[0]) * (d[0] - c[0]) + (b[1] - a[1]) * (d[1] - c[1]) > 0
-                    if same != (direction == 'forward'):
-                        continue
+            if direction in ('forward', 'reverse') and source.geom_type != 'LineString':
+                reason = 'multipart_direction_ambiguous'
             record = dict(source_id=feature['id'], category=feature['category'], municipality=feature['municipality'],
                           intervals_m=intervals, matched_length_m=covered,
                           coverage_fraction=min(1, covered / line.length), directional_applicability=direction,

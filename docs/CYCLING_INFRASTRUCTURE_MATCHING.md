@@ -28,6 +28,8 @@ Each relationship retains its disjoint `[start_m, end_m]` intervals along the di
 
 **Direction is a separate uncertainty.** Current municipal fields do not establish travel direction relative to OSM geometry. Digitization direction, Kitchener's `ROADSEGMENT_SIDE`, and the word “contraflow” cannot establish that mapping. These associations retain `directional_applicability=unknown`, with **zero confirmed directional coverage**. Opposite directed edges can reference the same spatial facility without either being claimed as directionally verified. Explicit forward/reverse/bidirectional evidence is supported by the matcher and tested. Existing contraflow/access restrictions and raw OSM cycling tags are preserved separately.
 
+When a source explicitly establishes forward/reverse travel, matching checks the local heading of each overlapping source/edge segment. It does not use the facility's overall endpoint bearing, which can point the wrong way on a hairpin. Only correctly directed partial intervals contribute; portions with contradictory self-retracing headings are withheld. Multipart source direction remains ambiguous unless its applicability can be established.
+
 Edge status distinguishes `matched`, `ambiguous`, `no_match`, and `unavailable_or_outside_coverage`. No match is not evidence that infrastructure does not exist. Boundary/buffer edges without applicable municipal coverage are distinguished from in-city unmatched edges.
 
 ## Commands and interface

@@ -92,6 +92,56 @@ def municipal_coverage(infrastructure, *, base_quality=0.):
     return clamp(covered / length), clamp(dedicated / length), clamp(quality / length)
 
 
+def osm_road_facility(edge):
+    """Supported on-road facility for this ORIGINAL-way direction, in right-driving KWC.
+
+    Explicit side tags (including no/separate) override both/generic tags. Side
+    oneway overrides permit bidirectional or contraflow facilities without changing
+    the graph's legal riding directions. Unknown direction values earn no benefit.
+    """
+    tags = edge.osm_tags
+
+    def tag(key):
+        return str(tags.get(key, '')).strip().lower()
+
+    general = tag('oneway') or ('yes' if tag('junction') == 'roundabout' else '')
+    motor_direction = 1 if general in ('yes', 'true', '1') else -1 if general in ('-1', 'reverse') else None
+    best_quality, best_dedicated = 0., False
+    for side, default_direction in (('right', 1), ('left', -1)):
+        key = next((key for key in (f'cycleway:{side}', 'cycleway:both', 'cycleway') if key in tags), None)
+        if key is None:
+            continue
+        value = tag(key)
+        direction_key = next((key for key in (f'cycleway:{side}:oneway', 'cycleway:both:oneway', 'cycleway:oneway')
+                              if key in tags), None)
+        if direction_key:
+            raw = tag(direction_key)
+            directions = ((1,) if raw in ('yes', 'true', '1') else (-1,) if raw in ('-1', 'reverse') else
+                          (1, -1) if raw in ('no', 'false', '0') else ())
+        elif value in ('opposite_lane', 'opposite_track'):
+            directions = (-motor_direction,) if motor_direction is not None else ()
+        else:
+            directions = (motor_direction if motor_direction is not None else default_direction,)
+        if edge.direction not in directions:
+            continue
+        quality = {'lane': .45, 'opposite_lane': .45, 'track': .95, 'opposite_track': .95,
+                   'protected_lane': 1., 'shared_lane': .15, 'share_busway': .15}.get(value, 0.)
+        dedicated = value in ('track', 'opposite_track', 'protected_lane')
+        if value in ('lane', 'opposite_lane'):
+            buffer_key = next((k for k in (f'cycleway:{side}:buffer', 'cycleway:both:buffer', 'cycleway:buffer')
+                               if k in tags), None)
+            buffer = tag(buffer_key) if buffer_key else ''
+            try:
+                buffered = math.isfinite(float(buffer)) and float(buffer) > 0
+            except ValueError:
+                buffered = buffer in ('yes', 'true')
+            if buffered:
+                quality = .65
+        if quality > best_quality:
+            best_quality, best_dedicated = quality, dedicated
+    return best_quality, best_dedicated
+
+
 def edge_components(edge, road, infrastructure):
     """Reusable exact-edge components; no preference-specific or routing state."""
     classification = road.get('road_classification') or road_class(edge.highway)
@@ -107,11 +157,12 @@ def edge_components(edge, road, infrastructure):
     bicycle = str(edge.osm_tags.get('bicycle', '')).lower()
     osm_dedicated = category == 'cycleway'
     osm_path = category in ('path', 'footway', 'pedestrian') and bicycle in ('yes', 'designated', 'official')
-    osm_fraction = float(osm_dedicated or osm_path)
-    osm_quality = .95 if osm_dedicated else .75 if osm_path else 0
+    road_quality, road_dedicated = osm_road_facility(edge)
+    osm_fraction = float(osm_dedicated or osm_path or road_quality > 0)
+    osm_quality = max(.95 if osm_dedicated else .75 if osm_path else 0, road_quality)
     municipal, municipal_dedicated, municipal_increment = municipal_coverage(infrastructure, base_quality=osm_quality)
     covered = max(municipal, osm_fraction)
-    dedicated = max(municipal_dedicated, osm_fraction)
+    dedicated = max(municipal_dedicated, float(osm_dedicated or osm_path or road_dedicated))
     quality = clamp(osm_quality + municipal_increment)
     # Unknown facility coverage carries a disclosed conservative penalty,
     # not the claim that the edge has no infrastructure.
@@ -120,7 +171,7 @@ def edge_components(edge, road, infrastructure):
     traffic = clamp(aadt / 20000) if aadt_known else TRAFFIC_PROXY.get(category, .6)
     speed_penalty = clamp((speed - 30) / 50) if speed_known else SPEED_PROXY.get(category, .6)
     residential = (0 if category in ('living_street', 'residential') else .15 if category == 'service' else
-                   .05 if osm_fraction else .4 if category == 'tertiary' else .7 if category in MAJOR else .5)
+                   .05 if osm_dedicated or osm_path else .4 if category == 'tertiary' else .7 if category in MAJOR else .5)
     uncertain = max(0, infrastructure.get('coverage_fraction', 0) - municipal)
     return dict(traffic=traffic * shielding, high_speed=speed_penalty * shielding,
                 residential=residential * shielding, infrastructure=infrastructure_penalty,

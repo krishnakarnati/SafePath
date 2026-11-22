@@ -59,7 +59,11 @@ Infrastructure quality is an explicit modeling policy, not a municipal safety ra
 
 Only high-confidence municipal intervals with explicit directional evidence contribute. Partial lengths are integrated proportionally, duplicate intervals are merged, and conflicting classifications contribute no confirmed benefit on their overlapping portions. Unconfirmed or absent coverage retains a conservative unknown penalty; it is not asserted to have no infrastructure. `I=1−integrated_quality`.
 
-Separate OSM evidence supports quality .95 for `highway=cycleway`, or .75 for path/footway/pedestrian with explicit `bicycle=yes/designated/official`. Legal riding direction remains governed by the existing graph. These are OSM-supported facilities, not fabricated municipal confirmations. Higher-quality confirmed municipal evidence can improve the relevant portion without double-counting existing OSM coverage.
+Separate OSM evidence supports quality .95 for `highway=cycleway`, or .75 for path/footway/pedestrian with explicit `bicycle=yes/designated/official`. On-road `cycleway`, `cycleway:both`, `cycleway:right` and `cycleway:left` tags also earn their applicable facility quality: painted lane .45, explicitly buffered lane .65, track .95, protected lane 1, shared lane/busway .15. Track/protected tags contribute protected/dedicated coverage; painted/buffered/shared lanes do not acquire physical-separation credit.
+
+Roadside evidence is checked against the edge's original OSM-way direction using KWC's right-hand traffic rules, general one-way flow (including reverse one-way and roundabouts), and explicit cycleway direction overrides. Side-specific `no` or `separate` overrides generic tags; a separate mapped path is not credited to the road. Explicit bidirectional or contraflow facilities may serve the opposite direction; an ordinary right-side lane on a two-way road does not. See the [OSM cycleway definitions](https://wiki.openstreetmap.org/wiki/Key:cycleway) and [cycleway direction conventions](https://wiki.openstreetmap.org/wiki/Key:cycleway:right:oneway).
+
+Legal riding direction remains governed by the existing graph. These are OSM-supported facilities, not fabricated municipal confirmations. Higher-quality confirmed municipal evidence can improve the relevant portion without double-counting existing OSM coverage. Lane credit does not turn a major road into a residential street.
 
 **All current Step 5 municipal matches have unknown direction. Their confirmed directional benefit and confirmed municipal route coverage therefore remain zero.** Current real-route infrastructure shares below come from the separate OSM evidence. Ambiguous, unknown-direction and unmatched data remain disclosed. Missing AADT is not zero traffic; unknown posted speed remains unknown in reported metrics.
 
@@ -119,30 +123,30 @@ Validated 2026-11-21 with default preferences. Estimated times include walking-s
 
 | Journey | Profile | Network km | Est. min | Comfort (0–1) | Infrastructure | Extra seconds |
 |---|---|---:|---:|---:|---:|---:|
-| UW → Uptown | Fastest | 2.468 | 10.08 | 0.780 | 57.0% | 0.0 |
-| UW → Uptown | Balanced | 2.503 | 10.22 | 0.870 | 78.0% | 8.5 |
-| UW → Uptown | Most comfortable | 2.503 | 10.22 | 0.870 | 78.0% | 8.5 |
-| Kitchener Hall → Victoria Park | Fastest | 1.072 | 4.82 | 0.699 | 34.4% | 0.0 |
-| Kitchener Hall → Victoria Park | Balanced | 1.082 | 4.86 | 0.785 | 55.9% | 2.5 |
-| Kitchener Hall → Victoria Park | Most comfortable | 1.090 | 4.89 | 0.792 | 57.6% | 4.2 |
-| Galt → Preston Library | Fastest | 6.061 | 25.05 | 0.433 | 0.0% | 0.0 |
-| Galt → Preston Library | Balanced | 6.239 | 25.76 | 0.494 | 4.4% | 42.6 |
-| Galt → Preston Library | Most comfortable | 6.503 | 26.81 | 0.555 | 4.2% | 106.0 |
-| Uptown → Kitchener Hall | Fastest | 3.351 | 13.89 | 0.909 | 84.9% | 0.0 |
+| UW → Uptown | Fastest | 2.468 | 10.08 | 0.810 | 72.9% | 0.0 |
+| UW → Uptown | Balanced | 2.503 | 10.22 | 0.875 | 80.8% | 8.5 |
+| UW → Uptown | Most comfortable | 2.503 | 10.22 | 0.875 | 80.8% | 8.5 |
+| Kitchener Hall → Victoria Park | Fastest | 1.072 | 4.82 | 0.714 | 67.5% | 0.0 |
+| Kitchener Hall → Victoria Park | Balanced | 1.082 | 4.86 | 0.797 | 84.3% | 2.5 |
+| Kitchener Hall → Victoria Park | Most comfortable | 1.090 | 4.89 | 0.804 | 85.1% | 4.2 |
+| Galt → Preston Library | Fastest | 6.061 | 25.05 | 0.466 | 24.4% | 0.0 |
+| Galt → Preston Library | Balanced | 6.239 | 25.76 | 0.526 | 28.1% | 42.6 |
+| Galt → Preston Library | Most comfortable | 6.267 | 25.87 | 0.532 | 28.0% | 49.4 |
+| Uptown → Kitchener Hall | Fastest | 3.351 | 13.89 | 0.912 | 87.1% | 0.0 |
 | Uptown → Kitchener Hall | Balanced | 3.399 | 14.08 | 0.936 | 90.0% | 11.4 |
 | Uptown → Kitchener Hall | Most comfortable | 3.399 | 14.08 | 0.936 | 90.0% | 11.4 |
-| Kitchener → Galt | Fastest | 20.274 | 81.86 | 0.520 | 4.0% | 0.0 |
-| Kitchener → Galt | Balanced | 21.120 | 85.24 | 0.707 | 43.7% | 203.1 |
-| Kitchener → Galt | Most comfortable | 21.972 | 88.65 | 0.762 | 54.3% | 407.5 |
+| Kitchener → Galt | Fastest | 20.274 | 81.86 | 0.528 | 10.9% | 0.0 |
+| Kitchener → Galt | Balanced | 20.769 | 83.84 | 0.677 | 46.6% | 118.8 |
+| Kitchener → Galt | Most comfortable | 21.665 | 87.42 | 0.757 | 59.7% | 333.7 |
 | UW fragment → Uptown | Fastest | 2.085 | 8.96 | 0.853 | 72.5% | 0.0 |
 | UW fragment → Uptown | Balanced | 2.103 | 9.03 | 0.865 | 75.3% | 4.6 |
 | UW fragment → Uptown | Most comfortable | 2.103 | 9.03 | 0.865 | 75.3% | 4.6 |
 
 All 18 alternatives respected their detour caps. Balanced and Most comfortable share a path for UW/Uptown, Uptown/Kitchener Hall and the UW fragment trip; all three profiles differ on the other three trips. The existing fragment fallback is disclosed and reused across profiles.
 
-Warm three-profile generation: median **254.6 ms** across trips, with trip medians **228.7–389.2 ms** (three repeats each). Cold graph and component compilation took **24.56 s** on this machine. These are local measurements, not production guarantees.
+Warm three-profile generation: median **268.4 ms** across trips, with trip medians **235.7–381.1 ms** (three repeats each). Cold graph and component compilation took **28.93 s** on this machine. These are local measurements, not production guarantees.
 
-**547 backend tests passed, 8 database-dependent tests skipped; Ruff passed.** The 60 new deterministic tests cover preferences, all factors, missing observations, unknown directions, partial and overlapping evidence, OSM/municipal overlays, parallel-edge choices, bounded intermediate candidates, one-way/contraflow/endpoint access, disconnected fragments, metrics, explanations, unchanged distance routing, bulk loading, cache reuse and imports without the optional pipeline packages.
+**596 backend tests passed, 8 database-dependent tests skipped; Ruff passed.** The deterministic tests cover preferences, all factors, missing observations, unknown directions, partial and overlapping evidence, OSM/municipal overlays, parallel-edge choices, bounded intermediate candidates, one-way/contraflow/endpoint access, disconnected fragments, metrics, explanations, unchanged distance routing, bulk loading, cache reuse and imports without the optional pipeline packages. An additional 32 regression cases cover on-road OSM lane/track/buffer direction, explicit overrides, return-leg/hairpin geometry, conflicting local headings, and time rounding/singular/plural wording.
 
 Existing six-trip shortest-distance validation retained identical distances, snaps, edge counts and complete exported GeoJSON against the Step 4/5 baseline. The authoritative graph content hash is unchanged. Walking tests remain green; no walking code was edited.
 

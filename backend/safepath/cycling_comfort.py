@@ -277,8 +277,13 @@ def comparison(route, fastest):
     if not changes:
         changes.append('balances estimated time and your comfort preferences')
     seconds = max(0, route['duration_s'] - fastest['duration_s'])
-    time = f'{seconds / 60:.1f} minutes' if seconds >= 60 else f'{seconds:.0f} seconds'
-    return (f"Adds about {time} and {' and '.join(changes)}." if seconds >= .5 else
+    rounded_seconds = round(seconds)
+    if rounded_seconds >= 60:
+        minutes = round(seconds / 60, 1)
+        time = f"{minutes:g} {'minute' if minutes == 1 else 'minutes'}"
+    else:
+        time = f"{rounded_seconds} {'second' if rounded_seconds == 1 else 'seconds'}"
+    return (f"Adds about {time} and {' and '.join(changes)}." if rounded_seconds > 0 else
             f"Similar estimated time; {' and '.join(changes)}.")
 
 
