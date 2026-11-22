@@ -55,7 +55,8 @@ def test_open_businesses_change_routes_at_pass_time_and_unknown_hours_are_not_op
     open_trip = routes(e, datetime(2026, 11, 20, 22, 59, 20, tzinfo=TZ), preferences)
     assert open_trip['comfort']['node_ids'] == [1, 3, 4, 2]
     assert open_trip['comfort']['time_aware']['expected_open_businesses'] == 3
-    assert 'businesses expected open' in open_trip['comfort']['summary']
+    assert 'businesses expected open' in open_trip['comfort']['reason']
+    assert 'summary' not in open_trip['comfort']
     closing = routes(e, datetime(2026, 11, 20, 22, 59, 50, tzinfo=TZ), preferences)
     assert closing['comfort']['node_ids'] == [1, 2], 'shops close before the side street is reached'
     e.temporal.store.poi_hours_known[:] = False
@@ -175,3 +176,11 @@ def test_fully_dark_or_lit_route_shares_stay_in_api_bounds_after_float_rounding(
     for key in ('dark_share', 'lighting_evidence_share', 'streetlight_proximity_share',
                 'dark_streetlight_proximity_share', 'business_association_share'):
         assert result[key] == 1, f'{key} must be valid for the frontend response validator'
+
+
+def test_fully_daylight_edges_have_exactly_zero_darkness_despite_elapsed_subtraction():
+    e = temporal_engine()
+    eta = np.arange(len(e.times)) * 137.321 + .123456789
+    result = e.temporal.evaluate(datetime(2026, 11, 22, 11, 30, tzinfo=TZ), eta)
+    assert np.array_equal(result['dark'], np.zeros(len(e.times)))
+    assert np.array_equal(result['lighting_penalty'], np.zeros(len(e.times)))

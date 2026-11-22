@@ -185,7 +185,6 @@ test('cycling notices whitelist material structured access issues, never raw war
 test('cycling comparisons require actual improvement, and identical paths stay neutral', async () => {
   const { cyclingSummary } = await import('../src/lib/cyclingPresentation.ts')
   const raw = cyclingFixture()
-  raw.routes[2].summary = 'Fabricated protected-lane benefit; backend diagnostic text'
   const response = cyclingResponse(request, raw)
   const fastest = response.routes[0],
     comfort = response.routes[2]
@@ -195,4 +194,27 @@ test('cycling comparisons require actual improvement, and identical paths stay n
   assert.equal(cyclingSummary(comfort, fastest, ['comfort']), 'More businesses expected open nearby · Similar time')
   comfort.geometry = fastest.geometry
   assert.equal(cyclingSummary(comfort, fastest, ['comfort']), 'Same route as Fastest')
+})
+
+test('cycling cards and Details format the actual extra duration consistently across minute boundaries', async () => {
+  const { cyclingSummary, cyclingExtraTime } = await import('../src/lib/cyclingPresentation.ts')
+  for (const [fastestSeconds, extra, expected] of [
+    [89, 2, 'Similar time'],
+    [91, 58, '1 min'],
+    [89, 29, 'Similar time'],
+    [89, 30, '1 min'],
+    [91, 90, '2 min'],
+    [1, 3600, '1 h'],
+  ] as const) {
+    const raw = cyclingFixture()
+    raw.routes[0].duration_s = fastestSeconds
+    raw.routes[2].duration_s = fastestSeconds + extra
+    raw.routes[2].extra_duration_s = extra
+    const response = cyclingResponse(request, raw)
+    const fastest = response.routes[0],
+      comfortable = response.routes[2]
+    assert.ok(fastest.mode === 'cycling' && comfortable.mode === 'cycling')
+    assert.equal(cyclingExtraTime(extra), expected)
+    assert.ok(cyclingSummary(comfortable, fastest, ['comfort']).endsWith(expected === 'Similar time' ? expected : `+${expected}`))
+  }
 })

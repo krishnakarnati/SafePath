@@ -7,6 +7,7 @@ import { btnSecondary, iconButton } from '../ui/buttons'
 import { Icon, type IconName } from '../ui/Icon'
 import { DisclaimerLine } from './DisclaimerLine'
 import { CyclingNotices } from './CyclingNotices'
+import { cyclingExtraTime } from '../../lib/cyclingPresentation'
 
 interface RouteDetailsViewProps {
   group: RouteGroup
@@ -70,7 +71,7 @@ export function RouteDetailsView({
             {Math.round(r.comfort_score)}/100
           </Row>
           <Row icon="info" title="Extra time versus Fastest">
-            {r.cycling.extra_duration_s < 30 ? 'Similar time' : formatDuration(r.cycling.extra_duration_s)}
+            {cyclingExtraTime(r.cycling.extra_duration_s)}
           </Row>
           <Row icon="info" title="Extra distance versus Fastest">
             {formatDistance(r.cycling.extra_distance_m ?? 0)}

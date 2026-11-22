@@ -114,7 +114,7 @@ def create_router(service):
             status: Literal[422, 503] = 503 if exc.code in ('cycling_data_unavailable', 'cycling_cache_invalid') else 422
             raise HTTPException(status, detail=str(exc)) from exc
         night, sunrise, sunset = is_dark(when)
-        night = night or any((r.get('time_aware') or {}).get('dark_share', 0) > 0 for r in response['routes'])
+        night = night or any((r.get('time_aware') or {}).get('dark_share', 0) > 1e-9 for r in response['routes'])
         response.update(is_night=night, sun=dict(sunrise=sunrise.isoformat(), sunset=sunset.isoformat()), request_id=str(uuid4()), departure_time=when.isoformat(),
                         attribution=['© OpenStreetMap contributors',
                                      'Cycling infrastructure: Cities of Waterloo, Kitchener and Cambridge open data.',

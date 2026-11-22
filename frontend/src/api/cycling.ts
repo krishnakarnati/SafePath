@@ -36,7 +36,6 @@ export function cyclingResponse(request: RouteRequest, response: CyclingApiRespo
       (r) =>
         !r ||
         !validTemporal(r.time_aware) ||
-        (r.summary != null && typeof r.summary !== 'string') ||
         !Array.isArray(r.geometry) ||
         !r.geometry.length ||
         !r.geometry.every(point) ||

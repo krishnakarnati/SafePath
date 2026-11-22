@@ -20,7 +20,6 @@ export function cyclingFixture(): CyclingApiResponse {
       duration_s: 40 + i,
       comfort_score: 0.5 + i * 0.1,
       reason: `Cycling comparison ${kind}`,
-      summary: kind === 'fastest' ? '' : 'More dedicated cycling paths · +1 min',
       time_aware: {
         departure_time: '2026-11-22T19:00:00-05:00',
         arrival_time: '2026-11-22T19:01:00-05:00',

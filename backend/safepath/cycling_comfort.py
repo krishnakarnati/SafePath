@@ -279,7 +279,6 @@ class CyclingComfortRouter:
                          max_extra_duration_s=extra, detour_limit_respected=best['duration_s'] <= fastest['duration_s'] + extra + 1e-8,
                          objective_cost_s=best['network_duration_s'] + scale * best['stress_exposure_s'])
             route['reason'] = comparison(route, fastest)
-            route['summary'] = concise_summary(route, fastest, preferences)
             selected.append(route)
         for route in selected:
             signature = [e['cycling_edge_id'] for e in route['edges']]
@@ -371,22 +370,3 @@ def calculate_cycling_alternatives(origin, destination, preferences=None, *, eng
     preferences = CyclingPreferences.model_validate({} if preferences is None else preferences)
     origin, destination = Coordinate.parse(origin), Coordinate.parse(destination)
     return (engine or get_cycling_comfort_router()).alternatives(origin, destination, preferences, max_snap_m=max_snap_m, departure_time=departure_time)
-
-
-def concise_summary(route, fastest, preferences):
-    if route['kind'] == 'fastest':
-        return 'Fastest and most comfortable for your settings' if 'comfort' in route.get('same_as', []) else ''
-    if route['geometry'] == fastest['geometry']:
-        return 'Same route as Fastest'
-    time = f"+{max(1, round(route['extra_duration_s'] / 60))} min" if route['extra_duration_s'] >= 30 else 'Similar time'
-    current, baseline = route.get('time_aware'), fastest.get('time_aware')
-    if current and baseline:
-        if preferences.lighting and current['dark_streetlight_proximity_share'] > baseline['dark_streetlight_proximity_share'] + .03:
-            return f'More lighting evidence after dark · {time}'
-        if preferences.businesses and current['expected_open_businesses'] > baseline['expected_open_businesses']:
-            return f'More businesses expected open nearby · {time}'
-    if route['protected_dedicated_distance_m'] > fastest['protected_dedicated_distance_m'] + 50:
-        return f'More dedicated cycling paths · {time}'
-    if route['major_road_distance_m'] < fastest['major_road_distance_m'] - 50:
-        return f'Less major-road exposure · {time}'
-    return f'Comfort alternative · {time}'

@@ -380,7 +380,6 @@ export interface CyclingTimeMetrics {
   limitations: string[]
 }
 export interface CyclingMetrics {
-  summary?: string
   time_aware?: CyclingTimeMetrics | null
   extra_distance_m?: number
   infrastructure_share: number

@@ -161,7 +161,11 @@ class CyclingTemporal:
         dep = temporal_departure(local_time(departure), max(2, int((eta + duration).max(initial=0) // 86400) + 1))
         daylight_s = np.zeros(len(ids))
         for start, end in dep.daylight:
-            daylight_s += np.maximum(0, np.minimum(eta + duration, end) - np.maximum(eta, start))
+            # Preserve exact full-daylight durations instead of subtracting large
+            # elapsed values: cancellation can otherwise create tiny fake darkness.
+            fully_daylight = (eta >= start) & (eta + duration <= end)
+            daylight_s += np.where(fully_daylight, duration,
+                np.maximum(0, np.minimum(eta + duration, end) - np.maximum(eta, start)))
         dark = np.clip(1 - np.divide(daylight_s, duration, out=np.ones(len(ids)), where=duration > 0), 0, 1)
         twilight_s = np.zeros(len(ids))
         for day in range(len(dep.daylight)):

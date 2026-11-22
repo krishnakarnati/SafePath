@@ -166,6 +166,23 @@ def test_temporal_http_response_and_timezone_normalization(cycling_client):
         assert data['is_night'] and data['sun']['sunset']
         assert data['departure_time'] == '2026-11-20T21:00:00-05:00'
         assert data['routes'][2]['time_aware']['dark_share'] == 1
-        assert 'lighting evidence' in data['routes'][2]['summary']
+        assert 'streetlight proximity' in data['routes'][2]['reason']
+        assert all('summary' not in route for route in data['routes'])
         responses.append(data['routes'])
     assert responses[0] == responses[1]
+
+
+def test_midmorning_cycling_trip_does_not_show_after_dark(cycling_client):
+    from concurrent.futures import Future
+
+    from .test_cycling_temporal import temporal_engine
+
+    client, _, service, _ = cycling_client
+    e = temporal_engine()
+    service.future = Future()
+    service.future.set_result(e)
+    response = client.post('/cycling/route', json=body(e, departure_time='2026-11-22T11:30:00-05:00'))
+    assert response.status_code == 200
+    data = response.json()
+    assert data['is_night'] is False
+    assert all(route['time_aware']['dark_share'] == 0 for route in data['routes'])

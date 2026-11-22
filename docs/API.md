@@ -414,7 +414,8 @@ Offset-aware datetimes identify an exact instant. Elapsed riding time advances i
 Riding remains estimated at 15 km/h; AADT and posted vehicle speeds are static evidence.
 The frontend keeps `route_directness=50` internal; the six visible preferences use 0/25/60/100.
 
-Each route adds a concise `summary` and `time_aware` statistics: departure/arrival,
+The frontend derives concise card comparisons from route statistics; the backend retains
+the detailed `reason` without a duplicate summary builder. Each route adds `time_aware` statistics: departure/arrival,
 dark/twilight/daylight shares, lighting evidence and unknown-coverage shares, distinct
 expected-open and unknown-hours business counts, and limitations. Detailed `reason` and
 warnings remain available. If attribution is unavailable, `time_aware` is null and warnings

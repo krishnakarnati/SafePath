@@ -1,4 +1,5 @@
 import type { CyclingRoute, RouteKind } from '../api/types'
+import { formatDuration } from './time'
 
 /** Presentation-only view of structured evidence already retained by the adapter.
  * Diagnostics remain untouched on the route; arbitrary warning text is never displayed.
@@ -31,14 +32,18 @@ export function cyclingNotices(route: CyclingRoute): { kind: CyclingNoticeKind; 
   return kinds.map((kind) => ({ kind, text: NOTICE_TEXT[kind] }))
 }
 
+/** Cards and Details share the same elapsed-time threshold and formatting. */
+export function cyclingExtraTime(seconds: number, comparison = false): string {
+  return seconds < 30 ? 'Similar time' : `${comparison ? '+' : ''}${formatDuration(seconds)}`
+}
+
 /** Only calculated improvements become user-facing comparisons. */
 export function cyclingSummary(route: CyclingRoute, fastest: CyclingRoute | null, kinds: RouteKind[]): string {
   if (kinds.includes('fastest')) return kinds.includes('comfort') ? 'Same route for your settings' : 'Fastest cycling route'
   if (!fastest) return 'Cycling comfort alternative'
   if (route.same_as.includes('fastest') || JSON.stringify(route.geometry) === JSON.stringify(fastest.geometry))
     return 'Same route as Fastest'
-  const extra = Math.round(route.duration_s / 60) - Math.round(fastest.duration_s / 60)
-  const time = extra > 0 ? `+${extra} min` : 'Similar time'
+  const time = cyclingExtraTime(route.cycling.extra_duration_s, true)
   const current = route.cycling.time_aware
   const baseline = fastest.cycling.time_aware
   if (current && baseline) {
