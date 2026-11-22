@@ -184,3 +184,41 @@ def test_fully_daylight_edges_have_exactly_zero_darkness_despite_elapsed_subtrac
     result = e.temporal.evaluate(datetime(2026, 11, 22, 11, 30, tzinfo=TZ), eta)
     assert np.array_equal(result['dark'], np.zeros(len(e.times)))
     assert np.array_equal(result['lighting_penalty'], np.zeros(len(e.times)))
+
+
+@pytest.mark.parametrize('fraction', [.01, .2, .49, .5, 1.])
+def test_any_positive_lamp_evidence_scores_better_than_unknown_coverage(fraction):
+    e = temporal_engine()
+    t = e.temporal
+    t.lit[:2] = [fraction, 0]
+    t.light_known[:2] = [True, False]
+    evaluation = t.evaluate(datetime(2026, 11, 22, 21, tzinfo=TZ), np.zeros(2), np.array([0, 1]))
+    assert evaluation['lighting_penalty'][0] == pytest.approx(.5 * (1 - fraction))
+    assert evaluation['lighting_penalty'][1] == .5
+    for strength in (25, 60, 100):
+        stress = t.stress(np.zeros(2), CyclingPreferences(**only('lighting', strength)), evaluation)
+        assert stress[0] < stress[1]
+        assert np.all((stress >= 0) & (stress <= 1))
+    off = t.stress(np.zeros(2), CyclingPreferences(**only('lighting', 0)), evaluation)
+    assert np.array_equal(off, np.zeros(2))
+
+
+def test_most_comfortable_does_not_prefer_unknown_path_to_twenty_percent_lamp_evidence():
+    e = engine(trip_graph(height=1))
+    store = temporal_engine().temporal.store
+    lit = np.array([.2 if edge.highway == 'primary' else 0. for edge in e.router.edges])
+    known = lit > 0
+    e.temporal = CyclingTemporal(e, store, lit, known, [], [], [])
+    result = routes(e, datetime(2026, 11, 22, 21, tzinfo=TZ), only('lighting', directness=50))
+    assert result['comfort']['node_ids'] == [1, 2]
+    assert result['comfort']['detour_limit_respected']
+    assert result['fastest']['node_ids'] == [1, 2]
+
+
+def test_explicit_no_lighting_remains_worse_than_unknown_not_positive_evidence():
+    e = temporal_engine()
+    t = e.temporal
+    t.lit[:2] = 0
+    t.light_known[:2] = [True, False]
+    evaluation = t.evaluate(datetime(2026, 11, 22, 21, tzinfo=TZ), np.zeros(2), np.array([0, 1]))
+    assert evaluation['lighting_penalty'].tolist() == [1., .5]

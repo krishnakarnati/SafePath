@@ -187,7 +187,8 @@ S_time = (S + L * dark_fraction * lighting_penalty + B * business_penalty)
          / (1 + L * dark_fraction + B)
 ```
 
-Lighting penalty is 1 minus supported evidence fraction, or neutral 0.5 when unknown;
+Lighting penalty for positive evidence is `0.5 * (1 - evidence_fraction)`, below
+neutral 0.5 for unknown coverage. Explicit OSM `lit=no` remains 1;
 no recorded poles is not known darkness. Business penalty is 1 minus min(open_count,3)/3.
 Off removes its term. Costs remain `edge_seconds*(1+profile_scale*S_time)`, finite and
 nonnegative. Lighting has no daytime contribution, and reported AADT is never interpreted

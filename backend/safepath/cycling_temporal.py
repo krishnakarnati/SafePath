@@ -175,9 +175,11 @@ class CyclingTemporal:
                 twilight_s += np.maximum(0, np.minimum(eta + duration, end) - np.maximum(eta, start))
         twilight = np.minimum(1 - dark, np.clip(np.divide(twilight_s, duration, out=np.zeros(len(ids)), where=duration > 0), 0, 1))
         slots, _ = moments(dep, eta + duration / 2)
-        # Lighting: unknown = neutral 0.5; explicit OSM lit=no = 1; positive
-        # proximity reduces uncertainty, without guaranteeing illumination.
-        light_penalty = dark * np.where(self.light_known[ids], 1 - self.lit[ids], .5)
+        # Unknown coverage is neutral (0.5). Any positive lamp evidence improves
+        # on neutral; an explicit OSM lit=no (known with zero coverage) stays 1.
+        # Positive proximity never guarantees actual illumination.
+        evidence_penalty = np.where(self.lit[ids] > 0, .5 * (1 - self.lit[ids]), 1.)
+        light_penalty = dark * np.where(self.light_known[ids], evidence_penalty, .5)
         positions = {int(edge): row for row, edge in enumerate(ids)} if indices is not None else None
         if positions is None:
             links = np.arange(len(self.rows))
