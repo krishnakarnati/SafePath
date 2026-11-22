@@ -1,3 +1,12 @@
+import { cyclingErrorMessage } from '../lib/cyclingPresentation'
+import type { TransportMode } from '../api/types'
+import {
+  CYCLING_DEFAULTS,
+  storedCyclingPreferences,
+  storeCyclingPreferences,
+  storedTransportMode,
+  storeTransportMode,
+} from '../lib/cyclingPreferences'
 import type { Layer } from '@deck.gl/core'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
@@ -50,7 +59,7 @@ import { PreferencesDialog } from './directions/PreferencesDialog'
 import { RouteDetailsView } from './directions/RouteDetailsView'
 import { RouteList, RouteSummary } from './directions/RouteList'
 import { TripChanges } from './directions/TripChanges'
-import { TripOptions } from './directions/TripOptions'
+import { TripOptions, DepartureOptions } from './directions/TripOptions'
 import { RateRouteDialog } from './feedback/RateRouteDialog'
 import { ReportSegmentDialog } from './feedback/ReportSegmentDialog'
 import { BottomSheet } from './layout/BottomSheet'
@@ -274,6 +283,12 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const account = useAccount()
   const syncStatus = useAccountPreferences(supabase, account.user?.id ?? null, weightsOverride, setWeights)
   const [deleteOpen, setDeleteOpen] = useState(false)
+  const [mode, setMode] = useState<TransportMode>(storedTransportMode)
+  const [cyclingPreferences, setCyclingPreferences] = useState(storedCyclingPreferences)
+  const changeCyclingPreferences = (next: typeof cyclingPreferences) => {
+    setCyclingPreferences(next)
+    storeCyclingPreferences(next)
+  }
   const [departure, setDeparture] = useState<Departure>({ mode: 'now' })
   // Normal navigation by default: the fastest route is selected; comfort/balanced are options.
   const [selectedKind, setSelectedKind] = useState<RouteKind>('fastest')
@@ -384,19 +399,41 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           origin: origin.position,
           destination: destination.position,
           waypoints: places.slice(1, -1).map((p) => p.position),
-          avoid_places: avoidPlaces.map((p) => p.position),
-          ...(tripAvoidAreas.length ? { avoid_areas: tripAvoidAreas } : {}),
+          ...(mode === 'cycling'
+            ? { mode, cycling_preferences: cyclingPreferences }
+            : {
+                avoid_places: avoidPlaces.map((p) => p.position),
+                ...(tripAvoidAreas.length ? { avoid_areas: tripAvoidAreas } : {}),
+                weights,
+              }),
           departure_time: depIso,
-          weights,
         }
       : null
   const routeKey = routeRequest ? JSON.stringify(routeRequest) : null
   const debouncedRouteKey = useDebouncedValue(routeKey, 400)
   const routes = useFetch(debouncedRouteKey, (signal) =>
     debouncedRouteKey
-      ? api.postRoute(JSON.parse(debouncedRouteKey) as RouteRequest, avoidPolicy, { signal })
+      ? (() => {
+          const request = JSON.parse(debouncedRouteKey) as RouteRequest
+          return request.mode === 'cycling'
+            ? api.postCyclingRoute(request, { signal })
+            : api.postRoute(request, avoidPolicy, { signal })
+        })()
       : Promise.reject(new Error('no request')),
   )
+  useEffect(() => {
+    if (mode !== 'cycling' || !routes.error?.message.includes('Cycling is initializing')) return
+    const timer = window.setTimeout(routes.reload, 1500)
+    return () => window.clearTimeout(timer)
+  }, [mode, routes.error, routes.reload])
+  const retryRoutes = () => {
+    if (mode === 'cycling' && routes.error?.message.startsWith('Cycling data unavailable'))
+      void api
+        .retryCycling()
+        .catch(() => undefined)
+        .then(routes.reload)
+    else routes.reload()
+  }
   // Keep the last routes for the same itinerary while settings update. Never
   // label a different set/order of stops as the requested journey.
   const routeData =
@@ -618,7 +655,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     [businessGroups.open, badgeZoom],
   )
   // Police & hospitals: all of them with the layer on, else the ones near the route while that preference is on.
-  const helpPreferred = (weights?.police ?? 0) > 0
+  const helpPreferred = mode === 'walking' && (weights?.police ?? 0) > 0
   const routeHelp = helpPreferred ? selectedRoute?.help_places : undefined
   const shownHelp: Business[] = (layersVis.help ? (helpLayerData.data?.places ?? routeHelp) : routeHelp) ?? NO_BUSINESSES
   const resolvedTheme = theme.resolved
@@ -627,7 +664,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const overlayTheme = mapType === 'satellite' ? 'dark' : resolvedTheme
   const layers = useMemo(() => {
     const out: (Layer | null)[] = [studyAreaLayer(cfg?.study_area, resolvedTheme)]
-    if (avoidPlaces.length) out.push(avoidPlacesLayer(avoidPlaces, avoidPolicy.radius_m))
+    if (mode === 'walking' && avoidPlaces.length) out.push(avoidPlacesLayer(avoidPlaces, avoidPolicy.radius_m))
     if (layersVis.lighting && lighting.data) {
       out.push(...lightingLayers(lighting.data.points, lighting.data.radius_m, overlayTheme, mapZoom, heatmap))
     }
@@ -642,7 +679,9 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           theme: resolvedTheme,
           satellite: mapType === 'satellite',
           onSelectRoute,
-          onSegmentClick,
+          onSegmentClick: (picked) => {
+            if (mode === 'walking' && 'lighting' in picked) onSegmentClick(picked)
+          },
         }),
       )
     }
@@ -670,6 +709,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     mapZoom,
     heatmap,
     routeData,
+    mode,
     selectedPrimary,
     hiddenKinds,
     resolvedTheme,
@@ -706,7 +746,9 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     : { top: phoneCardBottom + 12, bottom: 24, left: 24, right: 64 }
 
   const attribution = useMemo(() => [...(cfg?.attribution ?? []), ...(routeData?.attribution ?? [])], [cfg, routeData])
-  const night = routeData ? { isNight: routeData.is_night, sunrise: routeData.sun.sunrise, sunset: routeData.sun.sunset } : null
+  const night = routeData?.sun
+    ? { isNight: routeData.is_night, sunrise: routeData.sun.sunrise, sunset: routeData.sun.sunset }
+    : null
   const timeLabel = departure.mode === 'now' || !depIso ? 'now' : `at ${formatClock(depIso)}`
   const ratedKey = routeData && selectedGroup ? `${routeData.request_id}:${selectedGroup.primary}` : ''
 
@@ -718,12 +760,13 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       theme={theme.preference}
       onTheme={theme.set}
       onAbout={() => setAboutOpen(true)}
-      onAvoidPlaces={() => setAvoidOpen(true)}
+      onAvoidPlaces={mode === 'walking' ? () => setAvoidOpen(true) : undefined}
     />
   )
 
   const fields = (
     <DirectionsFields
+      mode={mode}
       stops={stops}
       focusStop={focusStop}
       onFocusStop={setFocusStop}
@@ -786,11 +829,22 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
 
   const tripOptions = (
     <TripOptions
-      departure={departure}
-      onDeparture={setDeparture}
-      night={night}
+      mode={mode}
+      onMode={(next) => {
+        setMode(next)
+        storeTransportMode(next)
+        setDetailsOpen(false)
+        setBusiness(null)
+        setSegment(null)
+        setRateOpen(false)
+        setMoreOpen(false)
+        if (selectedKind === 'balanced') setSelectedKind('fastest')
+        setPanTarget(null)
+      }}
       onPreferences={() => setPrefsOpen(true)}
-      preferencesChanged={preferencesChanged}
+      preferencesChanged={
+        mode === 'walking' ? preferencesChanged : JSON.stringify(cyclingPreferences) !== JSON.stringify(CYCLING_DEFAULTS)
+      }
     />
   )
   const tripChangeChips = (
@@ -825,7 +879,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     // Fastest never changes, so switch to the other main option (Balanced stays under More options).
     if (selectedGroup?.kinds.includes('fastest')) setSelectedKind('comfort')
   }
-  const canReport = directionsOpen && Boolean(routeData)
+  const canReport = mode === 'walking' && directionsOpen && Boolean(routeData)
   const reportedAction = freshAreas.length ? (
     <button type="button" className={`${btnText} -ml-3`} onClick={rerouteAround} disabled={routesPending}>
       <Icon name="route" size={16} /> Reroute around it
@@ -868,12 +922,26 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   } else if (!routeRequest) {
     routeBody = (
       <p className="py-4 text-[15px] text-muted">
-        {!origin ? 'Choose a start to see walking routes.' : 'Choose all stops to see walking routes.'}
+        {!origin ? `Choose a start to see ${mode} routes.` : `Choose all stops to see ${mode} routes.`}
         {mapsAvailable && ' You can also tap the map.'}
       </p>
     )
+  } else if (mode === 'cycling' && routes.error?.message.includes('Cycling is initializing')) {
+    routeBody = (
+      <p role="status" aria-busy="true" className="py-4 text-[15px] text-muted">
+        Preparing cycling routes… Walking remains available while cycling loads.
+      </p>
+    )
   } else if (routes.error && !routesPending) {
-    routeBody = <ErrorBox title="Couldn't get routes." message={routes.error.message} onRetry={routes.reload} />
+    routeBody = (
+      <ErrorBox
+        title="Couldn't get routes."
+        message={
+          mode === 'cycling' ? cyclingErrorMessage(routes.error, Boolean(routeRequest?.waypoints?.length)) : routes.error.message
+        }
+        onRetry={retryRoutes}
+      />
+    )
   } else if (!routeData || !selectedGroup) {
     routeBody = (
       <div className="space-y-3 py-3" aria-busy="true" aria-label="Loading routes">
@@ -908,8 +976,11 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           selected={selectedGroup}
           onSelect={(g) => setSelectedKind(g.primary)}
           showMore={showMore}
-          onShowMore={setMoreOpen}
-          selectedExtra={reportedAction}
+          onShowMore={(open) => {
+            setMoreOpen(open)
+            if (!open && mode === 'cycling' && selectedGroup?.secondary) setSelectedKind('fastest')
+          }}
+          selectedExtra={mode === 'walking' ? reportedAction : null}
           onDetails={() => {
             setDetailsOpen(true)
             if (!desktop) setSheetSnap('full')
@@ -1223,6 +1294,10 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       />
       {cfg && weights && (
         <PreferencesDialog
+          mode={mode}
+          cyclingPreferences={cyclingPreferences}
+          onCyclingChange={changeCyclingPreferences}
+          departureControls={<DepartureOptions departure={departure} onDeparture={setDeparture} night={night} />}
           open={prefsOpen}
           onClose={() => setPrefsOpen(false)}
           factors={cfg.factors}
@@ -1318,7 +1393,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
                 {fields}
                 {missingPicks}
                 <div className="mt-1">{tripOptions}</div>
-                {tripChangeChips}
+                {mode === 'walking' && tripChangeChips}
               </div>
               <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 [@media(max-height:500px)]:flex-none [@media(max-height:500px)]:overflow-visible">
                 {askNoticeLine}
@@ -1372,6 +1447,10 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
             <PanelCard className="px-1.5 py-2">
               {fields}
               {missingPicks}
+              <div className="px-1.5">
+                {tripOptions}
+                {mode === 'walking' && tripChangeChips}
+              </div>
             </PanelCard>
           )}
           {/* Mounted with directions open too, to see the first routes arrive; it shows only without them. */}
@@ -1411,10 +1490,6 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       {sheetVisible && (
         <BottomSheet snap={sheetSnap} onSnapChange={setSheetSnap} peek={peek} onHeightChange={setSheetPx} label="Route options">
           {offlineInSheet && offlineNotice && <div className="pb-2">{offlineNotice}</div>}
-          <div className="pb-1">
-            {tripOptions}
-            {tripChangeChips}
-          </div>
           <div className="border-t border-line">
             {askNoticeLine}
             {routeBody}

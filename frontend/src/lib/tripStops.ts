@@ -25,7 +25,13 @@ export function selectedPlaces(stops: TripStop[]): PlaceValue[] | null {
 }
 
 export function routeTripKey(request: RouteRequest): string {
-  return JSON.stringify([request.origin, ...(request.waypoints ?? []), request.destination, request.avoid_places ?? []])
+  return JSON.stringify([
+    request.mode ?? 'walking',
+    request.origin,
+    ...(request.waypoints ?? []),
+    request.destination,
+    request.avoid_places ?? [],
+  ])
 }
 
 /** An explicit active row wins; without one, chips only fill unselected places. */

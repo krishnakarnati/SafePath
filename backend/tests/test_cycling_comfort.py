@@ -87,9 +87,9 @@ def test_preference_validation_is_strict(key, invalid):
 
 def test_defaults_and_unknown_preferences():
     assert CyclingPreferences().model_dump() == dict(traffic_avoidance=60, infrastructure_preference=75,
-        high_speed_avoidance=60, residential_preference=50, route_directness=50)
+        high_speed_avoidance=60, residential_preference=50, lighting=60, businesses=25, route_directness=50)
     with pytest.raises(ValidationError):
-        CyclingPreferences.model_validate({'lighting': 50})
+        CyclingPreferences.model_validate({'unsupported': 50})
     with pytest.raises(ValidationError):
         CyclingComfortPolicy(cycling_speed_kmh=float('nan'))
     with pytest.raises(ValidationError):

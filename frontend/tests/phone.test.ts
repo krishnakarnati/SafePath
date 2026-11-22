@@ -1,3 +1,6 @@
+import { cyclingFixture } from './cyclingFixture.ts'
+import { cyclingResponse } from '../src/api/cycling.ts'
+import type { RouteRequest } from '../src/api/types.ts'
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { JSDOM } from 'jsdom'
@@ -961,5 +964,231 @@ test('Back closes place suggestions first, and a search that failed offline runs
   } finally {
     await render(null)
     delete globals.__phonePlaces
+  }
+})
+
+test('unified cycling controls keep settings and departure separate, and reveal Balanced only on request', async () => {
+  const { api } = await server.ssrLoadModule('/src/api/client.ts')
+  const savedCycling = api.postCyclingRoute
+  const requests: RouteRequest[] = []
+  const waitRoutes = async () => {
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 450)))
+    await settle()
+  }
+  try {
+    dom.window.localStorage.removeItem('safepath.transportMode')
+    dom.window.localStorage.removeItem('safepath.cyclingPreferences')
+    await phonePlanner()
+    api.postCyclingRoute = async (req: RouteRequest) => {
+      requests.push(req)
+      return cyclingResponse(req, cyclingFixture())
+    }
+    await planTrip()
+    const positions = () => [...document.querySelectorAll<HTMLInputElement>('input[role="combobox"]')].map((e) => e.value)
+    const before = positions()
+    await click('Cycling')
+    assert.match(text(), /Cycling directions/)
+    assert.deepEqual(positions(), before)
+    await waitRoutes()
+    assert.equal(requests.at(-1)?.cycling_preferences?.infrastructure_preference, 100)
+    assert.equal(requests.at(-1)?.weights, undefined)
+    await stepSheet()
+    const options = () => document.querySelector('[role="radiogroup"][aria-label="Route options"]')!
+    assert.equal(options().querySelectorAll('[role="radio"]').length, 2)
+    await click('More options')
+    assert.equal(options().querySelectorAll('[role="radio"]').length, 3)
+    await act(async () =>
+      [...options().querySelectorAll<HTMLButtonElement>('button')]
+        .find((e) => e.getAttribute('aria-label')?.startsWith('Balanced,'))!
+        .click(),
+    )
+    await click('Fewer options')
+    assert.equal(options().querySelectorAll('[role="radio"]').length, 2)
+    await click('More options')
+    await act(async () =>
+      [...options().querySelectorAll<HTMLButtonElement>('button')]
+        .find((e) => e.getAttribute('aria-label')?.startsWith('Balanced,'))!
+        .click(),
+    )
+    await click('Walking')
+    await waitRoutes()
+    await click('Cycling')
+    await waitRoutes()
+    assert.equal(options().querySelectorAll('[role="radio"]').length, 2, 'switching modes collapses Balanced')
+    await click('Preferences')
+    assert.ok(document.querySelector('[role="radiogroup"][aria-label="Well-lit streets"]'))
+    assert.equal(document.querySelector('h3')?.textContent === 'Departure time', false)
+    assert.doesNotMatch(text(), /Your departure time is shared|does not model traffic/)
+    const infrastructureGroup = () => document.querySelector('[role="radiogroup"][aria-label="Prefer cycling infrastructure"]')!
+    assert.equal(document.querySelector('input[type="range"]'), null)
+    assert.doesNotMatch(text(), /Willingness to take a longer route/)
+    for (const label of [
+      'Avoid heavy traffic',
+      'Prefer cycling infrastructure',
+      'Avoid high-speed roads',
+      'Prefer residential streets',
+      'Well-lit streets',
+      'Open shops & cafés',
+    ]) {
+      const group = document.querySelector(`[role="radiogroup"][aria-label="${label}"]`)!
+      assert.deepEqual(
+        [...group.querySelectorAll('button')].map((b) => b.textContent),
+        ['Off', 'A little', 'Some', 'A lot'],
+      )
+      assert.equal(group.querySelectorAll('[aria-checked="true"]').length, 1)
+    }
+    for (const [index, value] of [0, 25, 60, 100].entries()) {
+      await act(async () => (infrastructureGroup().querySelectorAll('button')[index] as HTMLButtonElement).click())
+      await waitRoutes()
+      assert.equal(requests.at(-1)?.cycling_preferences?.infrastructure_preference, value)
+      assert.equal(requests.at(-1)?.cycling_preferences?.route_directness, 50)
+    }
+    await act(async () => (infrastructureGroup().querySelectorAll('button')[1] as HTMLButtonElement).click())
+    await click('Walking')
+    assert.ok(document.querySelector('[role="radiogroup"][aria-label="Well-lit streets"]'))
+    await click('Cycling')
+    assert.equal(infrastructureGroup().querySelector('[aria-checked="true"]')?.textContent, 'A little')
+    const lightGroup = () => document.querySelector('[role="radiogroup"][aria-label="Well-lit streets"]')!
+    const businessGroup = () => document.querySelector('[role="radiogroup"][aria-label="Open shops & cafés"]')!
+    await act(async () => (lightGroup().querySelectorAll('button')[3] as HTMLButtonElement).click())
+    await act(async () => (businessGroup().querySelectorAll('button')[0] as HTMLButtonElement).click())
+    await click('Leave now')
+    await click('Leave at…')
+    await click('Done')
+    await waitRoutes()
+    assert.equal(requests.at(-1)?.cycling_preferences?.lighting, 100)
+    assert.equal(requests.at(-1)?.cycling_preferences?.businesses, 0)
+    assert.doesNotMatch(text(), /Cycling comparison|Lowest estimated cycling time|See Details for traffic/)
+
+    assert.equal(requests.at(-1)?.cycling_preferences?.infrastructure_preference, 25)
+    const departure = requests.at(-1)?.departure_time
+    assert.ok(departure)
+    await click('Walking')
+    await waitRoutes()
+    assert.match(text(), /Walking directions/)
+    await click('Preferences')
+    assert.ok(document.querySelector('[role="radiogroup"][aria-label="Well-lit streets"]'))
+    assert.equal(document.querySelector('[role="radiogroup"][aria-label="Prefer cycling infrastructure"]'), null)
+    await click('Done')
+    await click('Cycling')
+    await waitRoutes()
+    assert.equal(requests.at(-1)?.departure_time, departure)
+    assert.equal(requests.at(-1)?.cycling_preferences?.infrastructure_preference, 25)
+    await click('Details')
+    assert.match(text(), /Cycling infrastructure|Protected lanes and cycling paths/)
+    assert.match(text(), /During your ride|Businesses expected open nearby/)
+    assert.doesNotMatch(text(), /Cycling comparison fastest/)
+    assert.doesNotMatch(text(), /Near streetlights|Open businesses/)
+  } finally {
+    await render(null)
+    api.postCyclingRoute = savedCycling
+    dom.window.localStorage.removeItem('safepath.transportMode')
+    dom.window.localStorage.removeItem('safepath.cyclingPreferences')
+  }
+})
+
+test('late cycling responses cannot replace walking routes after a mode switch', async () => {
+  const { api } = await server.ssrLoadModule('/src/api/client.ts')
+  const previous = api.postCyclingRoute
+  let finish: (() => void) | undefined
+  const waitRoutes = async () => {
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 450)))
+    await settle()
+  }
+  try {
+    await phonePlanner()
+    await planTrip()
+    api.postCyclingRoute = (request: RouteRequest) =>
+      new Promise((resolve) => {
+        finish = () => resolve(cyclingResponse(request, cyclingFixture()))
+      })
+    await click('Cycling')
+    await waitRoutes()
+    assert.ok(finish)
+    await click('Walking')
+    await waitRoutes()
+    await act(async () => finish!())
+    assert.match(text(), /Walking directions/)
+    assert.doesNotMatch(text(), /Cycling comparison/)
+  } finally {
+    await render(null)
+    api.postCyclingRoute = previous
+    dom.window.localStorage.removeItem('safepath.transportMode')
+  }
+})
+
+test('cycling cards and Details stay compact on phone and desktop without hiding material access notices', async () => {
+  const { RouteList } = await server.ssrLoadModule('/src/components/directions/RouteList.tsx')
+  const { RouteDetailsView } = await server.ssrLoadModule('/src/components/directions/RouteDetailsView.tsx')
+  const { groupRoutes } = await server.ssrLoadModule('/src/lib/routeGroups.ts')
+  const originalWidth = dom.window.innerWidth
+  try {
+    for (const width of [360, 1280]) {
+      Object.defineProperty(dom.window, 'innerWidth', { configurable: true, value: width })
+      const raw = cyclingFixture()
+      raw.routes.forEach((r) => {
+        r.connector_distance_m = 30
+        r.warnings = [
+          'Reachability-aware node snapping.',
+          'Cycling times use 15 km/h riding estimates.',
+          'Reported traffic observations are not hourly forecasts.',
+          'OSM access assumptions apply.',
+          'Posted vehicle speeds are incomplete.',
+          'Unconfirmed municipal infrastructure direction.',
+          'Lighting proximity does not guarantee illumination.',
+          'locked: raw backend exception',
+        ]
+      })
+      Object.assign(raw.routes[2], { snapped_origin: { distance_m: 80, fallback_used: true } })
+      const groups = groupRoutes(
+        cyclingResponse(
+          { origin: { lat: 43.45, lng: -80.54 }, destination: { lat: 43.451, lng: -80.539 }, departure_time: null },
+          raw,
+        ).routes,
+      )
+      const selected = groups.find((g: { primary: string }) => g.primary === 'comfort')
+      await render(
+        React.createElement(RouteList, {
+          groups,
+          selected,
+          onSelect() {},
+          onDetails() {},
+          updating: false,
+          showMore: false,
+          onShowMore() {},
+        }),
+      )
+      assert.equal(document.querySelectorAll('[role="radio"]').length, 2)
+      assert.match(text(), /Check the start of your cycling route/)
+      assert.equal(text().match(/Check the start of your cycling route/g)?.length, 1)
+      assert.doesNotMatch(
+        text(),
+        /Cycling comparison|30 m|80 m|unverified off-network|raw backend exception|15 km|OSM|node snapping/,
+      )
+      await render(
+        React.createElement(RouteDetailsView, {
+          group: selected,
+          onBack() {},
+          rated: false,
+          onRate() {},
+          onBusinessClick() {},
+          selectedBusinessId: null,
+          showHelpPlaces: false,
+          helpNearM: 250,
+          mapsAvailable: true,
+        }),
+      )
+      assert.match(text(), /Comfort|Cycling infrastructure|During your ride|Businesses expected open nearby/)
+      assert.match(text(), /Check the start of your cycling route/)
+      assert.equal(text().match(/SafePath estimates comfort/g)?.length, 1)
+      assert.doesNotMatch(
+        text(),
+        /15 km|off-network|node snapping|AADT|proxy|OSM|raw backend exception|guarantee illumination|Reported traffic data/,
+      )
+      assert.equal(document.querySelector('[aria-label="Cycling limitations"]'), null)
+    }
+  } finally {
+    await render(null)
+    Object.defineProperty(dom.window, 'innerWidth', { configurable: true, value: originalWidth })
   }
 })

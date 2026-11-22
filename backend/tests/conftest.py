@@ -63,3 +63,9 @@ def make_store(hours: dict[int, str] | None = None, extra_pois: list[dict] | Non
 @pytest.fixture
 def store():
     return make_store()
+
+
+@pytest.fixture(autouse=True)
+def no_background_cycling_load(monkeypatch):
+    """API fixtures use synthetic stores; real cycling initialization is tested explicitly."""
+    monkeypatch.setenv("SAFEPATH_CYCLING_PREWARM", "false")

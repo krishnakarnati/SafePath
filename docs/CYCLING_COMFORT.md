@@ -1,10 +1,10 @@
 # Cycling comfort alternatives (Step 6)
 
-Backend-only cycling alternatives, using the existing graph, snapping, legal-access handling and exact edge reconstruction. Distance-only cycling and walking remain unchanged. No frontend, public API endpoint or Supabase changes are included.
+Cycling alternatives use the existing graph, snapping, legal-access handling and exact edge reconstruction. The unified frontend and `/cycling/route` expose them. Walking and bicycle access rules remain unchanged; no Supabase changes are included.
 
 ## Profiles and preferences
 
-Identifiers follow walking: `fastest`, `balanced`, `comfort`, with display labels **Fastest**, **Balanced**, **Most comfortable**. Responses declare `default_route_kinds=["fastest","comfort"]` and `optional_route_kinds=["balanced"]` for Step 7. No UI changes are implemented here.
+Identifiers follow walking: `fastest`, `balanced`, `comfort`, with display labels **Fastest**, **Balanced**, **Most comfortable**. Responses declare `default_route_kinds=["fastest","comfort"]` and `optional_route_kinds=["balanced"]` in the unified directions UI.
 
 | Preference | Default | Meaning at higher values |
 |---|---:|---|
@@ -12,9 +12,11 @@ Identifiers follow walking: `fastest`, `balanced`, `comfort`, with display label
 | `infrastructure_preference` | 75 | Stronger preference for supported cycling facilities |
 | `high_speed_avoidance` | 60 | Stronger avoidance of high posted vehicle speeds / class proxies |
 | `residential_preference` | 50 | Stronger preference for residential/living streets |
+| `lighting` | 60 | Prefer supported lighting evidence during dark portions |
+| `businesses` | 25 | Prefer nearby businesses expected open at pass time |
 | `route_directness` | 50 | Willingness to accept a larger bounded time detour |
 
-Values must be **integers 0–100**. Booleans, strings, fractions, nulls, out-of-range values and unknown preference keys are rejected. Preferences do not change the Fastest path. Setting all four comfort factors to zero produces time-only routing.
+Values must be **integers 0–100**. Booleans, strings, fractions, nulls, out-of-range values and unknown preference keys are rejected. Preferences do not change the Fastest path. Setting all six comfort factors to zero produces time-only routing.
 
 Fastest minimizes **estimated** cycling time using a fixed **15 km/h** riding assumption. Incomplete surface/grade information and absent locally calibrated bicycle speeds do not justify a more detailed time model. Posted car speed limits are never used as bicycle speeds. Existing off-network distances are estimated separately at **1.4 m/s walking speed**, disclosed as unverified connectors. Identical requested coordinates have zero trip duration.
 
@@ -153,3 +155,75 @@ Existing six-trip shortest-distance validation retained identical distances, sna
 Every real trip has incomplete AADT and posted-speed coverage and unverified off-network connectors. Reported traffic collection methods are not verified as measured counts. Facility direction is missing from current municipal data; OSM evidence and class proxies therefore materially influence results. Fixed-speed estimates omit grades, signals, congestion, dismount delays and calibrated surface effects. Turn restrictions are still not enforced. Source completeness and heuristic municipal matching remain limitations. Cold loading needs prewarming; deployment still needs local graph/attribute artifacts and suitable memory.
 
 The backend is ready for Step 7 integration with these explicit limitations. Step 7 UI work and public cycling endpoints have not been started.
+
+
+## Time-aware cycling integration
+
+Preferences now show six walking-style controls, followed by the existing Done/Reset
+behavior. Off/A little/Some/A lot map to 0/25/60/100; UI defaults are 60/100/60/60/60/25.
+The backend's original static defaults remain backward-compatible. Detour willingness
+is hidden and fixed at `route_directness=50` by the UI. Departure controls are shared,
+without a visible heading or obsolete time-independent disclaimer. Cards show a short
+comparison; Details contains scores, useful route-specific reasons, timing and coverage.
+Backend diagnostic arrays remain intact for developers and are not rendered in the UI.
+Only approved access notices appear: check the start/end for a connector over 50 m or a
+reachability fallback, and check permission when an endpoint-only access road is used.
+Routine small offsets and general methodology warnings stay out of navigation results.
+
+`CyclingTemporal` reuses the loaded walking snapshot, including Kitchener municipal
+poles, OSM/survey lighting, OSM businesses and surveyed hours. Five samples of a cycling
+edge must be within 3 m of the same walking segment to transfer evidence. This deliberately
+leaves many parallel/separate paths unknown. Separate-path and carriageway classes
+cannot transfer evidence to each other even inside that tolerance. Explicit OSM `lit=yes/no` is also evidence.
+No matching changes the graph. Business associations reuse walking links, require proximity
+within 20 m, and assign each POI to one physical cycling edge with its legal directions.
+Each business is counted once when open, not once per overlapping buffer. Direct access
+is not asserted. Missing/unsupported hours are never confirmed open.
+
+For static stress S, lighting strength L=.25*lighting/100, business strength B=.20*businesses/100:
+
+```text
+S_time = (S + L * dark_fraction * lighting_penalty + B * business_penalty)
+         / (1 + L * dark_fraction + B)
+```
+
+Lighting penalty for positive evidence is `0.5 * (1 - evidence_fraction)`, below
+neutral 0.5 for unknown coverage. Explicit OSM `lit=no` remains 1;
+no recorded poles is not known darkness. Business penalty is 1 minus min(open_count,3)/3.
+Off removes its term. Costs remain `edge_seconds*(1+profile_scale*S_time)`, finite and
+nonnegative. Lighting has no daytime contribution, and reported AADT is never interpreted
+as hourly congestion. Existing profile scales and detour caps are retained.
+
+An origin distance field supplies initial arrival estimates. Each of five existing cost
+scales receives up to three refinements using actual candidate pass times. All candidates
+are then scored at their own UTC elapsed times, including the origin connector. Selection
+uses these actual-time scores and original detour limits. This bounded search may miss a
+global optimum; it does not claim exact time-dependent shortest-path optimality.
+Dawn/dusk overlap is integrated over whole edges; daylight and twilight are reported separately.
+Business encounters use projected positions on edges and existing 15-minute Toronto weekly
+hours with supported Ontario holiday overrides. UTC elapsed time handles midnight and DST.
+
+Prepare/validate locally, from `backend`:
+
+```bash
+uv run python -m pipeline.cycling_time
+uv run python -m pipeline.cycling_time --validate-kwc
+uv run pytest
+uv run ruff check .
+```
+
+From `frontend`: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build`.
+The temporal NPZ cache and validation reports stay under gitignored `backend/data/processed`.
+Cache identity includes code, cycling graph content and walking geometry/evidence/POIs.
+Stale or corrupt derivatives rebuild locally; routing never fetches data. The API prewarms
+this cache with the existing walking store, avoiding a second feature-store load.
+
+Validation on the existing snapshot covered 40 cases across five representative KWC trips
+(day, evening, after dark, late night, and lighting/business Off/high). Warm median was
+about 473 ms. Cambridge showed a day/night and lighting-dependent path change;
+Kitchener–Galt changed with both lighting and business settings. Other trips may retain
+the same geometry. About 74% of UW–Uptown and 67% of Kitchener–Galt comfort-route length
+had unknown lighting evidence in these checks. These are gaps, not proof of unlit streets.
+All 40 cases respected detour limits. Synthetic tests cover opening/closing, unknown hours,
+civil daylight transitions, midnight, both DST changes, PH overrides and cache reuse.
+Native Google Maps appearance and touch layout still need manual browser confirmation.

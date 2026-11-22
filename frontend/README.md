@@ -8,6 +8,34 @@ Stack: Vite + React + TypeScript, Tailwind CSS v4, Google Maps JS API via `@vis.
 deck.gl (`GoogleMapsOverlay`, `ScatterplotLayer`, `PathLayer`, …) and Places API (New). The API contract
 lives in [`../docs/API.md`](../docs/API.md).
 
+## Unified Walking / Cycling directions
+
+The row below Add stop selects Walking or Cycling and opens the same Preferences
+dialog. Leave now, Leave at (date/time) and walking After dark now live inside that
+dialog, without a separate heading. Departure state is shared; cycling lighting and
+business comfort now use the selected departure and estimated pass times.
+Walking weights, account syncing and avoided places retain their existing behavior.
+Cycling has six independent, device-persisted segmented controls: traffic, infrastructure,
+high-speed roads, residential streets, Well-lit streets, and Open shops & cafés. Off / A little / Some / A lot map to 0 / 25 / 60 / 100.
+Defaults are Some / A lot / Some / Some / Some / A little. Old numeric settings normalize to the nearest level
+(ties choose the lower value). Detour willingness stays internal at 50. Reset affects only
+the active mode's preferences. Switching modes preserves locations and settings.
+
+Cycling shows Fastest and Most comfortable first; More options reveals Balanced,
+and Fewer options hides it. Identical alternatives respect the backend's aliases.
+The existing map uses actual cycling geometry and segment comfort scores; Details
+shows cycling metrics, time-aware lighting evidence, expected open-business proximity
+and uncertainty. Main cycling cards use one concise comparison; full reasons stay in Details.
+
+Cycling currently accepts one destination. Intermediate stops remain in the form
+but produce an explicit error until removed or Walking is selected. Cycling does
+not apply the walking places-to-avoid list. Cycling always calls the real backend,
+even if walking mock mode is enabled; no synthetic cycling routes are substituted.
+
+For the complete local application, set `VITE_USE_MOCK=false` and
+`VITE_API_URL=http://localhost:8000` in `.env.local`, retain your Google Maps settings,
+start the backend as described in its README, then run `npm ci` and `npm run dev`.
+
 ## Setup
 
 ```bash

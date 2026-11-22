@@ -108,6 +108,8 @@ export type RouteKind = 'fastest' | 'balanced' | 'comfort'
 export const ROUTE_KINDS: readonly RouteKind[] = ['fastest', 'balanced', 'comfort']
 
 export interface RouteRequest {
+  mode?: TransportMode
+  cycling_preferences?: CyclingPreferences
   origin: LatLng
   destination: LatLng
   waypoints?: LatLng[]
@@ -165,7 +167,8 @@ export interface Business {
   distance_m?: number
 }
 
-export interface Route {
+export interface WalkingRoute {
+  mode?: 'walking'
   kind: RouteKind
   /** Other kinds that produced an identical path. */
   same_as: RouteKind[]
@@ -209,10 +212,11 @@ export interface SunTimes {
 }
 
 export interface RouteResponse {
+  mode?: TransportMode
   request_id: string
   departure_time: IsoDateTime
   is_night: boolean
-  sun: SunTimes
+  sun?: SunTimes
   snapped: { origin: LatLng; destination: LatLng; waypoints?: LatLng[] }
   /** Ordered fastest, balanced, comfort; unavailable constrained options are omitted. */
   routes: Route[]
@@ -342,4 +346,86 @@ export interface HealthResponse {
   pois: number
   lamps: number
   data_built_at: string
+}
+
+export type TransportMode = 'walking' | 'cycling'
+export interface CyclingPreferences {
+  traffic_avoidance: number
+  infrastructure_preference: number
+  high_speed_avoidance: number
+  residential_preference: number
+  lighting: number
+  businesses: number
+  route_directness: number
+}
+export interface CyclingSegment {
+  id: string
+  coords: LngLat[]
+  length_m: number
+  name: string | null
+  score: number
+  penalties: Record<string, number>
+}
+export interface CyclingTimeMetrics {
+  departure_time: string
+  arrival_time: string
+  dark_share: number
+  lighting_evidence_share: number
+  streetlight_proximity_share: number
+  dark_streetlight_proximity_share: number
+  expected_open_businesses: number
+  unknown_hours_businesses: number
+  unknown_lighting_share: number
+  business_association_share: number
+  limitations: string[]
+}
+export interface CyclingMetrics {
+  time_aware?: CyclingTimeMetrics | null
+  extra_distance_m?: number
+  infrastructure_share: number
+  infrastructure_distance_m: number
+  protected_dedicated_distance_m: number
+  major_road_distance_m: number
+  network_distance_m: number
+  connector_distance_m: number
+  extra_duration_s: number
+  data_coverage: Record<string, number>
+  warnings: string[]
+}
+export type CyclingRoute = Omit<
+  WalkingRoute,
+  'mode' | 'segments' | 'open_businesses' | 'lit_share' | 'bar_area_share' | 'businesses' | 'help_places'
+> & {
+  mode: 'cycling'
+  cycling: CyclingMetrics
+  segments: CyclingSegment[]
+  open_businesses?: never
+  lit_share?: never
+  bar_area_share?: never
+  businesses?: never
+  help_places?: never
+}
+export type Route = WalkingRoute | CyclingRoute
+export type CyclingApiRoute = CyclingMetrics & {
+  kind: RouteKind
+  same_as: RouteKind[]
+  geometry: LngLat[]
+  distance_m: number
+  duration_s: number
+  comfort_score: number
+  reason: string
+  main_streets: string[]
+  segments: CyclingSegment[]
+}
+export interface CyclingApiResponse {
+  mode: 'cycling'
+  is_night?: boolean
+  sun?: { sunrise: string; sunset: string }
+  request_id: string
+  routes: CyclingApiRoute[]
+  snapped: { origin: LatLng; destination: LatLng }
+  departure_time: IsoDateTime | null
+  compute_ms: number
+  warnings: string[]
+  attribution?: string[]
 }

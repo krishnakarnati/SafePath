@@ -2,7 +2,7 @@
 import { HeatmapLayer } from '@deck.gl/aggregation-layers'
 import type { Color, Layer, PickingInfo } from '@deck.gl/core'
 import { GeoJsonLayer, IconLayer, PathLayer, ScatterplotLayer, TextLayer } from '@deck.gl/layers'
-import type { AreaFeature, Business, LngLat, Route, RouteKind, Segment } from '../../api/types'
+import type { AreaFeature, Business, LngLat, Route, RouteKind, Segment, CyclingSegment } from '../../api/types'
 import {
   BUSINESS_BADGE_PX,
   BUSINESS_BADGE_ZOOM,
@@ -362,7 +362,7 @@ export function plannerRouteLayers(opts: {
   /** Satellite imagery: grey alternatives vanish on aerial photos, so draw them light with an outline. */
   satellite?: boolean
   onSelectRoute: (kind: RouteKind) => void
-  onSegmentClick: (segment: Segment) => void
+  onSegmentClick: (segment: Segment | CyclingSegment) => void
 }): Layer[] {
   const { routes, selected, hidden = [], theme, satellite, onSelectRoute, onSegmentClick } = opts
   const sel = routes.find((r) => r.kind === selected)
@@ -415,7 +415,7 @@ export function plannerRouteLayers(opts: {
         jointRounded: true,
         pickable: false,
       }),
-      new PathLayer<Segment>({
+      new PathLayer<Segment | CyclingSegment>({
         id: 'route-segments',
         data: sel.segments,
         getPath: (s) => s.coords,
@@ -427,7 +427,7 @@ export function plannerRouteLayers(opts: {
         pickable: true,
         autoHighlight: true,
         highlightColor: [255, 255, 255, 140],
-        onClick: (info: PickingInfo<Segment>) => {
+        onClick: (info: PickingInfo<Segment | CyclingSegment>) => {
           if (info.object) onSegmentClick(info.object)
         },
       }),

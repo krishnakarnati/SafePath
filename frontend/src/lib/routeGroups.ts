@@ -1,6 +1,7 @@
 import type { Route, RouteKind } from '../api/types'
 import { ROUTE_KIND_LABEL } from './colors'
 import { formatPercent } from './time'
+import { cyclingSummary } from './cyclingPresentation'
 
 /** Routes with an identical path (`same_as`) merged into one option. */
 export interface RouteGroup {
@@ -42,7 +43,7 @@ export function groupRoutes(routes: Route[], isNight = false): RouteGroup[] {
   const standsFor = new Map<{ kinds: RouteKind[]; route: Route }, RouteKind[]>()
   const groups = all.filter((g) => {
     if (isMain(g)) return true
-    const twin = mains.find((m) => nearlySame(g.route, m.route))
+    const twin = g.route.mode === 'cycling' ? undefined : mains.find((m) => nearlySame(g.route, m.route))
     if (twin) standsFor.set(twin, [...(standsFor.get(twin) ?? []), ...g.kinds])
     return !twin
   })
@@ -70,6 +71,7 @@ export function groupRoutes(routes: Route[], isNight = false): RouteGroup[] {
 
 /** Different paths that a walker wouldn't tell apart: within 90 s, 5 points of lighting, 3 open places and 5 points of bar area. */
 function nearlySame(a: Route, b: Route): boolean {
+  if (a.mode === 'cycling' || b.mode === 'cycling') return false
   return (
     Math.abs(a.duration_s - b.duration_s) < 90 &&
     Math.abs(a.lit_share - b.lit_share) < 0.05 &&
@@ -88,6 +90,8 @@ export function groupOf(groups: RouteGroup[], kind: RouteKind): RouteGroup | und
  * Null for a fastest-only option, which keeps its own highlight.
  */
 export function tradeOff(g: { kinds: RouteKind[]; route: Route }, fastest: Route | null, isNight: boolean): string | null {
+  if (g.route.mode === 'cycling') return cyclingSummary(g.route, fastest?.mode === 'cycling' ? fastest : null, g.kinds)
+  if (fastest?.mode === 'cycling') return null
   if (g.kinds.includes('fastest')) {
     return g.kinds.includes('comfort') ? 'Shortest, and the most comfortable for your settings' : null
   }
@@ -120,7 +124,8 @@ function capitalize(s: string): string {
 /** One plain-language highlight: what this option is uniquely best at. */
 function highlightFor(g: { kinds: RouteKind[]; route: Route }, all: Route[], index: number): string {
   const r = g.route
-  const others = all.filter((_, i) => i !== index)
+  const others = all.filter((_, i) => i !== index).filter((route) => route.mode !== 'cycling')
+  if (r.mode === 'cycling') return `${formatPercent(r.cycling.infrastructure_share)} cycling infrastructure`
   const near = `${formatPercent(r.lit_share)} near streetlights`
   if (others.length === 0) return g.kinds.includes('fastest') ? 'Shortest' : near
   if (g.kinds.includes('fastest') && others.every((o) => o.duration_s >= r.duration_s)) return 'Shortest'

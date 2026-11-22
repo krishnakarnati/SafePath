@@ -18,6 +18,8 @@ class CyclingPreferences(BaseModel):
     infrastructure_preference: StrictInt = Field(default=75, ge=0, le=100)
     high_speed_avoidance: StrictInt = Field(default=60, ge=0, le=100)
     residential_preference: StrictInt = Field(default=50, ge=0, le=100)
+    lighting: StrictInt = Field(default=60, ge=0, le=100)
+    businesses: StrictInt = Field(default=25, ge=0, le=100)
     route_directness: StrictInt = Field(default=50, ge=0, le=100)
 
 

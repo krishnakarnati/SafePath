@@ -4,6 +4,7 @@ import type { RouteGroup } from '../../lib/routeGroups'
 import { formatDistance, formatDuration } from '../../lib/time'
 import { btnText } from '../ui/buttons'
 import { Icon } from '../ui/Icon'
+import { CyclingNotices } from './CyclingNotices'
 
 interface RouteListProps {
   groups: RouteGroup[]
@@ -36,7 +37,7 @@ export function RouteList({
   // Extras go last, so the two main options always sit together.
   const shown = [...groups.filter((g) => !g.secondary), ...(showMore ? extra : [])]
   // A selected secondary route can't be hidden, so there's nothing to collapse.
-  const canCollapse = !selected?.secondary
+  const canCollapse = !selected?.secondary || selected.route.mode === 'cycling'
   return (
     <>
       <div
@@ -72,7 +73,7 @@ export function RouteList({
                       </span>
                     )}
                   </span>
-                  <span className="mt-0.5 block text-[14px] text-muted">{g.highlight}</span>
+                  {g.highlight && <span className="mt-0.5 block text-[14px] text-muted">{g.highlight}</span>}
                 </span>
                 <span className="shrink-0 text-right">
                   <span
@@ -85,7 +86,8 @@ export function RouteList({
               </button>
               {isSel && (
                 <div className="-mt-1 pb-3.5">
-                  <p className="text-[15px] leading-snug text-fg">{g.route.reason}</p>
+                  {g.route.mode !== 'cycling' && <p className="text-[15px] leading-snug text-fg">{g.route.reason}</p>}
+                  {g.route.mode === 'cycling' && <CyclingNotices route={g.route} />}
                   {selectedExtra && <div className="mt-1">{selectedExtra}</div>}
                   <div className="mt-2.5 flex items-center gap-2 text-[13px] text-muted">
                     <span
@@ -132,7 +134,8 @@ export function RouteSummary({ group, onExpand }: { group: RouteGroup; onExpand:
             <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[12px] font-medium text-muted">Normal route</span>
           )}
         </span>
-        <span className="mt-0.5 block text-[14px] text-muted">{group.highlight}</span>
+        {group.highlight && <span className="mt-0.5 block text-[14px] text-muted">{group.highlight}</span>}
+        {group.route.mode === 'cycling' && <CyclingNotices route={group.route} />}
         <span className="mt-1 block text-[13px] text-accent-strong">Swipe up for route options</span>
       </span>
       <span className="shrink-0 text-right">
