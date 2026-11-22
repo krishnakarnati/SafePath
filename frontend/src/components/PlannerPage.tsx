@@ -78,6 +78,7 @@ import { AboutDialog } from './menu/AboutDialog'
 import { AccountMenu } from './menu/AccountMenu'
 import { AppMenu } from './menu/AppMenu'
 import { DeleteAccountDialog } from './menu/DeleteAccountDialog'
+import { InstallInvite } from './menu/InstallInvite'
 import { QuickPicks } from './search/QuickPicks'
 import { SearchPill } from './search/SearchPill'
 import { btnPrimary, btnSecondary, btnText } from './ui/buttons'
@@ -1373,6 +1374,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
               {missingPicks}
             </PanelCard>
           )}
+          {/* Mounted with directions open too, to see the first routes arrive; it shows only without them. */}
+          <InstallInvite planned={groups.length > 0} hidden={directionsOpen} />
         </div>
         <div className="flex items-start justify-between gap-2">
           {/* Side by side, the notices are 52px narrower and can wrap to three lines: tighter lines keep them above the

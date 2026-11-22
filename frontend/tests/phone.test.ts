@@ -590,6 +590,137 @@ test('on a phone the map’s data credit folds away after a few seconds, and Abo
   }
 })
 
+const INVITE_KEY = 'safepath.installInvite'
+const DAY = 24 * 60 * 60 * 1000
+const IPHONE_SAFARI =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1'
+const ANDROID_CHROME =
+  'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
+const ANDROID_INSTAGRAM =
+  'Mozilla/5.0 (Linux; Android 15; Pixel 9 Build/AP4A.250105.002; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/143.0.0.0 Mobile Safari/537.36 Instagram 389.0.0.29.80 Android'
+const MAC_CHROME =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36'
+const useAgent = (value: string) => Object.defineProperty(dom.window.navigator, 'userAgent', { configurable: true, value })
+const invite = () => document.querySelector('section[aria-labelledby="install-invite-title"]')
+const openSheet = () =>
+  [...document.querySelectorAll('dialog')].find((d) => d.open && /Install SafePath/.test(d.textContent ?? ''))
+// Booleans, not elements: a failed comparison with a page element would print all of jsdom.
+const inviting = () => invite() !== null
+const stepsOpen = () => openSheet() !== undefined
+/** Done in the open steps: the ⋯ menu has steps of its own, closed, with a Done button too. */
+const doneWithSteps = async () => {
+  await act(async () => [...openSheet()!.querySelectorAll('button')].find((b) => b.textContent === 'Done')!.click())
+  await settle()
+}
+
+test('on an iPhone, the invitation to install follows the first route, and comes back once, two weeks after it’s closed', async () => {
+  const now = Date.now
+  let clock = now()
+  Date.now = () => clock
+  const reopen = async () => {
+    await render(null)
+    await phonePlanner()
+  }
+  try {
+    // The tests above plan trips, which is what the invitation waits for: start as a device that hasn't.
+    dom.window.localStorage.removeItem(INVITE_KEY)
+    useAgent(IPHONE_SAFARI)
+    await phonePlanner()
+    assert.equal(inviting(), false, 'nothing before the first route (#29)')
+    await planTrip()
+    assert.equal(inviting(), false, 'not while the routes are up')
+    await back()
+    assert.doesNotMatch(text(), /Walking directions/)
+    assert.match(invite()?.textContent ?? '', /Install SafePath/, 'back on the map')
+    await reopen()
+    assert.equal(inviting(), true, 'and on the next visit, with no routes on screen yet')
+    await click('Install')
+    assert.equal(inviting(), false)
+    assert.match(openSheet()?.textContent ?? '', /iPhone or iPad with Safari.*Add to Home Screen/)
+    await doneWithSteps()
+    assert.equal(stepsOpen(), false)
+
+    await reopen()
+    assert.equal(inviting(), false, 'not again straight away')
+    clock += 14 * DAY - 60_000
+    await reopen()
+    assert.equal(inviting(), false)
+    clock += 60_000
+    await reopen()
+    assert.equal(inviting(), true, 'two weeks later, once more')
+    await click('Not now')
+    assert.equal(inviting(), false)
+    assert.equal(stepsOpen(), false, 'closing it opens nothing')
+    clock += 365 * DAY
+    await reopen()
+    assert.equal(inviting(), false, 'and then no more')
+    await click('Menu')
+    assert.ok(named('Install SafePath'), 'the menu still has it')
+    await click('Menu')
+  } finally {
+    await render(null)
+    Date.now = now
+    Reflect.deleteProperty(dom.window.navigator, 'userAgent')
+    dom.window.localStorage.removeItem(INVITE_KEY)
+  }
+})
+
+test('on Android the invitation waits for Chrome’s own prompt; a computer and the installed app get none', async () => {
+  const returning = () => dom.window.localStorage.setItem(INVITE_KEY, JSON.stringify({ planned: true, shown: 0, last: 0 }))
+  const matchMedia = dom.window.matchMedia
+  try {
+    returning()
+    useAgent(ANDROID_CHROME)
+    await phonePlanner()
+    assert.equal(inviting(), false, 'no prompt from Chrome: SafePath may be installed already')
+    let prompts = 0
+    const offer = Object.assign(new dom.window.Event('beforeinstallprompt', { cancelable: true }), {
+      prompt: async () => {
+        prompts++
+      },
+    })
+    await act(async () => dom.window.dispatchEvent(offer))
+    assert.equal(inviting(), true, 'Chrome offers it: the invitation shows')
+    await click('Install')
+    assert.equal(prompts, 1)
+    assert.equal(stepsOpen(), false, 'Chrome’s prompt, not the steps')
+    assert.equal(inviting(), false)
+    await render(null)
+
+    // A browser inside another app never offers a prompt: its steps start with opening Chrome.
+    returning()
+    useAgent(ANDROID_INSTAGRAM)
+    await phonePlanner()
+    await click('Install')
+    assert.match(openSheet()?.textContent ?? '', /Open this page in Chrome first/)
+    await doneWithSteps()
+    await render(null)
+
+    // A computer with a narrow window has the menu, and its browser's own install button.
+    returning()
+    useAgent(MAC_CHROME)
+    await phonePlanner()
+    assert.equal(inviting(), false)
+    await render(null)
+
+    // Opened from the home screen: nothing to install.
+    useAgent(IPHONE_SAFARI)
+    dom.window.matchMedia = ((query: string) => ({
+      matches: query === '(display-mode: standalone)',
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+    })) as typeof dom.window.matchMedia
+    await phonePlanner()
+    assert.equal(inviting(), false)
+  } finally {
+    await render(null)
+    dom.window.matchMedia = matchMedia
+    Reflect.deleteProperty(dom.window.navigator, 'userAgent')
+    dom.window.localStorage.removeItem(INVITE_KEY)
+  }
+})
+
 test('after a reload with layers open, the first Back leaves', async () => {
   // The browser keeps the layer entries and their state, but the page comes back with nothing open.
   const reloaded = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/privacy.html' })
