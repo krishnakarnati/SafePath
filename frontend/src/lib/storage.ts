@@ -1,8 +1,8 @@
 /**
  * Tiny localStorage wrapper. Storage can be unavailable (private mode, blocked site data), so every
  * access is guarded. Only per-device conveniences live here: the anonymous session id, the theme,
- * the map type, streetlight style, comfort weights, the user's places-to-avoid list and home, and a
- * study participant's progress (for a few hours).
+ * the map type, streetlight style, comfort weights, the user's places-to-avoid list and home, when to invite
+ * installing SafePath, and a study participant's progress (for a few hours).
  * Avoidance entries contain only a label and coordinates, never the full Places response.
  */
 export function readStorage(key: string): string | null {

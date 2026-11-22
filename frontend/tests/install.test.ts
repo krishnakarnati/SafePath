@@ -124,11 +124,35 @@ test('the install steps match the phone and browser', () => {
     assert.equal(inAppBrowser(userAgent), false, browser)
   }
 
-  // A browser inside another app has no Add to Home Screen, so the steps start by leaving it.
-  assert.equal(inAppBrowser(ios('Instagram 389.0.0.29.80 (iPhone15,2; iOS 26_1; en_CA)')), true)
-  assert.equal(inAppBrowser(ios('[FBAN/FBIOS;FBAV/497.0.0.40.108]')), true, 'Facebook')
-  assert.equal(inAppBrowser(ios('GSA/389.0.786113021')), true, 'the Google app')
-  assert.equal(inAppBrowser(android.replace('K)', 'K; wv)')), true, 'an Android web view')
+  // A browser inside another app has no Add to Home Screen, so the steps start by leaving it. User agents as the apps
+  // send them (ua-parser-js, inapp-spy, matomo's device-detector and Pinterest's help, November 2026).
+  const apps: Record<string, string> = {
+    Instagram: ios('Instagram 389.0.0.29.80 (iPhone15,2; iOS 26_1; en_CA)'),
+    Facebook: ios('[FBAN/FBIOS;FBAV/497.0.0.40.108]'),
+    'Facebook, newer': ios('MetaIAB Facebook'),
+    'Facebook on Android': `${android} [FB_IAB/FB4A;FBAV/35.0.0.48.273;]`,
+    'WeChat on iPhone':
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.61(0x18003d2d) NetType/WIFI Language/zh_CN',
+    'WeChat on Android': `${android} XWEB/1380085 MMWEBSDK/20250201 MMWEBID/6533 MicroMessenger/8.0.61.2840(0x28003D3B) WeChat/arm64 Weixin NetType/WIFI Language/zh_CN ABI/arm64`,
+    Threads: `${android} Barcelona 355.0.0.39.109 Android (34/14; 420dpi; 1080x2400; samsung; SM-S918B)`,
+    TikTok:
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Safari/604.1 trill_43.0.0 BytedanceWebview/d8a21c6',
+    'TikTok on Android': `${android} trill_330304 AppName/musical_ly app_version/33.3.4 ByteLocale/en`,
+    Snapchat: ios('Snapchat/13.62.0.38 (like Safari/8621.1.15.10.7, panda)'),
+    LinkedIn: ios('{useragents: [LinkedInApp]/9.30.1753'),
+    Pinterest:
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Pinterest/iOS',
+    X: ios('Twitter for iPhone/10.70'),
+    LINE: ios('Safari Line/15.19.1'),
+    'the Google app': ios('GSA/389.0.786113021'),
+    'WhatsApp’s link viewer': ios('Version/26.6 [WAiOS/2.26.31]'),
+    'WhatsApp’s link viewer on Android': `${android} WA4A/2.26.30.97`,
+    'an Android web view': android.replace('K)', 'K; wv)'),
+  }
+  for (const [app, userAgent] of Object.entries(apps)) assert.equal(inAppBrowser(userAgent, {}), true, app)
+  // Telegram's says nothing in its user agent; the bridge it adds to the page gives it away.
+  assert.equal(inAppBrowser(ios('Version/26.0'), { TelegramWebviewProxy: {} }), true, 'Telegram on iPhone')
+  assert.equal(inAppBrowser(android, { TelegramWebview: {} }), true, 'Telegram on Android')
   for (const browser of [ios('Version/26.0'), ios('CriOS/142.0.7444.77'), android, mac]) {
     assert.equal(inAppBrowser(browser), false, browser)
   }
@@ -329,7 +353,7 @@ test('Chrome’s install prompt waits for the menu, and the menu item goes once 
     )
     const installed = sheet.textContent!.match(/Already installed\? Open SafePath from your home screen\./g)
     assert.equal(installed?.length, 1, 'Chrome offers no prompt then; said once for both Android guides')
-    assert.doesNotMatch(sheet.textContent!, /first, then/)
+    assert.doesNotMatch(sheet.textContent!, /first, then|No Add to Home Screen|No Install app/)
     await click('Done')
     assert.equal(sheet.open, false)
     assert.equal(dom.window.document.activeElement, buttons('Menu')[0], 'focus is back on the ⋯ button')
@@ -342,8 +366,35 @@ test('Chrome’s install prompt waits for the menu, and the menu item goes once 
     })
     await click('Menu')
     await click('Install SafePath')
-    assert.match(sheet.textContent!, /Open this page in Safari first, then:iPhone or iPad with Safari/)
-    assert.doesNotMatch(sheet.textContent!, /Android|Already installed/)
+    assert.match(
+      sheet.textContent!,
+      /Open this page in Safari first \(in this app’s menu, look for Open in Safari or Open in browser\), then:iPhone or iPad with Safari/,
+    )
+    assert.doesNotMatch(sheet.textContent!, /Android|Already installed|No Add to Home Screen/)
+    await click('Done')
+
+    // Safari as far as SafePath can tell, which a view of Safari inside another app looks like too.
+    Object.defineProperty(dom.window.navigator, 'userAgent', {
+      configurable: true,
+      value:
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1',
+    })
+    await click('Menu')
+    await click('Install SafePath')
+    assert.match(
+      sheet.textContent!,
+      /Keep Open as Web App on, then tap Add\.No Add to Home Screen\? This page may be open inside another app: open it in Safari first\./,
+    )
+    assert.doesNotMatch(sheet.textContent!, /first \(in this app/)
+    await click('Done')
+    // And Chrome on Android, which a view of Chrome inside another app looks like.
+    Object.defineProperty(dom.window.navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36',
+    })
+    await click('Menu')
+    await click('Install SafePath')
+    assert.match(sheet.textContent!, /No Install app\? This page may be open inside another app: tap Open in Chrome first\./)
     await click('Done')
 
     // Samsung Internet: steps that work there, with nothing about Chrome, Safari or iPhones.

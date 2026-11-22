@@ -86,6 +86,9 @@ stops is assumed. Your existing feature store works without a data rebuild.
 - **Map**: Layers button (Streetlights, Open businesses, Police & hospitals), my location and zoom (bottom right). Open businesses: zoomed out, a magenta glow shows the streets with the most places open; up close, open places are storefront badges and closed or unknown-hours ones are small grey dots.
 - **⋯ menu**: theme, user study mode (`/#/study`, or `/study` with SPA fallback), Install SafePath (Chrome's
   install prompt where it offers one, otherwise the steps; hidden in the installed app), About & data sources.
+- **Install card** (phone, in a browser on iOS or Android): once this device has had routes, "Install SafePath" shows
+  under the search bar with the map in view, and does what the menu item does. Closed or used, it comes back once,
+  two weeks later (`safepath.installInvite` in localStorage).
 
 The app is installable from the browser ([`public/manifest.webmanifest`](public/manifest.webmanifest)), with no
 service worker yet. The PNG icons in `public/icons/` and `public/apple-touch-icon.png` are `public/favicon.svg`

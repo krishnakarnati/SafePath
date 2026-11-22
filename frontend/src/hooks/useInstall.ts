@@ -20,9 +20,20 @@ export function installPlatform(userAgent: string, maxTouchPoints = 0): InstallP
   return /SamsungBrowser\/|Firefox\/|EdgA\/|OPR\/|DuckDuckGo\//.test(userAgent) ? 'android-other' : 'android'
 }
 
-/** A browser inside another app (Instagram, Facebook, the Google app, LINE, an Android web view): it can't add to the home screen. */
-export function inAppBrowser(userAgent: string): boolean {
-  return /FBAN|FBAV|Instagram|GSA\/|Line\/|; wv\)/.test(userAgent)
+/**
+ * A browser inside another app: it can't add to the home screen (on iOS only real browsers can). WeChat, Instagram,
+ * Facebook and Messenger, Threads (Barcelona), TikTok (musical_ly, trill_, Bytedance), Snapchat, LinkedIn, Pinterest,
+ * X, LINE, the Google app, WhatsApp's link viewer and Android web views say so in their user agent; Telegram's says
+ * nothing, only the bridge it adds to the page does. A view of Safari or Chrome inside an app can't be told apart.
+ */
+export function inAppBrowser(userAgent: string, page: object = globalThis): boolean {
+  return (
+    /MicroMessenger\/|FBAN|FBAV|FB_IAB|MetaIAB|Instagram|Barcelona|musical_ly|trill_|BytedanceWebview|Snapchat|LinkedInApp|Pinterest\/|Twitter for iPhone|TwitterAndroid|GSA\/|Line\/|WAiOS\/|WA4A\/|; wv\)/.test(
+      userAgent,
+    ) ||
+    'TelegramWebview' in page ||
+    'TelegramWebviewProxy' in page
+  )
 }
 
 /** Chrome's prompt until it's shown (each one can be shown only once), and whether this tab installed SafePath. */
@@ -37,7 +48,8 @@ function update(next: Partial<typeof state>) {
 // Listen from the start: Chrome can offer its prompt before the menu has mounted.
 if (typeof window !== 'undefined') {
   window.addEventListener('beforeinstallprompt', (e) => {
-    // Nothing shows on its own on first open (#29); the menu's "Install SafePath" shows it instead.
+    // Nothing shows on its own on first open (#29): the menu's "Install SafePath" shows it instead, and so does the
+    // invitation a phone gets after its first routes (InstallInvite).
     e.preventDefault()
     update({ event: e as InstallPromptEvent })
   })

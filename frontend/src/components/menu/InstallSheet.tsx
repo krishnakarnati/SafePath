@@ -4,7 +4,8 @@ import { Dialog } from '../ui/Dialog'
 
 type Guide = Exclude<InstallPlatform, 'other'>
 
-const GUIDES: Record<Guide, { title: string; steps: string[] }> = {
+/** `missing`: a view of Safari or Chrome inside another app looks like the browser itself, but can't add to the home screen. */
+const GUIDES: Record<Guide, { title: string; steps: string[]; missing?: string }> = {
   'ios-safari': {
     title: 'iPhone or iPad with Safari',
     steps: [
@@ -12,6 +13,7 @@ const GUIDES: Record<Guide, { title: string; steps: string[] }> = {
       'Tap Add to Home Screen.',
       'Keep Open as Web App on, then tap Add.',
     ],
+    missing: 'No Add to Home Screen? This page may be open inside another app: open it in Safari first.',
   },
   'ios-other': {
     title: 'iPhone or iPad with another browser',
@@ -20,6 +22,7 @@ const GUIDES: Record<Guide, { title: string; steps: string[] }> = {
   android: {
     title: 'Android with Chrome',
     steps: ['Tap the ⋮ menu.', 'Tap Install app (or Add to Home screen).'],
+    missing: 'No Install app? This page may be open inside another app: tap Open in Chrome first.',
   },
   'android-other': {
     title: 'Android with another browser',
@@ -31,6 +34,8 @@ const GUIDES: Record<Guide, { title: string; steps: string[] }> = {
 export function InstallSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const platform = installPlatform(navigator.userAgent, navigator.maxTouchPoints)
   const android = platform === 'android' || platform === 'android-other'
+  const inApp = inAppBrowser(navigator.userAgent)
+  const browser = android ? 'Chrome' : 'Safari'
   // On a computer, or a browser we don't recognise, show the steps for each kind of phone.
   const guides = platform === 'other' ? (Object.keys(GUIDES) as Guide[]) : [platform]
   return (
@@ -41,8 +46,10 @@ export function InstallSheet({ open, onClose }: { open: boolean; onClose: () => 
       description="Add it to your home screen and open it like any app."
     >
       <div className="space-y-4 text-[15px] leading-relaxed">
-        {inAppBrowser(navigator.userAgent) && (
-          <p className="font-medium">Open this page in {android ? 'Chrome' : 'Safari'} first, then:</p>
+        {inApp && (
+          <p className="font-medium">
+            Open this page in {browser} first (in this app’s menu, look for Open in {browser} or Open in browser), then:
+          </p>
         )}
         {guides.map((key) => (
           <section key={key}>
@@ -52,6 +59,8 @@ export function InstallSheet({ open, onClose }: { open: boolean; onClose: () => 
                 <li key={step}>{step}</li>
               ))}
             </ol>
+            {/* Not for a known in-app browser, whose line above says this already, nor on a computer showing each phone. */}
+            {GUIDES[key].missing && !inApp && platform !== 'other' && <p className="mt-1 text-muted">{GUIDES[key].missing}</p>}
           </section>
         ))}
         {/* Once SafePath is installed, an Android browser's menu can offer to open it instead, and this tab can't tell. */}

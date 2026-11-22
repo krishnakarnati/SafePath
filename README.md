@@ -124,7 +124,10 @@ SafePath supports iOS 26 or later and current Chrome on Android. Open the web ap
 
 A browser inside another app (Instagram, Facebook, the Google app) can't add to the home screen: open the page
 in Safari or Chrome first. The app's ⋯ menu has **Install SafePath** with the same steps, or Chrome's own install
-prompt once Chrome offers one. On iPhone and iPad the installed app keeps its own settings and sign-in, separate from the
+prompt once Chrome offers one. On a phone SafePath also offers it by itself, once someone has had routes: back on the
+map, a card under the search bar opens the same prompt or steps (on Android Chrome only once Chrome offers its prompt,
+since without one SafePath may already be installed). Nothing shows before the first route. Closed or used, the
+card comes back once, two weeks later. On iPhone and iPad the installed app keeps its own settings and sign-in, separate from the
 browser. Updates need no reinstall: only the files under `/assets`, whose names change whenever their content
 does, are cached for long, so the installed app picks up a deploy the next time it opens.
 
