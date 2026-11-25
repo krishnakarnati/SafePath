@@ -53,8 +53,8 @@ test('the manifest has what installing needs, and every icon has the size it cla
   assert.equal(manifest.scope, '/')
   assert.equal(manifest.display, 'standalone')
   assert.equal(manifest.orientation, 'portrait')
-  assert.equal(manifest.background_color, '#ffffff')
-  assert.equal(manifest.theme_color, '#ffffff')
+  assert.equal(manifest.background_color, '#202124')
+  assert.equal(manifest.theme_color, '#202124')
   assert.equal(manifest.lang, 'en-CA')
   assert.deepEqual(
     manifest.icons.map((i: { sizes: string; purpose: string }) => `${i.sizes} ${i.purpose}`),
