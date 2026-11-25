@@ -34,10 +34,10 @@ function paintBars() {
 
 function initial(): ThemePreference {
   const v = readStorage(KEY)
-  return v === 'light' || v === 'dark' ? v : 'system'
+  return v === 'light' || v === 'system' ? v : 'dark'
 }
 
-/** Light/dark theme following the system by default; the choice is a per-device convenience. */
+/** Light/dark theme, dark by default; the choice is a per-device convenience. */
 export interface ThemeState {
   preference: ThemePreference
   resolved: 'light' | 'dark'
