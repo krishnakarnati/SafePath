@@ -180,6 +180,18 @@ test('both theme-color tags follow the chosen theme, from first paint on', async
   assert.deepEqual(colours(firstPaint.window.document), ['#202124', '#202124'])
   firstPaint.window.close()
 
+  // Nothing chosen yet: dark from first paint, even on a light system.
+  const firstVisit = new JSDOM(INDEX_HTML, {
+    url: 'http://localhost/',
+    runScripts: 'dangerously',
+    beforeParse(window) {
+      window.matchMedia = matchMedia as typeof window.matchMedia
+    },
+  })
+  assert.deepEqual(colours(firstVisit.window.document), ['#202124', '#202124'], 'dark by default at first paint')
+  assert.equal(firstVisit.window.document.documentElement.classList.contains('dark'), true)
+  firstVisit.window.close()
+
   const dom = new JSDOM(INDEX_HTML, { url: 'http://localhost/' })
   dom.window.matchMedia = matchMedia as typeof dom.window.matchMedia
   const restore = stubGlobals({ window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true })
@@ -197,6 +209,8 @@ test('both theme-color tags follow the chosen theme, from first paint on', async
       return null
     }
     await act(async () => root.render(React.createElement(Probe)))
+    assert.deepEqual(colours(dom.window.document), ['#202124', '#202124'], 'dark by default on a light system')
+    await act(async () => view.set('system'))
     assert.deepEqual(colours(dom.window.document), ['#ffffff', '#ffffff'], 'following a light system')
     await act(async () => view.set('dark'))
     assert.deepEqual(colours(dom.window.document), ['#202124', '#202124'], 'Dark against a light system')
@@ -246,6 +260,8 @@ test('over the map the page and both theme-color tags take the map’s colour, s
   const render = (props: { map: Map; planner?: boolean }) => act(async () => root.render(React.createElement(App, props)))
   try {
     await render({ map: 'roadmap' })
+    assert.deepEqual(colours(), ['#133949', '#133949', '#133949'], 'dark by default, even on a light system')
+    await act(async () => view.set('system'))
     assert.deepEqual(colours(), ['#d3f8e2', '#d3f8e2', '#d3f8e2'], 'the map’s land on a light system')
     await act(async () => view.set('dark'))
     assert.deepEqual(colours(), ['#133949', '#133949', '#133949'], 'the dark map’s land')
