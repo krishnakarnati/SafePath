@@ -618,6 +618,7 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
     pending.length = 0
     await t.test('phone padding follows ResizeObserver; selecting only a middle stop does not fit the region', async () => {
       await mountPlanner()
+      // The search screen, with Uptown as the destination and the start to choose.
       await click('Uptown')
       for (let i = 0; i < 4; i++) await click('Add stop')
       await act(async () => {
@@ -625,9 +626,13 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
         observers.forEach((callback) => callback())
       })
       assert.equal(JSON.parse(map().getAttribute('data-padding')!).top, 502)
-      await click('Choose stop 1 on the map') // Changing row targeting must not move the map.
+      // Changing row targeting must not move the map.
+      await act(async () => input('Stop 1').focus())
+      await click('Choose on map for stop 1')
+      assert.match(document.body.textContent!, /Tap the map to set stop 1/)
       assert.notEqual(map().getAttribute('data-pan-position'), JSON.stringify(a))
       assert.equal(map().getAttribute('data-fit-key'), '')
+      await click('Cancel')
       await act(async () => input('Stop 1').focus())
       await type(input('Stop 1'), 'new')
       await flush(300)
@@ -681,7 +686,7 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
     await reset()
     desktop = false
     pending.length = 0
-    await t.test('phone peek explains why comfort routes are unavailable and generic labels are safe', async () => {
+    await t.test('phone route cards explain why comfort routes are unavailable, and generic labels are safe', async () => {
       await mountPlanner()
       await click('Menu')
       await click('Places to avoid')
@@ -698,8 +703,12 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
       assert.equal(saved[0].labelSource, 'generic')
       assert.ok(!JSON.stringify(saved).includes('New place'))
       await click('Done')
+      // Uptown, then the start from the search screen's popular places.
       await click('Uptown')
-      await click('UW DC')
+      const start = [...document.querySelectorAll('section[aria-label="Choose places"] button')].find((el) =>
+        el.textContent?.startsWith('UW Davis Centre'),
+      ) as HTMLButtonElement
+      await act(async () => start.click())
       await flush(450)
       const last = pending.at(-1)!
       const response = mockRoute(last.request)
@@ -709,9 +718,13 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
         { kind: 'balanced', reason: 'No route keeps the required clearance.' },
       ]
       await act(async () => last.resolve(response))
-      const sheet = document.querySelector('section[aria-label="Route options"]')!
-      assert.equal(sheet.querySelector('[aria-expanded="false"]') !== null, true, 'sheet is at the collapsed peek state')
-      assert.match(sheet.querySelector('[role="status"]')!.textContent!, /Only the fastest route is available/)
+      const cards = document.querySelector('[role="radiogroup"][aria-label="Route options"]')!
+      assert.equal(cards.querySelectorAll('[role="radio"]').length, 1, 'only Fastest')
+      // Over the cards, at the bottom of the map.
+      const notice = [...document.querySelectorAll('[role="status"]')].find((el) =>
+        /Only the fastest route is available/.test(el.textContent!),
+      )!
+      assert.ok(notice.parentElement!.parentElement!.contains(cards))
       dom.window.localStorage.removeItem('safepath.avoidPlaces')
     })
     await reset()

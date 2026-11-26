@@ -76,7 +76,7 @@ export function LayersMenu({
   mapType?: MapType
   /** With it, a Satellite switch too, for when there's no room for the Satellite button (a small phone). */
   onMapTypeChange?: (v: MapType) => void
-  placement: 'top-start' | 'bottom-end'
+  placement: 'top-start' | 'top-end' | 'bottom-end'
   loading?: Partial<Record<keyof LayerVisibility, boolean>>
 }) {
   const satellite = onMapTypeChange !== undefined && mapType === 'satellite'

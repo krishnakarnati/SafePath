@@ -39,6 +39,23 @@ export function useViewportHeight(): number {
   )
 }
 
+/**
+ * How much of `element`'s bottom is out of sight under an on-screen keyboard, in page pixels: 0 without one, and while
+ * pinch-zoomed. From where the element ends, as browsers differ: Safari on iOS 26 ends a fixed element above the
+ * keyboard, older ones run it on under it.
+ */
+export function useCoveredBottom(element: HTMLElement | null): number {
+  return useSyncExternalStore(
+    onViewportChange,
+    () => {
+      const view = window.visualViewport
+      if (!element || !view || view.scale > 1.01) return 0
+      return Math.max(0, Math.round(element.getBoundingClientRect().bottom - view.offsetTop - view.height))
+    },
+    () => 0,
+  )
+}
+
 export function snapHeight(snap: Snap, vh: number): number {
   return snap === 'peek' ? Math.max(MIN_PEEK, Math.round(vh * FRACTION.peek)) : Math.round(vh * FRACTION[snap])
 }

@@ -115,35 +115,3 @@ export function RouteList({
     </>
   )
 }
-
-/** Compact summary of the selected route for the phone sheet's peek state. */
-export function RouteSummary({ group, onExpand }: { group: RouteGroup; onExpand: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onExpand}
-      // As on the route rows: the focus outline inside, in the 4px the button reaches past its text (it's the top of the
-      // phone sheet's list).
-      className="-mx-1 flex w-[calc(100%+0.5rem)] items-start gap-3 px-1 py-2 text-left focus-visible:-outline-offset-2"
-      aria-label={`${group.name}, ${formatDuration(group.route.duration_s)}. Show route options`}
-    >
-      <span className="min-w-0 flex-1">
-        <span className="flex flex-wrap items-center gap-x-2">
-          <span className="text-[15px] font-semibold text-fg">{group.name}</span>
-          {group.kinds.includes('fastest') && (
-            <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[12px] font-medium text-muted">Normal route</span>
-          )}
-        </span>
-        {group.highlight && <span className="mt-0.5 block text-[14px] text-muted">{group.highlight}</span>}
-        {group.route.mode === 'cycling' && <CyclingNotices route={group.route} />}
-        <span className="mt-1 block text-[13px] text-accent-strong">Swipe up for route options</span>
-      </span>
-      <span className="shrink-0 text-right">
-        <span className="block text-xl leading-tight font-bold text-fg tabular-nums">
-          {formatDuration(group.route.duration_s)}
-        </span>
-        <span className="block text-[14px] text-muted tabular-nums">{formatDistance(group.route.distance_m)}</span>
-      </span>
-    </button>
-  )
-}

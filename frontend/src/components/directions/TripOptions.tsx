@@ -69,6 +69,50 @@ export function TripOptions({ mode, onMode, onPreferences, preferencesChanged }:
   )
 }
 
+/** Phone, over the map with the routes: Walk / Cycle and Preferences as floating pills. */
+export function FloatingTripOptions({ mode, onMode, onPreferences, preferencesChanged }: TripOptionsProps) {
+  return (
+    <div className="pointer-events-auto flex min-w-0 items-center gap-2">
+      <div
+        className="inline-flex shrink-0 rounded-full bg-surface p-1 shadow-float"
+        role="radiogroup"
+        aria-label="Transport mode"
+      >
+        {(['walking', 'cycling'] as const).map((value) => (
+          <button
+            key={value}
+            type="button"
+            role="radio"
+            aria-checked={mode === value}
+            // 36px tall in the 44px pill; the tap area reaches its edges.
+            className={`relative min-h-9 rounded-full px-3.5 text-sm font-medium transition-colors duration-150 before:absolute before:inset-x-0 before:-inset-y-1 ${
+              mode === value ? 'bg-accent-soft font-semibold text-accent-strong' : 'text-muted hover:text-fg'
+            }`}
+            onClick={() => onMode(value)}
+          >
+            {value === 'walking' ? 'Walk' : 'Cycle'}
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        className="inline-flex min-h-11 min-w-0 items-center gap-1.5 rounded-full bg-surface px-3.5 text-sm font-medium text-fg shadow-float transition-colors duration-150 hover:bg-surface-2"
+        onClick={onPreferences}
+        aria-label={preferencesChanged ? 'Preferences (customised)' : 'Preferences'}
+      >
+        <span className="relative shrink-0">
+          <Icon name="tune" size={17} />
+          {preferencesChanged && (
+            <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-accent ring-2 ring-surface" />
+          )}
+        </span>
+        {/* Under 360px wide only the icon has room, next to Walk / Cycle and the account button. */}
+        <span className="truncate max-[359px]:sr-only">Preferences</span>
+      </button>
+    </div>
+  )
+}
+
 function Radio({ on }: { on: boolean }) {
   return (
     <span

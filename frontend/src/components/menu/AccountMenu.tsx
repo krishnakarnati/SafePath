@@ -76,6 +76,7 @@ export function AccountMenu({
   onBuddy,
   onHome,
   homeSet = false,
+  inBar = false,
 }: {
   account: Account
   syncStatus: SyncStatus
@@ -83,6 +84,8 @@ export function AccountMenu({
   onBuddy?: () => void
   onHome?: () => void
   homeSet?: boolean
+  /** In the phone's search pill, beside the microphone (as in map apps): no floating disc of its own. */
+  inBar?: boolean
 }) {
   const errorId = useId()
   if (!account.available && !onBuddy && !onHome) return null
@@ -97,7 +100,9 @@ export function AccountMenu({
       trigger={({ open, toggle, controls }) => (
         <button
           type="button"
-          className="pointer-events-auto inline-flex h-11 w-11 items-center justify-center rounded-full bg-surface shadow-float transition-colors duration-150 hover:bg-surface-2"
+          className={`pointer-events-auto inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors duration-150 hover:bg-surface-2 ${
+            inBar ? '' : 'bg-surface shadow-float'
+          }`}
           onClick={toggle}
           aria-label={label}
           title={label}
