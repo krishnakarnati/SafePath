@@ -77,6 +77,7 @@ class FeatureStore:
     seg_index: dict[str, int] = field(init=False)
     node_xy: np.ndarray = field(init=False)
     node_tree: cKDTree = field(init=False)
+    area: shapely.Geometry = field(init=False)      # the study_area outline, prepared for lookups
     graph: sparse.csr_matrix = field(init=False)
     segment_tree: shapely.STRtree = field(init=False)
     graph_edge: np.ndarray = field(init=False)      # CSR entry → segment index
@@ -116,6 +117,8 @@ class FeatureStore:
         main = np.argmax(np.bincount(labels))
         self.routable_nodes = np.flatnonzero(labels == main)
         self.node_tree = cKDTree(self.node_xy[self.routable_nodes])
+        self.area = shapely.geometry.shape(self.study_area["geometry"])
+        shapely.prepare(self.area)
         self.indoor = np.array([h in INDOOR_HIGHWAYS for h in self.highway], dtype=bool)
         # Build once before requests can access the store, avoiding concurrent first-use builds.
         xy = np.column_stack(_to_utm(self.coords[:, 0], self.coords[:, 1]))
@@ -174,6 +177,10 @@ class FeatureStore:
         x, y = _to_utm(lng, lat)
         d, k = self.node_tree.query([x, y])
         return int(self.routable_nodes[k]), float(d)
+
+    def in_service_area(self, lat: float, lng: float) -> bool:
+        """Inside the study_area outline (the walk network itself reaches a little past it)."""
+        return bool(shapely.contains_xy(self.area, lng, lat))
 
     def nearest_segment(self, lat: float, lng: float) -> tuple[int, float]:
         """Nearest street segment and its distance in metres."""

@@ -10,6 +10,7 @@ from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .computation import run_computation
@@ -108,7 +109,7 @@ def create_router(service):
         if request.waypoints:
             raise HTTPException(422, detail='Cycling currently supports one destination. Remove intermediate stops '
                                 'or switch to Walking; your stop locations are preserved.')
-        from .router import is_dark, local_time
+        from .router import is_dark, local_time, place_error
 
         when = local_time(request.departure_time)
         engine = service().require()
@@ -116,6 +117,11 @@ def create_router(service):
             response = calculate_cycling_alternatives(request.origin.model_dump(), request.destination.model_dump(),
                                                      request.preferences, engine=engine, departure_time=when)
         except CyclingError as exc:
+            # Same codes and wording as walking, so the app explains both the same way.
+            shared = {'outside_cycling_area': 'outside_area', 'snap_too_far': 'no_street_nearby'}.get(exc.code)
+            endpoint = str(exc.details.get('endpoint', '')).lower()
+            if shared and endpoint in ('origin', 'destination'):
+                return JSONResponse(status_code=422, content=place_error(shared, endpoint).body())
             status: Literal[422, 503] = 503 if exc.code in ('cycling_data_unavailable', 'cycling_cache_invalid') else 422
             raise HTTPException(status, detail=str(exc)) from exc
         night, sunrise, sunset = is_dark(when)

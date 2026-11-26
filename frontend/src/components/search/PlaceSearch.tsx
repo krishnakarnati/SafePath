@@ -7,6 +7,7 @@ import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { SEARCH_BIAS_RADIUS_M, type PlaceValue } from '../../lib/places'
 import { onViewportChange, visibleViewport } from '../../lib/sheet'
 import { input } from '../ui/buttons'
+import { AREA_MESSAGES } from '../../lib/serviceArea'
 
 interface PlaceSearchProps {
   label: string
@@ -55,6 +56,8 @@ export function PlaceSearch({
   const [active, setActive] = useState(-1)
   const [suggestions, setSuggestions] = useState<Suggestion[]>([])
   const [error, setError] = useState<string | null>(null)
+  // The text Google found nothing for, inside the service area.
+  const [noMatchesFor, setNoMatchesFor] = useState<string | null>(null)
   // Bumped to search again once the connection is back.
   const [retry, setRetry] = useState(0)
   const tokenRef = useRef<google.maps.places.AutocompleteSessionToken | null>(null)
@@ -107,20 +110,20 @@ export function PlaceSearch({
       .then(({ suggestions: res }) => {
         if (cancelled) return
         setError(null)
-        setSuggestions(
-          res.flatMap((s) =>
-            s.placePrediction
-              ? [
-                  {
-                    id: s.placePrediction.placeId,
-                    main: s.placePrediction.mainText?.text ?? s.placePrediction.text.text,
-                    secondary: s.placePrediction.secondaryText?.text ?? '',
-                    prediction: s.placePrediction,
-                  },
-                ]
-              : [],
-          ),
+        const found = res.flatMap((s) =>
+          s.placePrediction
+            ? [
+                {
+                  id: s.placePrediction.placeId,
+                  main: s.placePrediction.mainText?.text ?? s.placePrediction.text.text,
+                  secondary: s.placePrediction.secondaryText?.text ?? '',
+                  prediction: s.placePrediction,
+                },
+              ]
+            : [],
         )
+        setSuggestions(found)
+        setNoMatchesFor(found.length ? null : query)
         setActive(-1)
       })
       .catch(() => {
@@ -162,7 +165,9 @@ export function PlaceSearch({
 
   // A message shows where the suggestions would, so it never stretches the field (the search pill is one line tall).
   const showList = open && wantSuggestions && suggestions.length > 0 && !error
-  const floating = showList || error !== null
+  // Nothing in the area matches (say, a place in Toronto): say what SafePath covers, not just an empty list.
+  const noMatches = open && wantSuggestions && !error && Boolean(bounds) && suggestions.length === 0 && noMatchesFor === query
+  const floating = showList || error !== null || noMatches
   useBackClose(showList, () => setOpen(false))
 
   // Render outside scrollable stop rows so suggestions are never clipped.
@@ -308,6 +313,17 @@ export function PlaceSearch({
             style={listPosition}
           >
             {error}
+          </p>,
+          portalTarget ?? document.body,
+        )}
+      {noMatches &&
+        createPortal(
+          <p
+            role="status"
+            className="fixed z-50 rounded-2xl bg-surface px-4 py-3 text-[13px] text-muted shadow-float"
+            style={listPosition}
+          >
+            {AREA_MESSAGES.search}
           </p>,
           portalTarget ?? document.body,
         )}

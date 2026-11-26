@@ -1,7 +1,8 @@
 # SafePath API (v1)
 
 Base URL: `http://localhost:8000` in development (`VITE_API_URL` in the frontend).
-Service area: Waterloo Region — Kitchener, Waterloo and Cambridge. Points outside it get `422`.
+Service area: Waterloo Region — Kitchener, Waterloo and Cambridge. Points outside it get `422`
+(see [Route errors](#route-errors)).
 All coordinates in geometry arrays are **`[lng, lat]`** (GeoJSON order, which is also what deck.gl
 expects). Point objects use `{ "lat": ..., "lng": ... }`. Times are ISO 8601 with offset; the
 backend interprets everything in `America/Toronto`.
@@ -64,7 +65,7 @@ Optional `waypoints: [{ "lat": 43.4725, "lng": -80.5370 }]` adds up to five
 intermediate stops. Visit order is origin → waypoints in array order → destination.
 Stop order is never optimized, and no waiting time at stops is assumed. Existing
 requests without waypoints keep working. Each location is snapped to the walking
-graph; an invalid intermediate location produces a 422 naming the stop. Adjacent
+graph; an invalid intermediate location produces a 422 naming the stop (`point: "stop"`, `stop: n`). Adjacent
 stops snapped to the same node contribute a zero-length leg. Round trips are
 supported when at least one stop snaps to another node.
 
@@ -188,6 +189,26 @@ also has `passes_at` (when the walker passes it), and `open`/`closes_at` are jud
 a route's `businesses` lists only places open when you pass them. Only OSM and field-survey data —
 no Google Places content is ever returned by this API. The frontend fetches Places details live
 when a user taps a business (search by name near `lat/lng`).
+
+### Route errors
+
+A place SafePath can't route to is a `422` whose `detail` is a sentence ready to show, plus a
+`code` saying which case it is and `point` naming the place (`origin`, `destination`, or `stop`
+with its 1-based `stop` number). The service area is a deliberate limit, so the wording says what
+SafePath covers rather than that something failed:
+
+| `code` | When | `detail` |
+|---|---|---|
+| `outside_area` | More than 400 m from the walk network, outside the `study_area` outline | "Your destination isn't in Kitchener, Waterloo or Cambridge." |
+| `no_street_nearby` | More than 400 m from the walk network, inside the outline (a park, a field) | "Your start is too far from a mapped street or path. Pick a spot closer to a street." |
+| `same_place` | Every place snaps to the same point | "Your start and destination are the same place." |
+
+```json
+{ "detail": "Stop 2 isn't in Kitchener, Waterloo or Cambridge.", "code": "outside_area", "point": "stop", "stop": 2 }
+```
+
+Other 422s (bad weights, too many stops, no connecting route) have only `detail`. Retrying these
+three with the same places always gives the same answer, so the app shows them without "Try again".
 
 ## `POST /ask`
 
@@ -429,7 +450,9 @@ traversal times. This is an approximate candidate search, not guaranteed globall
 time-dependent routing. See [cycling comfort](CYCLING_COMFORT.md#time-aware-cycling-integration).
 
 Nonempty `waypoints` return 422 with a clear single-destination limitation; stops
-are never silently dropped. Invalid input and unreachable trips also return 422.
+are never silently dropped. Invalid input and unreachable trips also return 422. A start
+or destination outside the cycling area, or too far from a cycling street, gets the same
+`code`/`point` body and wording as walking ([Route errors](#route-errors)).
 Initializing or unavailable cycling data returns 503. `GET /cycling/status` reports
 `not_started`, `initializing`, `ready` or `unavailable`; `POST /cycling/retry` retries
 a failed initialization without duplicating an active load. Walking remains on `/route`.
