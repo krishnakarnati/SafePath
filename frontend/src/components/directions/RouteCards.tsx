@@ -34,11 +34,17 @@ function facts(route: Route): { icon: IconName; text: string; tone: string }[] {
 }
 
 /**
- * Phone: one card per route along the bottom of the map. Swiping to a card, or tapping it, selects its route. Fastest and
- * Most comfortable come first; Balanced, when it's a path of its own, is the last card (the list's "More options").
+ * Phone: one card per route along the bottom of the map. Swiping to a card, or tapping it, selects its route. Most
+ * comfortable, selected to start with, is the first card, with Fastest showing past its edge; Balanced, when it's a path
+ * of its own, is the last card (the list's "More options").
  */
 export function RouteCards({ groups, selected, onSelect, onDetails, updating, selectedExtra }: RouteCardsProps) {
-  const ordered = [...groups.filter((g) => !g.secondary), ...groups.filter((g) => g.secondary)]
+  const main = groups.filter((g) => !g.secondary)
+  const ordered = [
+    ...main.filter((g) => g.kinds.includes('comfort')),
+    ...main.filter((g) => !g.kinds.includes('comfort')),
+    ...groups.filter((g) => g.secondary),
+  ]
   const index = Math.max(
     0,
     ordered.findIndex((g) => g.primary === selected.primary),
@@ -46,6 +52,8 @@ export function RouteCards({ groups, selected, onSelect, onDetails, updating, se
   const scroller = useRef<HTMLDivElement>(null)
   // The selection came from a swipe, which has already put its card in place.
   const swiped = useRef(false)
+  // The cards have been put in place once: they open on the selected one at once, and slide to later ones.
+  const placed = useRef(false)
 
   const settle = useEffectEvent((i: number) => {
     const g = ordered[i]
@@ -88,7 +96,8 @@ export function RouteCards({ groups, selected, onSelect, onDetails, updating, se
     const card = el?.children[index] as HTMLElement | undefined
     if (!el || !card || typeof el.scrollTo !== 'function') return
     const left = restingLeft(el, card)
-    if (Math.abs(el.scrollLeft - left) > 1) el.scrollTo({ left, behavior: 'smooth' })
+    if (Math.abs(el.scrollLeft - left) > 1) el.scrollTo({ left, behavior: placed.current ? 'smooth' : 'instant' })
+    placed.current = true
   }, [index])
 
   return (

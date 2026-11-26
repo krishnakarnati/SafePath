@@ -1050,7 +1050,7 @@ test('Back closes place suggestions first, and a search that failed offline runs
   }
 })
 
-test('unified cycling controls keep settings and departure separate, and Balanced is the last card', async () => {
+test('unified cycling controls keep settings and departure separate; Most comfortable is the first card, Balanced the last', async () => {
   const { api } = await server.ssrLoadModule('/src/api/client.ts')
   const savedCycling = api.postCyclingRoute
   const requests: RouteRequest[] = []
@@ -1084,18 +1084,19 @@ test('unified cycling controls keep settings and departure separate, and Balance
       [...options().querySelectorAll('[role="radio"]')].map(
         (r) => `${r.getAttribute('aria-label')!.split(',')[0]}${r.getAttribute('aria-checked') === 'true' ? ' *' : ''}`,
       )
-    assert.deepEqual(cards(), ['Fastest *', 'Most comfortable', 'Balanced'])
+    // Most comfortable, selected to start with, is the first card.
+    assert.deepEqual(cards(), ['Most comfortable *', 'Fastest', 'Balanced'])
     await act(async () =>
       [...options().querySelectorAll<HTMLButtonElement>('button')]
         .find((e) => e.getAttribute('aria-label')?.startsWith('Balanced,'))!
         .click(),
     )
-    assert.deepEqual(cards(), ['Fastest', 'Most comfortable', 'Balanced *'])
+    assert.deepEqual(cards(), ['Most comfortable', 'Fastest', 'Balanced *'])
     await click('Walk')
     await waitRoutes()
     await click('Cycle')
     await waitRoutes()
-    assert.deepEqual(cards(), ['Fastest *', 'Most comfortable', 'Balanced'], 'switching modes goes back to Fastest')
+    assert.deepEqual(cards(), ['Most comfortable *', 'Fastest', 'Balanced'], 'switching modes goes back to Most comfortable')
     await click('Preferences')
     assert.ok(document.querySelector('[role="radiogroup"][aria-label="Well-lit streets"]'))
     assert.equal(document.querySelector('h3')?.textContent === 'Departure time', false)

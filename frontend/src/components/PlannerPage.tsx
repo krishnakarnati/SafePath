@@ -307,8 +307,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     storeCyclingPreferences(next)
   }
   const [departure, setDeparture] = useState<Departure>({ mode: 'now' })
-  // Normal navigation by default: the fastest route is selected; comfort/balanced are options.
-  const [selectedKind, setSelectedKind] = useState<RouteKind>('fastest')
+  // The most comfortable route is selected by default; fastest/balanced are options.
+  const [selectedKind, setSelectedKind] = useState<RouteKind>('comfort')
   // Balanced sits under "More options" (issue #31); closed for each new trip.
   const [moreOpen, setMoreOpen] = useState(false)
   const [pickMode, setPickMode] = useState<Field | null>(null)
@@ -373,13 +373,13 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     [avoidPolicy],
   )
 
-  // A new trip starts on the fastest route again, or on the one a spoken request asked for
+  // A new trip starts on the most comfortable route again, or on the one a spoken request asked for
   // (adjust state during render, no effect needed).
   const tripKey = JSON.stringify(stops.map((s) => s.place?.position ?? null))
   const [prevTripKey, setPrevTripKey] = useState(tripKey)
   if (tripKey !== prevTripKey) {
     setPrevTripKey(tripKey)
-    setSelectedKind(nextKind ?? askedKind ?? 'fastest')
+    setSelectedKind(nextKind ?? askedKind ?? 'comfort')
     setNextKind(null)
     setMoreOpen(false)
     setDetailsOpen(false)
@@ -662,19 +662,28 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     })
   }
   const here = (p: LatLng): PlaceValue => ({ position: p, label: 'Your location', source: 'gps' })
+  /** Selects `kind` now, and keeps it through the trip change about to happen (if the trip does change). */
+  const selectForNewTrip = (kind: RouteKind, tripChanges: boolean) => {
+    setSelectedKind(kind)
+    if (tripChanges) setNextKind(kind)
+  }
+  const samePoint = (a: LatLng | undefined, b: LatLng) => a?.lat === b.lat && a?.lng === b.lng
   /** A new comfort route from where you are that keeps away from the spot you reported. */
   const rerouteFromHere = (p: LatLng) => {
     setTripAvoid({ key: avoidKey, areas: [...tripAvoidAreas, p].slice(-maxAreas) })
-    setSelectedKind('comfort')
-    if (!origin || origin.position.lat !== p.lat || origin.position.lng !== p.lng) setNextKind('comfort')
+    selectForNewTrip('comfort', !samePoint(origin?.position, p))
     setOrigin(here(p))
     setDetailsOpen(false)
     setReportHere(null)
   }
+  /** Straight to the nearest police or hospital: the quickest way there, whatever was selected. */
   const walkToHelp = (p: LatLng, place: Business) => {
+    const to = { lat: place.lat, lng: place.lng }
+    const sameTrip = stops.length === 2 && samePoint(stops[0].place?.position, p) && samePoint(stops[1].place?.position, to)
+    selectForNewTrip('fastest', !sameTrip)
     setStops([
       { id: 'start', place: here(p) },
-      { id: 'end', place: { position: { lat: place.lat, lng: place.lng }, label: businessName(place), source: 'search' } },
+      { id: 'end', place: { position: to, label: businessName(place), source: 'search' } },
     ])
     setPanTarget(null)
     setDetailsOpen(false)
@@ -934,7 +943,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     setSegment(null)
     setRateOpen(false)
     setMoreOpen(false)
-    if (selectedKind === 'balanced') setSelectedKind('fastest')
+    if (selectedKind === 'balanced') setSelectedKind('comfort')
     setPanTarget(null)
   }
   const modePreferencesChanged =
@@ -1136,7 +1145,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           showMore={showMore}
           onShowMore={(open) => {
             setMoreOpen(open)
-            if (!open && mode === 'cycling' && selectedGroup?.secondary) setSelectedKind('fastest')
+            if (!open && mode === 'cycling' && selectedGroup?.secondary) setSelectedKind('comfort')
           }}
           selectedExtra={mode === 'walking' ? reportedAction : null}
           onDetails={openDetails}

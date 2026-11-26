@@ -21,9 +21,9 @@
     <script>
       // Apply the theme before first paint (same logic as src/hooks/useTheme.ts).
       ;(function () {
-        var pref = 'system'
+        var pref = 'dark'
         try {
-          pref = localStorage.getItem('safepath.theme') || 'system'
+          pref = localStorage.getItem('safepath.theme') || 'dark'
         } catch (e) {}
         var dark = pref === 'dark' || (pref !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches)
         if (dark) document.documentElement.classList.add('dark')
