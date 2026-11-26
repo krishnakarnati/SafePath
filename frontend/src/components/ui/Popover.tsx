@@ -76,11 +76,14 @@ export function Popover({
 }: PopoverProps) {
   const [internalOpen, setInternalOpen] = useState(false)
   const open = controlledOpen ?? internalOpen
-  const setOpen = useCallback((next: boolean | ((previous: boolean) => boolean)) => {
-    const value = typeof next === 'function' ? next(open) : next
-    if (controlledOpen === undefined) setInternalOpen(value)
-    onOpenChange?.(value)
-  }, [controlledOpen, onOpenChange, open])
+  const setOpen = useCallback(
+    (next: boolean | ((previous: boolean) => boolean)) => {
+      const value = typeof next === 'function' ? next(open) : next
+      if (controlledOpen === undefined) setInternalOpen(value)
+      onOpenChange?.(value)
+    },
+    [controlledOpen, onOpenChange, open],
+  )
   // The press on the cover that closed the popover isn't over yet.
   const [closing, setClosing] = useState(false)
   const covered = open || closing

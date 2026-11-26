@@ -40,7 +40,7 @@ import { formatLatLng } from '../lib/geo'
 import { businessName } from '../lib/business'
 import { locateForReport, nearestHelp, REPORTED_LINE, sameArea, unavoidedAreas } from '../lib/reportHere'
 import { useMapsAvailable } from '../lib/mapsAvailable'
-import { askedRoute, tripFromAsk, unfilledNotice, type FoundPlaces } from '../lib/ask'
+import { askUiEffects, askedRoute, tripFromAsk, unfilledNotice, type FoundPlaces } from '../lib/ask'
 import { storedHome, storeHome } from '../lib/home'
 import { getPosition, permissionState, type LocationError } from '../lib/location'
 import { voiceAvailable } from '../lib/recorder'
@@ -288,6 +288,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const [avoidOpen, setAvoidOpen] = useState(false)
   // A spoken request changes preferences for this trip only, on top of the saved ones, and can ask for a route.
   const [tripChanges, setTripChanges] = useState<Partial<Weights>>({})
+  const [tripCyclingChanges, setTripCyclingChanges] = useState<Partial<Omit<typeof cyclingPreferences, 'route_directness'>>>({})
   const [askedKind, setAskedKind] = useState<RouteKind | null>(null)
   const [askOpen, setAskOpen] = useState(false)
   const [askNotice, setAskNotice] = useState<string | null>(null)
@@ -302,9 +303,16 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [mode, setMode] = useState<TransportMode>(storedTransportMode)
   const [cyclingPreferences, setCyclingPreferences] = useState(storedCyclingPreferences)
-  const changeCyclingPreferences = (next: typeof cyclingPreferences) => {
+  const cyclingPreferencesForTrip = { ...cyclingPreferences, ...tripCyclingChanges }
+  const changeCyclingPreferences = (next: typeof cyclingPreferences, chosen: (keyof typeof cyclingPreferences)[] = []) => {
     setCyclingPreferences(next)
     storeCyclingPreferences(next)
+    if (chosen.length) {
+      const changed = new Set(chosen)
+      setTripCyclingChanges((prev) =>
+        Object.fromEntries(Object.entries(prev).filter(([key]) => !changed.has(key as keyof typeof cyclingPreferences))),
+      )
+    }
   }
   const [departure, setDeparture] = useState<Departure>({ mode: 'now' })
   // The most comfortable route is selected by default; fastest/balanced are options.
@@ -417,7 +425,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           destination: destination.position,
           waypoints: places.slice(1, -1).map((p) => p.position),
           ...(mode === 'cycling'
-            ? { mode, cycling_preferences: cyclingPreferences }
+            ? { mode, cycling_preferences: cyclingPreferencesForTrip }
             : {
                 avoid_places: avoidPlaces.map((p) => p.position),
                 ...(tripAvoidAreas.length ? { avoid_areas: tripAvoidAreas } : {}),
@@ -627,24 +635,29 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     const cyclingAdjustments = answer.cycling_adjustments ?? {}
     const layerChanges = answer.layers ?? {}
     const next = answer.intent === 'walk' && !answer.trip_action ? tripFromAsk(stops, found, uuid) : null
-    const walkingBase = answer.preference_scope === 'saved' ? weightsOverride ?? defaultWeights(cfg) : weights ?? defaultWeights(cfg)
+    const hasTripAction = Boolean(next || answer.trip_action)
+    const uiEffects = askUiEffects(answer, {
+      hasTripRequest: hasTripAction,
+      routeAvailable: Boolean(routeData && selectedGroup),
+      startAvailable: Boolean(origin),
+      destinationAvailable: Boolean(destination),
+    })
+    const walkingBase =
+      answer.preference_scope === 'saved' ? (weightsOverride ?? defaultWeights(cfg)) : (weights ?? defaultWeights(cfg))
     const walkingUpdates: Partial<Weights> = { ...answer.weights }
     for (const factor of cfg?.factors ?? []) {
       if (walkingUpdates[factor.key] !== undefined) continue
       const adjustment = weightAdjustments[factor.key]
       if (!adjustment) continue
       const current = walkingBase?.[factor.key] ?? factor.default_weight
-      walkingUpdates[factor.key] = Math.max(
-        factor.min,
-        Math.min(factor.max, current + (adjustment === 'increase' ? 1 : -1)),
-      )
+      walkingUpdates[factor.key] = Math.max(factor.min, Math.min(factor.max, current + (adjustment === 'increase' ? 1 : -1)))
     }
     const cyclingUpdates = { ...cyclingPreferencesAsked }
     for (const { key } of CYCLING_FACTORS) {
       if (cyclingUpdates[key] !== undefined) continue
       const adjustment = cyclingAdjustments[key]
       if (!adjustment) continue
-      const currentLevel = cyclingValueLevel(cyclingPreferences[key])
+      const currentLevel = cyclingValueLevel(cyclingPreferencesForTrip[key])
       const nextLevel = Math.max(0, Math.min(3, currentLevel + (adjustment === 'increase' ? 1 : -1)))
       cyclingUpdates[key] = cyclingLevelValue(nextLevel)
     }
@@ -661,14 +674,34 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       setTripChanges((prev) => Object.fromEntries(Object.entries(prev).filter(([key]) => !changedKeys.has(key))))
     }
     if (Object.keys(cyclingUpdates).length) {
-      changeCyclingPreferences({ ...cyclingPreferences, ...cyclingUpdates, route_directness: 50 })
+      if (uiEffects.saveCyclingPreferences) {
+        changeCyclingPreferences(
+          { ...cyclingPreferences, ...cyclingUpdates, route_directness: 50 },
+          Object.keys(cyclingUpdates) as (keyof typeof cyclingPreferences)[],
+        )
+      } else {
+        setTripCyclingChanges((prev) => ({ ...prev, ...cyclingUpdates }))
+      }
     }
     if (answer.trip_action === 'swap') {
       swapTrip()
       setDirectionsOpen(true)
       setSheetSnap('peek')
     } else if (answer.trip_action === 'clear') {
-      back()
+      const firstId = stops[0].id
+      const lastId = stops[stops.length - 1].id
+      setStops([
+        { id: firstId, place: null },
+        { id: lastId, place: null },
+      ])
+      setTripChanges({})
+      setTripCyclingChanges({})
+      setTripAvoid({ key: '', areas: [] })
+      setAskedKind(null)
+      setAskNotice(null)
+      setDetailsOpen(false)
+      setDirectionsOpen(true)
+      setSheetSnap('peek')
     }
     if (next) {
       setStops(next.stops)
@@ -697,7 +730,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
 
     switch (answer.panel) {
       case 'preferences':
-        setPrefsOpen(true)
+        if (uiEffects.opensPreferences) setPrefsOpen(true)
         break
       case 'buddy':
         setBuddyOpen(true)
@@ -719,7 +752,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         setSheetSnap('peek')
         break
       case 'route_details':
-        if (routeData && selectedGroup) setDetailsOpen(true)
+        if (uiEffects.opensRouteDetails) setDetailsOpen(true)
         else {
           setDirectionsOpen(true)
           setSheetSnap('peek')
@@ -742,8 +775,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         window.location.assign('#/')
         break
     }
-    if (!answer.panel && Object.keys(walkingUpdates).length && answer.preference_scope === 'saved') setPrefsOpen(true)
-    else if (!answer.panel && Object.keys(cyclingUpdates).length) setPrefsOpen(true)
+    if (!answer.panel && uiEffects.opensPreferences) setPrefsOpen(true)
     else if (!answer.panel && answer.mode) {
       setDirectionsOpen(true)
       setSheetSnap('peek')
@@ -756,6 +788,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     setFocusStop(null)
     if (next?.locateOrigin) locateAsOrigin()
     else if (next && !next.stops[0].place) ensureOrigin()
+    else if (uiEffects.needsOrigin) ensureOrigin()
   }
 
   // --- Report while walking (#57) ---
@@ -823,6 +856,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     locatingFor.current.clear()
     setLocating(false)
     setTripChanges({})
+    setTripCyclingChanges({})
     setAskedKind(null)
     setAskNotice(null)
     setDetailsOpen(false)
@@ -1080,7 +1114,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     setPanTarget(null)
   }
   const modePreferencesChanged =
-    mode === 'walking' ? preferencesChanged : JSON.stringify(cyclingPreferences) !== JSON.stringify(CYCLING_DEFAULTS)
+    mode === 'walking' ? preferencesChanged : JSON.stringify(cyclingPreferencesForTrip) !== JSON.stringify(CYCLING_DEFAULTS)
 
   const fields = (
     <DirectionsFields
@@ -1131,6 +1165,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       mode={mode}
       onMode={changeMode}
       onPreferences={() => setPrefsOpen(true)}
+      onAsk={openAsk}
       preferencesChanged={modePreferencesChanged}
       departure={<DepartureOptions departure={departure} onDeparture={setDeparture} night={night} look="bar" />}
     />
@@ -1593,7 +1628,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       {cfg && weights && (
         <PreferencesDialog
           mode={mode}
-          cyclingPreferences={cyclingPreferences}
+          cyclingPreferences={cyclingPreferencesForTrip}
           onCyclingChange={changeCyclingPreferences}
           open={prefsOpen}
           onClose={() => setPrefsOpen(false)}
@@ -1752,6 +1787,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
                   <RouteTripOptions
                     mode={mode}
                     onMode={changeMode}
+                    onAsk={openAsk}
                     onPreferences={() => setPrefsOpen(true)}
                     preferencesChanged={modePreferencesChanged}
                     departure={<DepartureOptions departure={departure} onDeparture={setDeparture} night={night} look="bar" />}

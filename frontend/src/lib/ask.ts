@@ -170,7 +170,8 @@ export function tripFromAsk(
 
 /** The route to show: the one asked for, or the most comfortable when only preferences changed (fastest ignores them). */
 export function askedRoute(answer: AskResponse): RouteKind | null {
-  return answer.route ??
+  return (
+    answer.route ??
     (answer.intent === 'walk' &&
     (Object.keys(answer.weights ?? {}).length > 0 ||
       Object.keys(answer.weight_adjustments ?? {}).length > 0 ||
@@ -178,6 +179,35 @@ export function askedRoute(answer: AskResponse): RouteKind | null {
       Object.keys(answer.cycling_adjustments ?? {}).length > 0)
       ? 'comfort'
       : null)
+  )
+}
+
+/** UI effects for a spoken command, kept pure so trip/panel combinations can be checked without mounting the map. */
+export function askUiEffects(
+  answer: AskResponse,
+  options: {
+    hasTripRequest: boolean
+    routeAvailable: boolean
+    startAvailable: boolean
+    destinationAvailable: boolean
+  },
+) {
+  const wantsDirections =
+    answer.panel === 'directions' || answer.panel === 'route_details' || answer.mode !== null || answer.trip_action === 'swap'
+  const startAfterAction = answer.trip_action === 'swap' ? options.destinationAvailable : options.startAvailable
+  const hasCyclingChanges =
+    Object.keys(answer.cycling_preferences ?? {}).length > 0 || Object.keys(answer.cycling_adjustments ?? {}).length > 0
+  const opensPreferences =
+    !options.hasTripRequest &&
+    (answer.panel === 'preferences' ||
+      (answer.preference_scope === 'saved' && Object.keys(answer.weights ?? {}).length > 0) ||
+      hasCyclingChanges)
+  return {
+    opensPreferences,
+    opensRouteDetails: answer.panel === 'route_details' && options.routeAvailable,
+    needsOrigin: wantsDirections && !startAfterAction,
+    saveCyclingPreferences: answer.preference_scope === 'saved' || !options.hasTripRequest,
+  }
 }
 
 const tokens = (s: string) =>

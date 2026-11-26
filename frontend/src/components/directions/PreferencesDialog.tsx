@@ -8,7 +8,7 @@ import { Dialog } from '../ui/Dialog'
 interface PreferencesDialogProps {
   mode?: TransportMode
   cyclingPreferences?: CyclingPreferences
-  onCyclingChange?: (preferences: CyclingPreferences) => void
+  onCyclingChange?: (preferences: CyclingPreferences, chosen?: (keyof CyclingPreferences)[]) => void
   open: boolean
   onClose: () => void
   factors: Factor[]
@@ -61,7 +61,7 @@ export function PreferencesDialog({
                 steps={[0, 1, 2, 3]}
                 value={cyclingValueLevel(cyclingPreferences[key])}
                 onChange={(level) =>
-                  onCyclingChange?.({ ...cyclingPreferences, route_directness: 50, [key]: cyclingLevelValue(level) })
+                  onCyclingChange?.({ ...cyclingPreferences, route_directness: 50, [key]: cyclingLevelValue(level) }, [key])
                 }
               />
             </fieldset>
@@ -105,7 +105,7 @@ export function PreferencesDialog({
             disabled={!canReset}
             onClick={() =>
               cycling
-                ? onCyclingChange?.({ ...CYCLING_DEFAULTS })
+                ? onCyclingChange?.({ ...CYCLING_DEFAULTS }, Object.keys(CYCLING_DEFAULTS) as (keyof CyclingPreferences)[])
                 : onChange(
                     Object.fromEntries(factors.map((f) => [f.key, f.default_weight])) as Weights,
                     factors.map((f) => f.key),

@@ -53,11 +53,12 @@ export function mockAsk(text: string): AskResponse {
     answer.layers.businesses = !/turn off|hide|disable/.test(t)
   if (/heatmap/.test(t)) answer.layers.heatmap = !/turn off|hide|disable/.test(t)
   if (!destination && !Object.keys(weights).length && !answer.route) {
-    answer.intent = answer.panel || answer.mode || answer.map_type || answer.theme || Object.keys(answer.layers).length || answer.trip_action
-      ? 'control'
-      : answer.emergency
-        ? 'other'
-        : 'unclear'
+    answer.intent =
+      answer.panel || answer.mode || answer.map_type || answer.theme || Object.keys(answer.layers).length || answer.trip_action
+        ? 'control'
+        : answer.emergency
+          ? 'other'
+          : 'unclear'
   }
   return answer
 }

@@ -12,8 +12,8 @@ import { Icon } from '../ui/Icon'
 import { HomeForm } from './Home'
 
 const EXAMPLE = '“Open Buddy Matching” or “Always prefer well-lit cycling routes”'
-const OTHER = 'I couldn’t match that to a SafePath command. Try asking for a route, a preference change, or one of the app’s panels.'
-const UNCLEAR = 'I couldn’t tell where you want to go. Try naming a place, like “Laurier to Uptown”.'
+const OTHER = 'I couldn’t match that to a SafePath action. Try naming a place, changing a setting, or opening a panel.'
+const UNCLEAR = 'I couldn’t work out what you wanted SafePath to do. Try naming a place, changing a setting, or opening a panel.'
 const NOTHING = 'I didn’t catch that. Try again a little closer to the microphone.'
 const OFFLINE = 'You’re offline. Spoken requests need a connection.'
 
@@ -227,7 +227,8 @@ export function AskDialog({
         )}
 
         <p className="text-[13px] text-muted">
-          Your recording goes to Google Gemini to understand your SafePath request; SafePath doesn’t keep it. In an emergency, call 911.{' '}
+          Your recording goes to Google Gemini to understand your SafePath request; SafePath doesn’t keep it. In an emergency,
+          call 911.{' '}
           <a href="/privacy.html" target="_blank" rel="noopener" className="underline">
             Privacy
           </a>

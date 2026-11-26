@@ -590,10 +590,11 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
       dom.window.localStorage.setItem('safepath.home', JSON.stringify(c))
       dom.window.localStorage.removeItem('safepath.weights') // saved preferences at their defaults
       const originalAsk = api.postAsk
-      api.postAsk = async () => mockAsk(MOCK_HEARD)
+      let voiceAnswer = mockAsk(MOCK_HEARD)
+      api.postAsk = async () => voiceAnswer
       try {
         await mountPlanner()
-        await click('Say where you’re going')
+        await click('Control SafePath by voice')
         await flush()
         await click('Done')
         await flush()
@@ -614,6 +615,33 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
         assert.equal(pending.at(-1)!.request.weights!.bars, mockConfig.factors.find((f) => f.key === 'bars')!.default_weight)
         await settle()
         assert.equal(button('Reset').disabled, true)
+        await click('Done')
+
+        assert.equal(button('Control SafePath by voice').getAttribute('title'), 'Control SafePath by voice')
+        voiceAnswer = { ...mockAsk('show route details'), intent: 'control', panel: 'route_details' }
+        await click('Control SafePath by voice')
+        await flush()
+        await click('Done')
+        await flush()
+        await settle()
+        assert.ok(document.querySelector('#details-heading'), 'voice opens details for the active trip')
+        await click('Back to route options')
+
+        voiceAnswer = { ...mockAsk('reverse my trip'), intent: 'control', panel: null, trip_action: 'swap' }
+        await click('Control SafePath by voice')
+        await flush()
+        await click('Done')
+        await flush()
+        await flush(450)
+        await settle()
+        assert.equal((document.querySelector('input[placeholder="Choose start"]') as HTMLInputElement).value, 'Home')
+
+        voiceAnswer = { ...mockAsk('clear my trip'), intent: 'control', panel: null, trip_action: 'clear' }
+        await click('Control SafePath by voice')
+        await flush()
+        await click('Done')
+        await flush()
+        assert.equal((document.querySelector('input[placeholder="Choose start"]') as HTMLInputElement).value, '')
       } finally {
         api.postAsk = originalAsk
         for (const [key, [target]] of Object.entries(fakes)) Reflect.deleteProperty(target, key)
