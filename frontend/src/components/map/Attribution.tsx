@@ -6,7 +6,7 @@ export function Attribution({ items }: { items: string[] }) {
   )
   return (
     <p
-      className="pointer-events-auto max-w-full rounded bg-surface/80 px-1.5 text-[11px] leading-4 text-muted backdrop-blur"
+      className="pointer-events-auto max-w-full rounded bg-surface/90 px-1.5 text-[11px] leading-4 text-muted"
       title={items.join(' · ')}
     >
       {short.join(' · ')}

@@ -68,6 +68,12 @@ export const LIGHT_DENSITY_COLORS: Record<Theme, Color[]> = {
   ],
 }
 
+/**
+ * Each heatmap sums its points into a float texture this many texels wide. deck.gl's 2048 is 64 MB per heatmap, a lot
+ * for a phone's GPU with two of them; 1024 covers 2048 screen pixels around the view, still well past a phone's edges.
+ */
+const HEATMAP_TEXTURE_SIZE = 1024
+
 /** Pole dots and lit circles take over from the density heatmap around this zoom level. */
 export const STREET_ZOOM = 15
 
@@ -116,6 +122,7 @@ export function lightingLayers(
         colorRange: LIGHT_DENSITY_COLORS[theme],
         opacity: heat,
         debounceTimeout: 150,
+        weightsTextureSize: HEATMAP_TEXTURE_SIZE,
         pickable: false,
       }),
     )
@@ -204,6 +211,7 @@ export function businessDensityLayer(open: Business[], theme: Theme, zoom: numbe
     colorDomain: [0.02 * widen, 0.45 * widen],
     colorRange: BUSINESS_DENSITY_COLORS[theme],
     debounceTimeout: 150,
+    weightsTextureSize: HEATMAP_TEXTURE_SIZE,
     pickable: false,
   })
 }
@@ -341,12 +349,11 @@ export function helpLayer(places: Business[], onClick: (b: Business) => void, se
 
 // --- Routes ----------------------------------------------------------------
 
-/** Routes the user is not looking at, de-duplicated by `same_as`, minus any tucked under "More options". */
-function otherRoutes(routes: Route[], selected: RouteKind, hidden: readonly RouteKind[]): Route[] {
+/** Routes the user is not looking at, de-duplicated by `same_as`. */
+function otherRoutes(routes: Route[], selected: RouteKind): Route[] {
   const out: Route[] = []
   for (const r of routes) {
     if (r.kind === selected || r.same_as.includes(selected)) continue
-    if (hidden.includes(r.kind)) continue
     if (out.some((o) => r.same_as.includes(o.kind))) continue
     out.push(r)
   }
@@ -356,18 +363,16 @@ function otherRoutes(routes: Route[], selected: RouteKind, hidden: readonly Rout
 export function plannerRouteLayers(opts: {
   routes: Route[]
   selected: RouteKind
-  /** Kinds not offered right now (Balanced while "More options" is closed): not drawn. */
-  hidden?: readonly RouteKind[]
   theme: Theme
   /** Satellite imagery: grey alternatives vanish on aerial photos, so draw them light with an outline. */
   satellite?: boolean
   onSelectRoute: (kind: RouteKind) => void
   onSegmentClick: (segment: Segment | CyclingSegment) => void
 }): Layer[] {
-  const { routes, selected, hidden = [], theme, satellite, onSelectRoute, onSegmentClick } = opts
+  const { routes, selected, theme, satellite, onSelectRoute, onSegmentClick } = opts
   const sel = routes.find((r) => r.kind === selected)
   const muted: Color = satellite ? [226, 232, 240, 235] : theme === 'dark' ? [148, 163, 184, 150] : [100, 116, 139, 150]
-  const others = otherRoutes(routes, selected, hidden)
+  const others = otherRoutes(routes, selected)
   const layers: Layer[] = []
   if (satellite) {
     layers.push(

@@ -478,54 +478,162 @@ async function phonePlanner() {
     ),
   )
 }
-/** Plans Uptown → UW DC and waits for its routes. */
+/** The search screen, where places are chosen on a phone, or null. */
+const searchScreen = () => document.querySelector('section[aria-label="Choose places"]')
+/** Picks a place from the search screen's list (popular places start with their name, then their town). */
+const pickPlace = async (name: string) => {
+  const row = [...searchScreen()!.querySelectorAll<HTMLElement>('button')].find((b) => b.textContent?.startsWith(name))!
+  await act(async () => row.click())
+  await settle()
+}
+/** The trip over the map, with its routes: its Back button. */
+const onRoutes = () => named('Back to search') !== undefined
+/** Walk or Cycle, whichever is chosen over the map. */
+const mode = () =>
+  document.querySelector('[role="radiogroup"][aria-label="Transport mode"] [aria-checked="true"]')?.textContent ?? null
+/** Plans Uptown → UW Davis Centre (a quick pick, then the start from the search screen) and waits for its routes. */
 const planTrip = async () => {
   await click('Uptown')
-  await click('UW DC')
+  await pickPlace('UW Davis Centre')
   await act(async () => new Promise((resolve) => setTimeout(resolve, 450)))
   await settle()
 }
-/** Steps the bottom sheet on, as its handle does with Enter: peek → half → full → peek. */
+/** Steps the details sheet on, as its handle does with Enter: half → full → closed. */
 const stepSheet = async () => {
-  const handle = document.querySelector<HTMLElement>('section[aria-label="Route options"] [role="button"]')!
+  const handle = document.querySelector<HTMLElement>('section[aria-label="Route details"] [role="button"]')!
   await act(async () => handle.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
   await settle()
 }
 
 test('on a phone, Back cancels picking a place on the map before it closes directions', async () => {
   await phonePlanner()
+  // To Uptown: with no location to start from, the search screen asks for the start.
   await click('Uptown')
+  assert.ok(searchScreen())
   assert.equal(depth(), 1)
-  await click('Choose start on the map')
+  await click('Choose on map for the start')
   assert.match(text(), /Tap the map to set the start/)
+  assert.equal(searchScreen(), null, 'the map, to tap')
   assert.equal(depth(), 2)
   await back()
   assert.doesNotMatch(text(), /Tap the map to set/)
-  assert.match(text(), /Walking directions/, 'the trip stays')
+  assert.ok(searchScreen(), 'the trip stays, back in the search screen')
   assert.equal(depth(), 1)
   await back()
-  assert.doesNotMatch(text(), /Walking directions/)
+  assert.equal(searchScreen(), null)
+  assert.ok(named('Search for a destination'), 'the plain map')
   assert.equal(depth(), 0)
   await render(null)
 })
 
-test('on a phone, Back skips route details while a peek sheet hides them', async () => {
+test('on a phone, the search screen over a trip goes back to its routes, and Back closes route details first', async () => {
   await phonePlanner()
   await planTrip()
-  await stepSheet() // half
+  assert.ok(onRoutes())
+  assert.equal(depth(), 1)
+  // Changing the destination: the search screen, on it. Back leaves the trip as it was.
+  await click('Destination: Uptown Waterloo Public Square')
+  assert.ok(searchScreen())
+  assert.equal(depth(), 2)
+  await back()
+  assert.equal(searchScreen(), null)
+  assert.ok(onRoutes())
+  assert.equal(depth(), 1)
+  // A pick that completes the trip goes back to the routes by itself, and gives its entry back.
+  await click('Destination: Uptown Waterloo Public Square')
+  await pickPlace('Kitchener City Hall')
+  assert.equal(searchScreen(), null)
+  assert.ok(named('Destination: Kitchener City Hall'))
+  assert.equal(depth(), 1)
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 450)))
+  await settle()
+
   await click('Details')
   assert.ok(named('Back to route options'), 'the details fill the sheet')
   assert.equal(depth(), 2)
-  await stepSheet() // full → peek: the route summary shows instead
-  assert.equal(named('Back to route options'), undefined)
-  assert.equal(depth(), 1, 'Back would close directions, which is what’s on screen')
-  await stepSheet() // half: the details are back
-  assert.ok(named('Back to route options'))
-  assert.equal(depth(), 2)
   await back()
   assert.equal(named('Back to route options'), undefined)
-  assert.match(text(), /Walking directions/)
+  assert.ok(document.querySelector('[role="radiogroup"][aria-label="Route options"]'), 'the route cards again')
   assert.equal(depth(), 1)
+  // Down past its smaller size, the sheet closes the details too.
+  await click('Details')
+  await stepSheet() // full
+  assert.ok(named('Back to route options'))
+  await stepSheet() // closed
+  assert.equal(named('Back to route options'), undefined)
+  assert.equal(depth(), 1)
+  await back()
+  assert.ok(named('Search for a destination'))
+  assert.equal(depth(), 0)
+  await render(null)
+})
+
+test('on a phone, Walk or Cycle and the departure chosen in the search screen are what the trip opens on', async () => {
+  const { api } = await server.ssrLoadModule('/src/api/client.ts')
+  const saved = api.postCyclingRoute
+  const requests: RouteRequest[] = []
+  const modes = () =>
+    [...searchScreen()!.querySelectorAll('[role="radiogroup"][aria-label="Transport mode"] [role="radio"]')].map(
+      (r) => `${r.textContent}${r.getAttribute('aria-checked') === 'true' ? ' *' : ''}`,
+    )
+  try {
+    dom.window.localStorage.removeItem('safepath.transportMode')
+    await phonePlanner()
+    api.postCyclingRoute = async (request: RouteRequest) => {
+      requests.push(request)
+      return cyclingResponse(request, cyclingFixture())
+    }
+    await click('Search for a destination')
+    assert.deepEqual(modes(), ['Walk *', 'Cycle'])
+    await click('Cycle')
+    assert.deepEqual(modes(), ['Walk', 'Cycle *'])
+    // Leave now opens the departure panel, hung from the whole row of buttons.
+    await click('Leave now')
+    const panel = searchScreen()!.querySelector('[role="dialog"][aria-label="Departure time"]')!
+    assert.ok(panel)
+    assert.ok(
+      panel.parentElement!.parentElement!.querySelector('[aria-label="Transport mode"]'),
+      'in the row with Walk and Cycle',
+    )
+    await click('Leave at…')
+    const leave = searchScreen()!.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!
+    assert.notEqual(leave.textContent, 'Leave now', 'the button shows the time instead')
+    assert.doesNotMatch(leave.textContent!, /^Leave/, 'just the time, so it fits')
+    assert.match(leave.getAttribute('aria-label')!, /\d:\d\d/)
+    // Closed again with the same button.
+    await act(async () => leave.click())
+    await settle()
+    assert.equal(searchScreen()!.querySelector('[role="dialog"][aria-label="Departure time"]'), null)
+    await pickPlace('Uptown Waterloo Public Square')
+    await pickPlace('UW Davis Centre')
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 450)))
+    await settle()
+    assert.ok(onRoutes())
+    assert.equal(mode(), 'Cycle', 'the trip opens on its cycling routes')
+    assert.equal(requests.at(-1)?.mode, 'cycling')
+    assert.ok(requests.at(-1)?.departure_time, 'for the time chosen')
+  } finally {
+    await render(null)
+    api.postCyclingRoute = saved
+    dom.window.localStorage.removeItem('safepath.transportMode')
+  }
+})
+
+test('on a phone, + Stop adds a stop before the destination, and its field takes focus', async () => {
+  await phonePlanner()
+  // To Uptown: the search screen, with the start to choose.
+  await click('Uptown')
+  const values = () => [...searchScreen()!.querySelectorAll('ol > li')].map((li) => li.querySelector('input')?.value ?? '')
+  const field = (name: string) =>
+    document.getElementById([...searchScreen()!.querySelectorAll('label')].find((l) => l.textContent === name)!.htmlFor)
+  assert.deepEqual(values(), ['', 'Uptown Waterloo Public Square'])
+  await click('Add stop')
+  assert.deepEqual(values(), ['', '', 'Uptown Waterloo Public Square'], 'between the start and the destination')
+  assert.ok(document.activeElement === field('Stop 1'), 'the new stop has focus')
+  // A pick fills it, and goes on to the start, still empty.
+  await pickPlace('Wilfrid Laurier University')
+  assert.deepEqual(values(), ['', 'Wilfrid Laurier University', 'Uptown Waterloo Public Square'])
+  assert.ok(document.activeElement === field('Start'))
   await render(null)
 })
 
@@ -553,15 +661,15 @@ test('on a phone, the map’s buttons and notices stay where they can be seen an
     assert.equal(located(), undefined)
 
     await planTrip()
-    assert.ok(named('Show my location'), 'at peek')
-    await stepSheet() // half
-    assert.equal(named('Show my location'), undefined, 'above a taller sheet they would sit under the card')
+    assert.ok(named('Show my location'), 'above the route cards')
+    await click('Details')
+    assert.equal(named('Show my location'), undefined, 'the details sheet covers them')
     await stepSheet() // full
     online = false
     await act(async () => dom.window.dispatchEvent(new dom.window.Event('offline')))
     const offline = [...document.querySelectorAll('[role="status"]')].filter((el) => /You're offline/.test(el.textContent ?? ''))
     assert.equal(offline.length, 1)
-    assert.ok(document.querySelector('section[aria-label="Route options"]')!.contains(offline[0]), 'in the full sheet')
+    assert.ok(document.querySelector('section[aria-label="Route details"]')!.contains(offline[0]), 'in the full sheet')
     online = true
     await act(async () => dom.window.dispatchEvent(new dom.window.Event('online')))
   } finally {
@@ -633,7 +741,7 @@ test('on an iPhone, the invitation to install follows the first route, and comes
     await planTrip()
     assert.equal(inviting(), false, 'not while the routes are up')
     await back()
-    assert.doesNotMatch(text(), /Walking directions/)
+    assert.equal(onRoutes(), false)
     assert.match(invite()?.textContent ?? '', /Install SafePath/, 'back on the map')
     await reopen()
     assert.equal(inviting(), true, 'and on the next visit, with no routes on screen yet')
@@ -835,6 +943,50 @@ test('sheet heights follow the visible part of the window, above the on-screen k
   }
 })
 
+test('under the on-screen keyboard, the page behind the search screen is its colour, and its list ends with room for the keyboard', async () => {
+  Object.defineProperty(dom.window, 'innerHeight', { configurable: true, value: 800 })
+  const viewport = Object.assign(new dom.window.EventTarget(), { height: 800, offsetTop: 0, scale: 1 })
+  Object.defineProperty(dom.window, 'visualViewport', { configurable: true, value: viewport })
+  const resize = (changes: Partial<typeof viewport>) =>
+    act(async () => {
+      Object.assign(viewport, changes)
+      viewport.dispatchEvent(new dom.window.Event('resize'))
+    })
+  try {
+    await phonePlanner()
+    const page = document.querySelector<HTMLElement>('#root > div')!
+    assert.ok(page.classList.contains('bg-bg'))
+    await click('Search for a destination')
+    const screen = searchScreen() as HTMLElement
+    // With the keyboard up, an iPhone shows the page through Safari's see-through bars below the screen: no map there.
+    assert.ok(page.classList.contains('bg-surface') && !page.classList.contains('bg-bg'))
+    assert.ok(page.children[0].classList.contains('invisible'), 'the map is hidden')
+    const list = screen.querySelector<HTMLElement>('.overflow-y-auto')!
+    // jsdom has no layout: the screen runs to the window's bottom edge, as on an iPhone before iOS 26.
+    screen.getBoundingClientRect = () => new dom.window.DOMRect(0, 0, 402, 800)
+    await resize({})
+    assert.equal(list.style.paddingBottom, '')
+    // The keyboard opens: room for what it covers at the end of the list, so its last places can be scrolled into view.
+    await resize({ height: 450 })
+    assert.equal(list.style.paddingBottom, '350px')
+    // iOS 26 ends the screen above the keyboard: nothing covered, no room needed.
+    screen.getBoundingClientRect = () => new dom.window.DOMRect(0, 0, 402, 450)
+    await resize({})
+    assert.equal(list.style.paddingBottom, '')
+    // Zoomed in, with no keyboard: none either.
+    screen.getBoundingClientRect = () => new dom.window.DOMRect(0, 0, 402, 800)
+    await resize({ height: 400, offsetTop: 200, scale: 2 })
+    assert.equal(list.style.paddingBottom, '')
+    // Back on the map, the page is the map's colour again.
+    await click('Back')
+    assert.ok(page.classList.contains('bg-bg'))
+    assert.ok(!page.children[0].classList.contains('invisible'))
+  } finally {
+    await render(null)
+    Reflect.deleteProperty(dom.window, 'visualViewport')
+  }
+})
+
 test('place suggestions open above the on-screen keyboard, and below again once it closes', async () => {
   globals.__phonePlaces = {
     AutocompleteSessionToken: class {},
@@ -967,7 +1119,7 @@ test('Back closes place suggestions first, and a search that failed offline runs
   }
 })
 
-test('unified cycling controls keep settings and departure separate, and reveal Balanced only on request', async () => {
+test('unified cycling controls keep settings and departure separate; Most comfortable is the first card, Balanced the last', async () => {
   const { api } = await server.ssrLoadModule('/src/api/client.ts')
   const savedCycling = api.postCyclingRoute
   const requests: RouteRequest[] = []
@@ -984,37 +1136,36 @@ test('unified cycling controls keep settings and departure separate, and reveal 
       return cyclingResponse(req, cyclingFixture())
     }
     await planTrip()
-    const positions = () => [...document.querySelectorAll<HTMLInputElement>('input[role="combobox"]')].map((e) => e.value)
-    const before = positions()
-    await click('Cycling')
-    assert.match(text(), /Cycling directions/)
-    assert.deepEqual(positions(), before)
+    const places = () =>
+      [...document.querySelectorAll('button[aria-label^="Start:"], button[aria-label^="Destination:"]')].map((b) =>
+        b.getAttribute('aria-label'),
+      )
+    const before = places()
+    await click('Cycle')
+    assert.equal(mode(), 'Cycle')
+    assert.deepEqual(places(), before)
     await waitRoutes()
     assert.equal(requests.at(-1)?.cycling_preferences?.infrastructure_preference, 100)
     assert.equal(requests.at(-1)?.weights, undefined)
-    await stepSheet()
+    // People choose between Fastest and Most comfortable (#31): Balanced is the card after them.
     const options = () => document.querySelector('[role="radiogroup"][aria-label="Route options"]')!
-    assert.equal(options().querySelectorAll('[role="radio"]').length, 2)
-    await click('More options')
-    assert.equal(options().querySelectorAll('[role="radio"]').length, 3)
+    const cards = () =>
+      [...options().querySelectorAll('[role="radio"]')].map(
+        (r) => `${r.getAttribute('aria-label')!.split(',')[0]}${r.getAttribute('aria-checked') === 'true' ? ' *' : ''}`,
+      )
+    // Most comfortable, selected to start with, is the first card.
+    assert.deepEqual(cards(), ['Most comfortable *', 'Fastest', 'Balanced'])
     await act(async () =>
       [...options().querySelectorAll<HTMLButtonElement>('button')]
         .find((e) => e.getAttribute('aria-label')?.startsWith('Balanced,'))!
         .click(),
     )
-    await click('Fewer options')
-    assert.equal(options().querySelectorAll('[role="radio"]').length, 2)
-    await click('More options')
-    await act(async () =>
-      [...options().querySelectorAll<HTMLButtonElement>('button')]
-        .find((e) => e.getAttribute('aria-label')?.startsWith('Balanced,'))!
-        .click(),
-    )
-    await click('Walking')
+    assert.deepEqual(cards(), ['Most comfortable', 'Fastest', 'Balanced *'])
+    await click('Walk')
     await waitRoutes()
-    await click('Cycling')
+    await click('Cycle')
     await waitRoutes()
-    assert.equal(options().querySelectorAll('[role="radio"]').length, 2, 'switching modes collapses Balanced')
+    assert.deepEqual(cards(), ['Most comfortable *', 'Fastest', 'Balanced'], 'switching modes goes back to Most comfortable')
     await click('Preferences')
     assert.ok(document.querySelector('[role="radiogroup"][aria-label="Well-lit streets"]'))
     assert.equal(document.querySelector('h3')?.textContent === 'Departure time', false)
@@ -1044,9 +1195,9 @@ test('unified cycling controls keep settings and departure separate, and reveal 
       assert.equal(requests.at(-1)?.cycling_preferences?.route_directness, 50)
     }
     await act(async () => (infrastructureGroup().querySelectorAll('button')[1] as HTMLButtonElement).click())
-    await click('Walking')
+    await click('Walk')
     assert.ok(document.querySelector('[role="radiogroup"][aria-label="Well-lit streets"]'))
-    await click('Cycling')
+    await click('Cycle')
     assert.equal(infrastructureGroup().querySelector('[aria-checked="true"]')?.textContent, 'A little')
     const lightGroup = () => document.querySelector('[role="radiogroup"][aria-label="Well-lit streets"]')!
     const businessGroup = () => document.querySelector('[role="radiogroup"][aria-label="Open shops & cafés"]')!
@@ -1063,14 +1214,14 @@ test('unified cycling controls keep settings and departure separate, and reveal 
     assert.equal(requests.at(-1)?.cycling_preferences?.infrastructure_preference, 25)
     const departure = requests.at(-1)?.departure_time
     assert.ok(departure)
-    await click('Walking')
+    await click('Walk')
     await waitRoutes()
-    assert.match(text(), /Walking directions/)
+    assert.equal(mode(), 'Walk')
     await click('Preferences')
     assert.ok(document.querySelector('[role="radiogroup"][aria-label="Well-lit streets"]'))
     assert.equal(document.querySelector('[role="radiogroup"][aria-label="Prefer cycling infrastructure"]'), null)
     await click('Done')
-    await click('Cycling')
+    await click('Cycle')
     await waitRoutes()
     assert.equal(requests.at(-1)?.departure_time, departure)
     assert.equal(requests.at(-1)?.cycling_preferences?.infrastructure_preference, 25)
@@ -1102,13 +1253,14 @@ test('late cycling responses cannot replace walking routes after a mode switch',
       new Promise((resolve) => {
         finish = () => resolve(cyclingResponse(request, cyclingFixture()))
       })
-    await click('Cycling')
+    await click('Cycle')
     await waitRoutes()
     assert.ok(finish)
-    await click('Walking')
+    await click('Walk')
     await waitRoutes()
     await act(async () => finish!())
-    assert.match(text(), /Walking directions/)
+    assert.equal(mode(), 'Walk')
+    assert.ok(document.querySelector('[role="radiogroup"][aria-label="Route options"]'), 'the walking routes stay')
     assert.doesNotMatch(text(), /Cycling comparison/)
   } finally {
     await render(null)
@@ -1154,11 +1306,9 @@ test('cycling cards and Details stay compact on phone and desktop without hiding
           onSelect() {},
           onDetails() {},
           updating: false,
-          showMore: false,
-          onShowMore() {},
         }),
       )
-      assert.equal(document.querySelectorAll('[role="radio"]').length, 2)
+      assert.equal(document.querySelectorAll('[role="radio"]').length, 3, 'Balanced too, last')
       assert.match(text(), /Check the start of your cycling route/)
       assert.equal(text().match(/Check the start of your cycling route/g)?.length, 1)
       assert.doesNotMatch(
@@ -1190,5 +1340,141 @@ test('cycling cards and Details stay compact on phone and desktop without hiding
   } finally {
     await render(null)
     Object.defineProperty(dom.window, 'innerWidth', { configurable: true, value: originalWidth })
+  }
+})
+
+test('on a phone, "Your location" for a place gives way to another choice, and a failed one keeps the editor open', async () => {
+  // Fixes answered by hand, so each can come late.
+  const asked: { found: (pos: unknown) => void; failed: (err: unknown) => void }[] = []
+  Object.defineProperty(dom.window.navigator, 'geolocation', {
+    configurable: true,
+    value: {
+      getCurrentPosition: (found: (pos: unknown) => void, failed: (err: unknown) => void) => asked.push({ found, failed }),
+    },
+  })
+  const fix = { coords: { latitude: 43.47, longitude: -80.54, accuracy: 10 } }
+  const denied = { code: 1, PERMISSION_DENIED: 1 }
+  const destination = () =>
+    [...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label')?.startsWith('Destination: '))!
+  const yourLocation = () =>
+    [...searchScreen()!.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.startsWith('Your location'))!
+  try {
+    await phonePlanner()
+    await planTrip()
+    assert.equal(destination().getAttribute('aria-label'), 'Destination: Uptown Waterloo Public Square')
+
+    // Another place chosen while your location is on its way: the late fix doesn't replace it.
+    await act(async () => destination().click())
+    await settle()
+    await act(async () => yourLocation().click())
+    await settle()
+    assert.equal(asked.length, 1)
+    await pickPlace('Wilfrid Laurier University')
+    assert.ok(onRoutes())
+    await act(async () => asked[0].found(fix))
+    await settle()
+    assert.equal(destination().getAttribute('aria-label'), 'Destination: Wilfrid Laurier University')
+    assert.ok(onRoutes())
+
+    // Location off: the search screen stays, saying why, and the destination is as it was.
+    await act(async () => destination().click())
+    await settle()
+    await act(async () => yourLocation().click())
+    await settle()
+    await act(async () => asked[1].failed(denied))
+    await settle()
+    assert.ok(searchScreen(), 'still choosing')
+    assert.match(text(), /Location is off for SafePath\. Turn it on in your settings, or search for a place\./)
+    await click('Back')
+    assert.equal(destination().getAttribute('aria-label'), 'Destination: Wilfrid Laurier University')
+
+    // Found: it fills the destination, and the routes come back.
+    await act(async () => destination().click())
+    await settle()
+    await act(async () => yourLocation().click())
+    await settle()
+    await act(async () => asked[2].found(fix))
+    await settle()
+    assert.ok(onRoutes())
+    assert.equal(destination().getAttribute('aria-label'), 'Destination: Your location')
+  } finally {
+    await render(null)
+    Reflect.deleteProperty(dom.window.navigator, 'geolocation')
+  }
+})
+
+test('on a phone, Buddy Matching opens from the routes, under Preferences, with the trip’s places', async () => {
+  const { buddyGateway } = await server.ssrLoadModule('/src/buddy/client.ts')
+  const gateway = { ...buddyGateway }
+  buddyGateway.profiles = async () => ({ profiles: [] })
+  try {
+    await phonePlanner()
+    await planTrip()
+    await click('Buddy Matching')
+    const panel = document.querySelector('[role="dialog"][aria-label="Buddy Matching"]')!
+    assert.ok(panel)
+    assert.deepEqual(
+      [...panel.querySelectorAll('input')].slice(0, 2).map((i) => i.value),
+      ['UW Davis Centre', 'Uptown Waterloo Public Square'],
+    )
+    await click('Close Buddy Matching')
+    assert.ok(onRoutes(), 'the trip is still there')
+  } finally {
+    Object.assign(buddyGateway, gateway)
+    await render(null)
+  }
+})
+
+test('on a phone, only the latest "Your location" for a place can fill it: an earlier one answering late is dropped', async () => {
+  const asked: { found: (pos: unknown) => void }[] = []
+  Object.defineProperty(dom.window.navigator, 'geolocation', {
+    configurable: true,
+    value: { getCurrentPosition: (found: (pos: unknown) => void) => asked.push({ found }) },
+  })
+  const at = (latitude: number, longitude: number) => ({ coords: { latitude, longitude, accuracy: 10 } })
+  const destination = () =>
+    [...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label')?.startsWith('Destination: '))!
+  const yourLocation = () =>
+    [...searchScreen()!.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.startsWith('Your location'))!
+  const locateDestination = async () => {
+    await act(async () => destination().click())
+    await settle()
+    await act(async () => yourLocation().click())
+    await settle()
+  }
+  try {
+    await phonePlanner()
+    const { api } = await server.ssrLoadModule('/src/api/client.ts')
+    const sent: RouteRequest[] = []
+    const route = api.postRoute
+    api.postRoute = async (request: RouteRequest, ...rest: unknown[]) => {
+      sent.push(request)
+      return route(request, ...rest)
+    }
+    await planTrip()
+    // Your location, then another destination before it comes, then Your location again.
+    await locateDestination()
+    await pickPlace('Wilfrid Laurier University')
+    await locateDestination()
+    assert.equal(asked.length, 2)
+
+    // The first answers late: dropped, and the editor stays open for the second.
+    await act(async () => asked[0].found(at(43.41, -80.41)))
+    await settle()
+    assert.ok(searchScreen(), 'still waiting for the latest one')
+    assert.equal(destination(), undefined)
+
+    // The second fills the destination.
+    await act(async () => asked[1].found(at(43.47, -80.54)))
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 450)))
+    await settle()
+    assert.ok(onRoutes())
+    assert.equal(destination().getAttribute('aria-label'), 'Destination: Your location')
+    assert.deepEqual(sent.at(-1)!.destination, { lat: 43.47, lng: -80.54 })
+    assert.ok(!sent.some((r) => r.destination.lat === 43.41), 'the earlier fix was never routed to')
+    api.postRoute = route
+  } finally {
+    await render(null)
+    Reflect.deleteProperty(dom.window.navigator, 'geolocation')
   }
 })

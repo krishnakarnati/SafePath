@@ -23,9 +23,10 @@ dom.window.HTMLDialogElement.prototype.close = function () {
   this.open = false
 }
 dom.window.Element.prototype.setPointerCapture = function () {}
-// A phone.
+// A computer: on a phone, places are picked in the search screen, and the directions card with its quick picks is the
+// computer's.
 dom.window.matchMedia = ((query: string) => ({
-  matches: false,
+  matches: query === '(min-width: 768px)',
   media: query,
   addEventListener() {},
   removeEventListener() {},
@@ -115,7 +116,7 @@ const press = (el: HTMLElement, x: number, y: number) => {
   mouse(el, 'click', x, y)
 }
 
-/** The planner on a phone, with made-up settings and routes. */
+/** The planner on a computer, with made-up settings and routes. */
 async function planner() {
   const { api } = await server.ssrLoadModule('/src/api/client.ts')
   const { mockConfig } = await server.ssrLoadModule('/src/mocks/data.ts')
@@ -264,7 +265,7 @@ test("a double tap's second tap does nothing where the first one's changes moved
     const start = input('Start')
     const layers = named('Layers')!
     const satellite = named('Satellite')!
-    // jsdom has no layout: both sit a row lower while the quick picks show above them.
+    // jsdom has no layout: say both sit a row lower while the quick picks show above them, as the routes under the card do.
     layers.getBoundingClientRect = () => new dom.window.DOMRect(319, picks() ? 336 : 284, 44, 44)
     satellite.getBoundingClientRect = () => new dom.window.DOMRect(259, picks() ? 388 : 336, 104, 44)
     // The start is still empty, so the row stays when a double tap on Satellite takes focus from it: both taps count.

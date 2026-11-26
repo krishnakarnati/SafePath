@@ -5,6 +5,11 @@ export function addStop(stops: TripStop[], id: string): TripStop[] {
   return stops.length < MAX_TRIP_STOPS ? [...stops, { id, place: null }] : stops
 }
 
+/** Phone search screen: a new empty stop on the way, just before the destination. */
+export function insertStop(stops: TripStop[], id: string): TripStop[] {
+  return stops.length < MAX_TRIP_STOPS ? [...stops.slice(0, -1), { id, place: null }, stops[stops.length - 1]] : stops
+}
+
 export function removeStop(stops: TripStop[], id: string): TripStop[] {
   return stops.length > 2 && stops[0].id !== id ? stops.filter((s) => s.id !== id) : stops
 }

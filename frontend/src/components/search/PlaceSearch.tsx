@@ -170,11 +170,14 @@ export function PlaceSearch({
     if (!floating) return
     setPortalTarget(inputRef.current?.closest('dialog') ?? null)
     const position = () => {
-      const rect = inputRef.current?.getBoundingClientRect()
+      // The phone's search screen marks its fields (data-place-field): under the field, across the whole screen. Else
+      // under the box, at least 280px wide.
+      const field = inputRef.current?.closest('[data-place-field]')
+      const rect = (field ?? inputRef.current)?.getBoundingClientRect()
       if (!rect) return
       // Room is measured in the visible part of the window, so the list stays above an on-screen keyboard.
       const view = visibleViewport()
-      const width = Math.min(Math.max(rect.width, 280), window.innerWidth - 16)
+      const width = field ? window.innerWidth - 16 : Math.min(Math.max(rect.width, 280), window.innerWidth - 16)
       const below = view.top + view.height - rect.bottom - 12
       const above = below < 180 && rect.top - view.top > below
       const maxHeight = Math.max(80, Math.min(320, above ? rect.top - view.top - 12 : below))

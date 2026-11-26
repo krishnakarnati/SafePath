@@ -9,6 +9,7 @@ import {
 } from '../lib/cyclingPreferences'
 import type { Layer } from '@deck.gl/core'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { api } from '../api/client'
 import { BuddyPanel } from './buddy/BuddyPanel'
 import type {
@@ -46,7 +47,7 @@ import { storedAvoidPlaces, storeAvoidPlaces, type AvoidPlace } from '../lib/avo
 import { storedWeights, storeWeights } from '../lib/preferences'
 import { supabase } from '../lib/supabase'
 import { uuid } from '../lib/session'
-import { addStop, moveStop, quickPickTarget, removeStop, routeTripKey, selectedPlaces } from '../lib/tripStops'
+import { addStop, insertStop, moveStop, quickPickTarget, removeStop, routeTripKey, selectedPlaces } from '../lib/tripStops'
 import { groupOf, groupRoutes, type RouteGroup } from '../lib/routeGroups'
 import { formatClock, formatDistance } from '../lib/time'
 import { AskDialog } from './ask/AskDialog'
@@ -56,10 +57,12 @@ import { DirectionsFields, type Field } from './directions/DirectionsFields'
 import { DisclaimerLine } from './directions/DisclaimerLine'
 import { AvoidPlacesDialog } from './directions/AvoidPlacesDialog'
 import { PreferencesDialog } from './directions/PreferencesDialog'
+import { RouteCards } from './directions/RouteCards'
 import { RouteDetailsView } from './directions/RouteDetailsView'
-import { RouteList, RouteSummary } from './directions/RouteList'
+import { RouteList } from './directions/RouteList'
 import { TripChanges } from './directions/TripChanges'
-import { TripOptions, DepartureOptions } from './directions/TripOptions'
+import { RouteTripOptions, TripOptions, DepartureOptions } from './directions/TripOptions'
+import { TripSummary } from './directions/TripSummary'
 import { RateRouteDialog } from './feedback/RateRouteDialog'
 import { ReportSegmentDialog } from './feedback/ReportSegmentDialog'
 import { BottomSheet } from './layout/BottomSheet'
@@ -90,13 +93,13 @@ import { DeleteAccountDialog } from './menu/DeleteAccountDialog'
 import { InstallInvite } from './menu/InstallInvite'
 import { QuickPicks } from './search/QuickPicks'
 import { SearchPill } from './search/SearchPill'
-import { btnPrimary, btnSecondary, btnText } from './ui/buttons'
+import { SearchScreen } from './search/SearchScreen'
+import { btnPrimary, btnSecondary, btnText, mapButton } from './ui/buttons'
 import { Icon } from './ui/Icon'
 
 const FALLBACK_CENTER: LatLng = { lat: 43.4643, lng: -80.5204 }
 const NO_BUSINESSES: Business[] = []
 const NO_AREAS: LatLng[] = []
-const NO_KINDS: RouteKind[] = []
 const PANEL_W = 400
 const PANEL_GAP = 16
 // Desktop: the side panels (directions, and Buddy Matching's md:bottom) stop this far above the map's bottom edge, which
@@ -111,22 +114,22 @@ function defaultWeights(cfg: ConfigResponse | null): Weights | null {
   return Object.fromEntries(cfg.factors.map((f) => [f.key, f.default_weight])) as Weights
 }
 
-const ALL_MAP_BUTTONS = { zoom: true, satellite: true, location: true, sideBySide: false }
+const ALL_MAP_BUTTONS = { zoom: true, location: true }
+// Phone: the route cards end this far above where Google's logo and links sit (index.css .map-under-home-indicator,
+// --google-row-bottom): the logo's 26px and 4px between.
+const CARDS_OVER_GOOGLE_ROW = 30
 
 /**
- * Phone: which map buttons fit between the column under the card (account, Layers, then Satellite: 44px each, 8px apart,
- * starting 8px below the card) and the stack 24px above the map's bottom edge (my location, then zoom: 145px, or 44px
- * without zoom), with 8px between them. The least needed go first: zoom (pinch and double-tap still zoom), then Satellite
- * (Layers gets its switch), then my location. Last, when account and Layers, one above the other, would end less than 8px
- * above the map's edge (the peek sheet's top), Layers moves to the left of the account button, in one row.
+ * Phone, on the plain map: which map buttons fit between Layers (44px, 8px below the card; Satellite is a switch in it,
+ * and the account button is in the search pill) and the stack 24px above the map's bottom edge (my location, then zoom:
+ * 145px, or 44px without zoom), with 8px between them. The least needed go first: zoom (pinch and double-tap still
+ * zoom), then my location. With the routes, the buttons have places of their own (see the route view).
  */
 function phoneMapButtons(cardBottom: number, mapBottom: number): typeof ALL_MAP_BUTTONS {
-  // Room for the stack under a column of `rows` buttons.
-  const room = (rows: number) => mapBottom - 24 - (cardBottom + rows * 52 + 8)
+  const room = mapBottom - 24 - (cardBottom + 52 + 8)
   // Nothing measured yet (no layout), so nothing to run into.
-  if (!mapBottom || room(3) >= 145) return ALL_MAP_BUTTONS
-  if (room(3) >= 44) return { zoom: false, satellite: true, location: true, sideBySide: false }
-  return { zoom: false, satellite: false, location: room(2) >= 44, sideBySide: cardBottom + 2 * 52 + 8 > mapBottom }
+  if (!mapBottom || room >= 145) return ALL_MAP_BUTTONS
+  return { zoom: false, location: room >= 44 }
 }
 
 /**
@@ -260,6 +263,16 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const [directionsOpen, setDirectionsOpen] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [focusStart, setFocusStart] = useState(false)
+  // Phone: the search screen, open on purpose (it also shows while a place is still missing), and the field that a
+  // pick from its list fills (none: the first empty one).
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchField, setSearchField] = useState<string | null>(null)
+  // The start is on its way: SafePath is checking whether it may use your location, then finding you.
+  const [originPending, setOriginPending] = useState(false)
+  // "Your location" was picked in the search screen; it closes once the position is in, as for any other pick.
+  const [locateFromSearch, setLocateFromSearch] = useState(false)
+  // Phone: height of the route cards along the map's bottom (with the disclaimer under them).
+  const [cardsPx, setCardsPx] = useState(0)
   // Comfort preferences live on this device, and in the account when signed in.
   const [weightsOverride, setWeightsState] = useState<Weights | null>(storedWeights)
   const setWeights = useCallback((next: Weights | null) => {
@@ -292,8 +305,6 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const [departure, setDeparture] = useState<Departure>({ mode: 'now' })
   // The most comfortable route is selected by default; fastest/balanced are options.
   const [selectedKind, setSelectedKind] = useState<RouteKind>('comfort')
-  // Balanced sits under "More options" (issue #31); closed for each new trip.
-  const [moreOpen, setMoreOpen] = useState(false)
   const [pickMode, setPickMode] = useState<Field | null>(null)
   const [locating, setLocating] = useState(false)
   const [locateError, setLocateError] = useState<string | null>(null)
@@ -329,6 +340,9 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   }, [])
   const [lightingRequested, setLightingRequested] = useState(false)
   const [mapZoom, setMapZoom] = useState(15)
+  // In quarter levels: a pinch changes the zoom on every frame, and redrawing this whole page and its map layers that
+  // often makes it stutter on a phone. Rounded down, so whole levels (where layers change look) are still exact.
+  const onZoomChange = useCallback((zoom: number) => setMapZoom(Math.floor(zoom * 4) / 4), [])
   const [business, setBusiness] = useState<Business | null>(null)
   const [segment, setSegment] = useState<Segment | null>(null)
   const [rateOpen, setRateOpen] = useState(false)
@@ -345,7 +359,6 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   // The route to show once a reroute from here changes the start.
   const [nextKind, setNextKind] = useState<RouteKind | null>(null)
   const [sheetSnap, setSheetSnap] = useState<Snap>('peek')
-  const [sheetPx, setSheetPx] = useState(0)
   const setAvoidPlaces = useCallback(
     (next: AvoidPlace[]) => {
       setAvoidPlacesState(next)
@@ -365,7 +378,6 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     setPrevTripKey(tripKey)
     setSelectedKind(nextKind ?? askedKind ?? 'comfort')
     setNextKind(null)
-    setMoreOpen(false)
     setDetailsOpen(false)
     setBusiness(null)
     setSegment(null)
@@ -444,14 +456,6 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const groups = useMemo(() => (routeData ? groupRoutes(routeData.routes, routeData.is_night) : []), [routeData])
   const selectedGroup: RouteGroup | null = groupOf(groups, selectedKind) ?? groups[0] ?? null
   const selectedRoute = selectedGroup?.route ?? null
-  // A selected Balanced route keeps "More options" open, so the selection never disappears.
-  const showMore = moreOpen || Boolean(selectedGroup?.secondary)
-  // Routes not offered in the list aren't drawn on the map either (left out, or under closed "More options").
-  const hiddenKinds = useMemo(() => {
-    const listed = groups.filter((g) => showMore || !g.secondary).flatMap((g) => g.kinds)
-    const hidden = (routeData?.routes ?? []).map((r) => r.kind).filter((k) => !listed.includes(k))
-    return hidden.length ? hidden : NO_KINDS
-  }, [groups, showMore, routeData])
 
   // --- Layers ---
   const lighting = useFetch(lightingRequested ? 'lighting' : null, (signal) => api.getLightingLayer({ signal }))
@@ -466,33 +470,64 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   }, [])
 
   // --- Places & location ---
-  const locateAsOrigin = useCallback(() => {
+  // The fields "Your location" is on its way for, each with its latest lookup. Only that lookup may fill the field: an
+  // earlier one answering late is dropped, and so is the latest once something else is chosen for the field.
+  const locatingFor = useRef(new Map<Field, number>())
+  const lastLookup = useRef(0)
+  const setField = useCallback((field: Field, value: PlaceValue | null) => {
+    if (locatingFor.current.delete(field)) setLocating(locatingFor.current.size > 0)
+    setStops((prev) => prev.map((s) => (s.id === field ? { ...s, place: value } : s)))
+    setPanTarget(value ? { key: uuid(), position: value.position } : null)
+    setPickMode(null)
+  }, [])
+
+  /** Fills `field` (`start`: the trip's start) with where you are, unless something else is chosen for it first. */
+  const locateInto = useCallback((field: Field, start: boolean) => {
     setFocusStop(null)
+    const lookup = ++lastLookup.current
+    locatingFor.current.set(field, lookup)
     setLocating(true)
     setLocateError(null)
     void getPosition().then(
       (p) => {
-        setLocating(false)
         setUserPosition(p)
-        setOrigin({ position: p, label: 'Your location', source: 'gps' })
+        if (locatingFor.current.get(field) !== lookup) return
+        locatingFor.current.delete(field)
+        setLocating(locatingFor.current.size > 0)
+        // Not setField: a place being picked on the map meanwhile stays in pick mode.
+        setStops((prev) =>
+          prev.map((s) => (s.id === field ? { ...s, place: { position: p, label: 'Your location', source: 'gps' } } : s)),
+        )
+        setPanTarget({ key: uuid(), position: p })
         setFocusStart(false)
         setFocusStop(null)
       },
       (err: LocationError) => {
-        setLocating(false)
-        setFocusStart(true)
+        if (locatingFor.current.get(field) !== lookup) return
+        locatingFor.current.delete(field)
+        setLocating(locatingFor.current.size > 0)
+        // Nothing was chosen, so the search screen stays open, with the reason.
+        setLocateFromSearch(false)
+        if (start) setFocusStart(true)
         setLocateError(
           err.denied
-            ? 'Location is off for SafePath. Turn it on in your settings, or type a start address.'
+            ? `Location is off for SafePath. Turn it on in your settings, or ${start ? 'type a start address' : 'search for a place'}.`
             : "Couldn't get your location.",
         )
       },
     )
-  }, [setOrigin])
+  }, [])
+  const startId = stops[0].id
+  const locateAsOrigin = useCallback(() => locateInto(startId, true), [locateInto, startId])
 
   /** Start defaults to "Your location" when permission is already granted; otherwise ask for a start. */
   const ensureOrigin = useCallback(() => {
-    void permissionState().then((state) => (state === 'granted' ? locateAsOrigin() : setFocusStart(true)))
+    setOriginPending(true)
+    void permissionState().then((state) => {
+      setOriginPending(false)
+      if (state === 'granted') locateAsOrigin()
+      else setFocusStart(true)
+    })
   }, [locateAsOrigin])
 
   const openDirectionsTo = useCallback(
@@ -500,16 +535,73 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       setDestination(dest)
       setDirectionsOpen(true)
       setSheetSnap('peek')
+      setSearchOpen(false)
+      setSearchField(null)
       if (!origin) ensureOrigin()
     },
     [origin, ensureOrigin, setDestination],
   )
 
-  const setField = useCallback((field: Field, value: PlaceValue | null) => {
-    setStops((prev) => prev.map((s) => (s.id === field ? { ...s, place: value } : s)))
-    setPanTarget(value ? { key: uuid(), position: value.position } : null)
-    setPickMode(null)
-  }, [])
+  // --- Phone: the search screen ---
+  const tripComplete = stops.every((s) => s.place)
+  // A pick from the search screen's list fills the field last focused, else the first one still empty.
+  const activeField = stops.find((s) => s.id === searchField)?.id ?? stops.find((s) => !s.place)?.id ?? stops[stops.length - 1].id
+  // It shows while choosing places on purpose, and whenever one is missing, except while your location is on its way
+  // for the start (the routes follow it) and while a place is being picked on the map.
+  const showSearch =
+    !desktop && directionsOpen && pickMode === null && (searchOpen || (!tripComplete && !locating && !originPending))
+  // Phone: the map with the trip and its routes.
+  const routeView = !desktop && directionsOpen && !showSearch
+
+  /** Opens the search screen on `field`, or on the destination. At once, so the field's focus is part of the tap and an
+   *  iPhone opens its keyboard. */
+  const openSearch = (field: Field | null) => {
+    flushSync(() => {
+      if (!directionsOpen) {
+        setDirectionsOpen(true)
+        if (!origin) ensureOrigin()
+      }
+      setSearchOpen(true)
+      setSearchField(field ?? stops[stops.length - 1].id)
+      setDetailsOpen(false)
+      setPickMode(null)
+      setBusiness(null)
+    })
+  }
+  /** After a pick in the search screen: the next place still to choose, or the routes once every place is in. */
+  const finishPick = useCallback(
+    (next: TripStop[]) => {
+      const empty = next.filter((s) => !s.place)
+      // Your location is still coming for the start: the routes follow it.
+      const startComing = empty.length === 1 && empty[0].id === next[0].id && (locating || originPending)
+      if (empty.length === 0 || startComing) {
+        setSearchOpen(false)
+        setSearchField(null)
+      } else setSearchField(empty[0].id)
+    },
+    [locating, originPending],
+  )
+  const pickInSearch = (field: Field, place: PlaceValue) => {
+    setField(field, place)
+    finishPick(stops.map((s) => (s.id === field ? { ...s, place } : s)))
+  }
+  const locateInSearch = () => {
+    setLocateFromSearch(true)
+    locateInto(activeField, activeField === startId)
+  }
+  // "Your location" is in (or another place was chosen while it was on its way): carry on as after any other pick. When
+  // it couldn't be found, the search screen stays open with the reason.
+  if (locateFromSearch && !locating) {
+    setLocateFromSearch(false)
+    finishPick(stops)
+  }
+  /** Back from the search screen: to the routes when every place is in, else out of directions. */
+  const closeSearch = () => {
+    if (tripComplete) {
+      setSearchOpen(false)
+      setSearchField(null)
+    } else back()
+  }
 
   // What a quick pick in directions fills: the focused field, else the first empty stop, else the one a focused chip just
   // filled.
@@ -537,6 +629,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     setAskNotice(unfilledNotice(next.missing, next.unclear))
     setDirectionsOpen(true)
     setSheetSnap('peek')
+    setSearchOpen(false)
+    setSearchField(null)
     setPanTarget(null)
     setPickMode(null)
     setFocusStop(null)
@@ -602,6 +696,12 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     setTripAvoid({ key: '', areas: [] })
     setReportFallback(null)
     setDirectionsOpen(false)
+    setSearchOpen(false)
+    setSearchField(null)
+    setLocateFromSearch(false)
+    // Your location still on its way is for the trip being closed.
+    locatingFor.current.clear()
+    setLocating(false)
     setTripChanges({})
     setAskedKind(null)
     setAskNotice(null)
@@ -622,20 +722,25 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
 
   // Back closes whatever opened last; on the plain map it leaves SafePath as usual.
   useBackClose(directionsOpen, back)
-  // A peek sheet shows the route summary instead of the details, so Back doesn't stop at them there.
-  useBackClose(detailsOpen && (desktop || sheetSnap !== 'peek'), () => setDetailsOpen(false))
+  // Phone: the search screen over a trip that has all its places goes back to its routes. While a place is missing, it's
+  // where directions start, so Back leaves directions.
+  useBackClose(showSearch && tripComplete, closeSearch)
+  useBackClose(detailsOpen, () => setDetailsOpen(false))
   useBackClose(pickMode !== null, () => setPickMode(null))
   useBackClose(business !== null, () => setBusiness(null))
 
   const handleMapClick = useCallback(
     (p: LatLng) => {
       const pin: PlaceValue = { position: p, label: `Dropped pin ${formatLatLng(p)}`, source: 'map' }
-      if (pickMode) setField(pickMode, pin)
-      else if (!directionsOpen) openDirectionsTo(pin)
+      if (pickMode) {
+        setField(pickMode, pin)
+        // Phone: back to the search screen for the next place, or on to the routes.
+        if (!desktop) finishPick(stops.map((s) => (s.id === pickMode ? { ...s, place: pin } : s)))
+      } else if (!directionsOpen) openDirectionsTo(pin)
       else if (stops.some((s) => !s.place)) setField(stops.find((s) => !s.place)!.id, pin)
       else setBusiness(null)
     },
-    [pickMode, directionsOpen, stops, setField, openDirectionsTo],
+    [pickMode, desktop, directionsOpen, stops, setField, finishPick, openDirectionsTo],
   )
 
   const onSelectRoute = useCallback((kind: RouteKind) => setSelectedKind(kind), [])
@@ -684,7 +789,6 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         ...plannerRouteLayers({
           routes: routeData.routes,
           selected: selectedPrimary,
-          hidden: hiddenKinds,
           theme: resolvedTheme,
           satellite: mapType === 'satellite',
           onSelectRoute,
@@ -720,7 +824,6 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     routeData,
     mode,
     selectedPrimary,
-    hiddenKinds,
     resolvedTheme,
     mapType,
     onSelectRoute,
@@ -734,25 +837,63 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
 
   // --- Camera ---
   const bounds = cfg?.bounds
+  // Phone: the map shows the route of the card you're on.
+  const focusedRoute = desktop ? null : selectedRoute
   const fitPoints = useMemo<LngLat[]>(() => {
-    if (routeData) return routeData.routes.flatMap((r) => r.geometry)
+    if (routeData) return focusedRoute ? focusedRoute.geometry : routeData.routes.flatMap((r) => r.geometry)
     if (bounds)
       return [
         [bounds.west, bounds.south],
         [bounds.east, bounds.north],
       ]
     return []
-  }, [routeData, bounds])
-  // Fit the route when there is one; otherwise show the whole service area until a place is chosen.
+  }, [routeData, focusedRoute, bounds])
+  // Fit the route when there is one; otherwise show the whole service area until a place is chosen. A phone fits again
+  // for another card, and for the details sheet.
   const fitKey = routeData
-    ? JSON.stringify([routeData.snapped.origin, ...(routeData.snapped.waypoints ?? []), routeData.snapped.destination])
+    ? JSON.stringify([
+        routeData.snapped.origin,
+        ...(routeData.snapped.waypoints ?? []),
+        routeData.snapped.destination,
+        ...(desktop ? [] : [selectedPrimary, detailsOpen]),
+      ])
     : bounds && stops.every((s) => !s.place)
       ? 'service-area'
       : null
   const panTo = routeData ? null : panTarget
+  // Phone, with the routes: their cards sit just above Google's logo and links, which stay along the bottom as on the
+  // plain map. The cards' top, above the map view's bottom (give or take the home indicator), is what the camera and the
+  // controls keep clear of. The details sheet's height for the camera is where it settles, known as it opens.
+  const cardsShown = routeView && !detailsOpen && pickMode === null
+  const detailsSettledPx = snapHeight(sheetSnap === 'peek' ? 'half' : sheetSnap, vh)
+  const cardsTop = cardsPx + CARDS_OVER_GOOGLE_ROW
+  // A CSS bottom in the map's view, `gap` px above the cards: the view ends above the home indicator, the cards don't.
+  const aboveCards = (gap: number) => `calc(${cardsTop + gap}px - var(--google-row-drop, 0px))`
+  const cardsBlock = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const element = cardsBlock.current
+    if (!element) return
+    const measure = () => setCardsPx(element.getBoundingClientRect().height)
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    measure()
+    return () => observer.disconnect()
+  }, [cardsShown])
   const fitPadding: google.maps.Padding = desktop
     ? { top: 48, bottom: 48, left: directionsOpen ? PANEL_W + PANEL_GAP * 3 : 48, right: 80 }
-    : { top: phoneCardBottom + 12, bottom: 24, left: 24, right: 64 }
+    : {
+        top: phoneCardBottom + 12,
+        // Above the cards, my location and Report too (Layers sits higher on the right), unless that leaves the route too
+        // little room (a small phone); above the details sheet, nothing.
+        bottom:
+          routeView && detailsOpen
+            ? detailsSettledPx + 16
+            : cardsShown
+              ? cardsTop + (vh - phoneCardBottom - cardsTop > 300 ? 76 : 16)
+              : 24,
+        left: 24,
+        right: 64,
+      }
 
   const attribution = useMemo(() => [...(cfg?.attribution ?? []), ...(routeData?.attribution ?? [])], [cfg, routeData])
   const night = routeData?.sun
@@ -773,6 +914,54 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     />
   )
 
+  const addTripStop = () => {
+    if (stops.length >= MAX_TRIP_STOPS) return
+    const id = uuid()
+    setStops((prev) => addStop(prev, id))
+    setPanTarget(null)
+    setFocusStop(id)
+    setPickMode(null)
+  }
+  /** Phone search screen: a new stop just before the destination, its field focused at once (an iPhone's keyboard
+   *  opens with it, as part of the tap). */
+  const insertTripStop = () => {
+    if (stops.length >= MAX_TRIP_STOPS) return
+    const id = uuid()
+    flushSync(() => {
+      setStops((prev) => insertStop(prev, id))
+      setPanTarget(null)
+      setSearchField(id)
+      setPickMode(null)
+    })
+  }
+  const removeTripStop = (id: string) => {
+    setStops((prev) => removeStop(prev, id))
+    setPanTarget(null)
+    setPickMode(null)
+    setFocusStop(null)
+  }
+  const reorderTrip = (from: string, to: string) => {
+    setStops((prev) => moveStop(prev, from, to))
+    setPanTarget(null)
+  }
+  const swapTrip = () => {
+    setStops((prev) => [...prev].reverse())
+    setPanTarget(null)
+    setPickMode(null)
+  }
+  const changeMode = (next: TransportMode) => {
+    setMode(next)
+    storeTransportMode(next)
+    setDetailsOpen(false)
+    setBusiness(null)
+    setSegment(null)
+    setRateOpen(false)
+    if (selectedKind === 'balanced') setSelectedKind('comfort')
+    setPanTarget(null)
+  }
+  const modePreferencesChanged =
+    mode === 'walking' ? preferencesChanged : JSON.stringify(cyclingPreferences) !== JSON.stringify(CYCLING_DEFAULTS)
+
   const fields = (
     <DirectionsFields
       mode={mode}
@@ -780,30 +969,11 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       focusStop={focusStop}
       onFocusStop={setFocusStop}
       onBlurStop={(id) => afterPress(() => setFocusStop((active) => (active === id ? null : active)))}
-      onAdd={() => {
-        if (stops.length >= MAX_TRIP_STOPS) return
-        const id = uuid()
-        setStops((prev) => addStop(prev, id))
-        setPanTarget(null)
-        setFocusStop(id)
-        setPickMode(null)
-      }}
-      onRemove={(id) => {
-        setStops((prev) => removeStop(prev, id))
-        setPanTarget(null)
-        setPickMode(null)
-        setFocusStop(null)
-      }}
-      onReorder={(from, to) => {
-        setStops((prev) => moveStop(prev, from, to))
-        setPanTarget(null)
-      }}
+      onAdd={addTripStop}
+      onRemove={removeTripStop}
+      onReorder={reorderTrip}
       onChange={setField}
-      onSwap={() => {
-        setStops((prev) => [...prev].reverse())
-        setPanTarget(null)
-        setPickMode(null)
-      }}
+      onSwap={swapTrip}
       onBack={back}
       pickMode={pickMode}
       onPickMode={setPickMode}
@@ -839,21 +1009,10 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const tripOptions = (
     <TripOptions
       mode={mode}
-      onMode={(next) => {
-        setMode(next)
-        storeTransportMode(next)
-        setDetailsOpen(false)
-        setBusiness(null)
-        setSegment(null)
-        setRateOpen(false)
-        setMoreOpen(false)
-        if (selectedKind === 'balanced') setSelectedKind('comfort')
-        setPanTarget(null)
-      }}
+      onMode={changeMode}
       onPreferences={() => setPrefsOpen(true)}
-      preferencesChanged={
-        mode === 'walking' ? preferencesChanged : JSON.stringify(cyclingPreferences) !== JSON.stringify(CYCLING_DEFAULTS)
-      }
+      preferencesChanged={modePreferencesChanged}
+      departure={<DepartureOptions departure={departure} onDeparture={setDeparture} night={night} look="bar" />}
     />
   )
   const tripChangeChips = (
@@ -885,7 +1044,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const fastestOnly = Boolean(selectedGroup && selectedGroup.kinds.every((k) => k === 'fastest'))
   const rerouteAround = () => {
     setTripAvoid({ key: avoidKey, areas: [...tripAvoidAreas, ...freshAreas].slice(-maxAreas) })
-    // Fastest never changes, so switch to the other main option (Balanced stays under More options).
+    // Fastest never changes, so switch to the other main option.
     if (selectedGroup?.kinds.includes('fastest')) setSelectedKind('comfort')
   }
   const canReport = mode === 'walking' && directionsOpen && Boolean(routeData)
@@ -900,7 +1059,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         : 'There’s no reasonable way around it on this walk. This route spends the least time there.'}
     </p>
   ) : null
-  // Phone peek: one row, so the route summary stays in view (the full line is in the route's reason).
+  // Phone: one row on the selected route's card (the full line is in the route's reason).
   const reportedNotice = selectedRoute?.reported_areas?.length ? (
     <div role="status" className="flex items-center gap-2 text-sm text-fg">
       <Icon name="alert" size={16} className="shrink-0 text-muted" />
@@ -925,24 +1084,36 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       Only the fastest route is available. {routeData.unavailable_routes[0].reason}
     </p>
   ) : null
-  let routeBody: ReactNode
+  const loadingRoutes = (
+    <div className="space-y-3 py-3" aria-busy="true" aria-label="Loading routes">
+      {[0, 1, 2].map((i) => (
+        <div key={i} className="h-14 animate-pulse rounded-xl bg-surface-2" />
+      ))}
+    </div>
+  )
+  // What shows instead of the routes: why there are none (yet).
+  let routeStatus: ReactNode = null
   if (config.error) {
-    routeBody = <ErrorBox title="Couldn't load SafePath settings." message={config.error.message} onRetry={config.reload} />
+    routeStatus = <ErrorBox title="Couldn't load SafePath settings." message={config.error.message} onRetry={config.reload} />
   } else if (!routeRequest) {
-    routeBody = (
-      <p className="py-4 text-[15px] text-muted">
-        {!origin ? `Choose a start to see ${mode} routes.` : `Choose all stops to see ${mode} routes.`}
-        {mapsAvailable && ' You can also tap the map.'}
-      </p>
-    )
+    routeStatus =
+      // Phone: the start is your location, on its way.
+      !desktop && (locating || originPending) ? (
+        loadingRoutes
+      ) : (
+        <p className="py-4 text-[15px] text-muted">
+          {!origin ? `Choose a start to see ${mode} routes.` : `Choose all stops to see ${mode} routes.`}
+          {mapsAvailable && ' You can also tap the map.'}
+        </p>
+      )
   } else if (mode === 'cycling' && routes.error?.message.includes('Cycling is initializing')) {
-    routeBody = (
+    routeStatus = (
       <p role="status" aria-busy="true" className="py-4 text-[15px] text-muted">
         Preparing cycling routes… Walking remains available while cycling loads.
       </p>
     )
   } else if (routes.error && !routesPending) {
-    routeBody = (
+    routeStatus = (
       <ErrorBox
         title="Couldn't get routes."
         message={
@@ -952,14 +1123,15 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       />
     )
   } else if (!routeData || !selectedGroup) {
-    routeBody = (
-      <div className="space-y-3 py-3" aria-busy="true" aria-label="Loading routes">
-        {[0, 1, 2].map((i) => (
-          <div key={i} className="h-14 animate-pulse rounded-xl bg-surface-2" />
-        ))}
-      </div>
-    )
-  } else if (detailsOpen) {
+    routeStatus = loadingRoutes
+  }
+  const openDetails = () => {
+    setDetailsOpen(true)
+    // Phone: the route stays in view above the sheet.
+    if (!desktop) setSheetSnap('half')
+  }
+  let routeBody: ReactNode = routeStatus
+  if (!routeStatus && routeData && selectedGroup && detailsOpen) {
     routeBody = (
       <RouteDetailsView
         group={selectedGroup}
@@ -976,7 +1148,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         stopLabels={stops.map((s) => s.place?.label ?? '')}
       />
     )
-  } else {
+  } else if (!routeStatus && routeData && selectedGroup) {
     routeBody = (
       <>
         {avoidanceNotice}
@@ -984,16 +1156,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           groups={groups}
           selected={selectedGroup}
           onSelect={(g) => setSelectedKind(g.primary)}
-          showMore={showMore}
-          onShowMore={(open) => {
-            setMoreOpen(open)
-            if (!open && mode === 'cycling' && selectedGroup?.secondary) setSelectedKind('comfort')
-          }}
           selectedExtra={mode === 'walking' ? reportedAction : null}
-          onDetails={() => {
-            setDetailsOpen(true)
-            if (!desktop) setSheetSnap('full')
-          }}
+          onDetails={openDetails}
           updating={routesPending}
         />
         <DisclaimerLine />
@@ -1001,42 +1165,25 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     )
   }
 
-  const peek =
-    routeData && selectedGroup && !routes.error ? (
-      <>
-        {avoidanceNotice}
-        {reportedNotice}
-        <RouteSummary group={selectedGroup} onExpand={() => setSheetSnap('half')} />
-      </>
-    ) : (
-      <>
-        {askNoticeLine}
-        {routeBody}
-      </>
-    )
-
   // --- Map & overlays ---
-  const sheetVisible = !desktop && directionsOpen
-  const peekPx = snapHeight('peek', vh)
-  // The map's view ends at the phone sheet's peek, or with no sheet above the home indicator (iPhone and iPad), so the
-  // controls anchored to the view's bottom edge stay clear of it. With no sheet the map itself runs on under the home
-  // indicator (MapView underHomeIndicator), so no strip of page shows below it; with the sheet up it ends at the peek,
-  // and Google's logo and links sit right above the sheet.
-  const mapBottomInset = sheetVisible ? peekPx : 'env(safe-area-inset-bottom)'
-  // Phone: things anchored to the map's bottom edge float above the sheet when it's taller than peek.
-  const aboveSheet = sheetVisible ? Math.max(0, sheetPx - peekPx) : 0
+  // The map's view ends above the home indicator (iPhone and iPad), so the controls anchored to the view's bottom edge
+  // stay clear of it, and the map itself runs on under it (MapView underHomeIndicator), so no strip of page shows below
+  // it. Google's logo and links stay along the bottom; a phone's route cards and the controls go above them.
+  const mapBottomInset = 'env(safe-area-inset-bottom)'
   const leftInset = desktop && directionsOpen ? PANEL_W + PANEL_GAP * 2 : PANEL_GAP
-  // A full sheet covers the notices over the map, so the offline one shows in the sheet instead.
-  const offlineInSheet = sheetVisible && sheetSnap === 'full'
-  // From where the card and the map end, which no button moves, so it can't flip back and forth. The map ends at the
-  // sheet's peek whatever the sheet's height, so dragging the sheet doesn't change it either.
+  // A full details sheet covers the notices over the map, so the offline one shows in the sheet instead.
+  const detailsSheet = routeView && detailsOpen
+  const offlineInSheet = detailsSheet && sheetSnap === 'full'
+  // Phone, on the plain map: from where the card and the map end, which no button moves, so it can't flip back and
+  // forth. With the routes, Layers and my location go above the cards, and there is no account button.
   const mapButtons = desktop ? ALL_MAP_BUTTONS : phoneMapButtons(phoneCardBottom, phoneMapBottom)
 
+  const pickIndex = stops.findIndex((s) => s.id === pickMode)
   const pickNotice = pickMode && (
     <MapNotice>
       <Icon name="pin" size={16} />
       Tap the map to set{' '}
-      {stops.findIndex((s) => s.id === pickMode) === 0 ? 'the start' : `stop ${stops.findIndex((s) => s.id === pickMode)}`}
+      {pickIndex === 0 ? 'the start' : !desktop && pickIndex === stops.length - 1 ? 'the destination' : `stop ${pickIndex}`}
       <button type="button" className="ml-1 min-h-11 px-1 font-semibold text-accent-strong" onClick={() => setPickMode(null)}>
         Cancel
       </button>
@@ -1082,16 +1229,18 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       onChange={changeLayers}
       heatmap={heatmap}
       onHeatmapChange={changeHeatmap}
-      // With no room for the Satellite button, its switch is in here instead.
+      // On a phone, Satellite is a switch in here; a computer has a button of its own for it.
       mapType={mapType}
-      onMapTypeChange={mapButtons.satellite ? undefined : changeMapType}
-      placement={desktop ? 'top-start' : 'bottom-end'}
+      onMapTypeChange={desktop ? undefined : changeMapType}
+      placement={desktop ? 'top-start' : routeView ? 'top-end' : 'bottom-end'}
       loading={{ lighting: lighting.loading, businesses: businessesLayerData.loading, help: helpLayerData.loading }}
+      compact={!desktop}
     />
   )
 
   const mapTypeToggle = <MapTypeToggle value={mapType} onChange={changeMapType} />
-  const accountMenu = (
+  // A floating button of its own; or, in the phone's search pill, part of the pill.
+  const accountMenu = (inBar = false) => (
     <AccountMenu
       account={account}
       syncStatus={syncStatus}
@@ -1099,17 +1248,19 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       onBuddy={() => setBuddyOpen(true)}
       onHome={askEnabled ? () => setHomeOpen(true) : undefined}
       homeSet={home !== null}
+      inBar={inBar}
     />
   )
 
   const mapOverlays = (
     <>
-      {/* Bottom-left: Report (phone, on a route), layers (desktop), key chips and attribution. Hidden behind a full phone sheet. */}
+      {/* Bottom-left: Report (phone, on a route), layers (desktop), key chips and attribution. On a phone, above the
+          route cards, and hidden behind the details sheet. */}
       <div
         className={`pointer-events-none absolute flex max-w-[calc(100%-5rem)] flex-col items-start gap-2 transition-[left,bottom] duration-200 ${
-          sheetVisible && sheetSnap === 'full' ? 'hidden' : ''
+          detailsSheet ? 'hidden' : ''
         }`}
-        style={{ left: desktop ? PANEL_GAP : 8, bottom: 6 + aboveSheet }}
+        style={{ left: desktop ? PANEL_GAP : 8, bottom: cardsShown ? aboveCards(6) : 6 }}
       >
         {/* Phone: the right-hand column is crowded, so Report sits here, above the key chips, and moves with them. */}
         {!desktop && canReport && <ReportButton onClick={startReportHere} busy={reportLocating} />}
@@ -1123,38 +1274,51 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
             businesses={layersVis.businesses}
             help={layersVis.help}
             theme={overlayTheme}
+            collapsible={!desktop}
           />
         </div>
         {/* Desktop: beside Google's logo in the corner. Phone: just above it and lined up with it, wherever index.css
             moves it (.map-under-home-indicator); the margin also keeps the key chips clear of it once the credit has
-            folded away. */}
+            folded away. With the route cards between them, no margin. */}
         <div
           style={{
             paddingLeft: desktop
               ? 'calc(70px + var(--google-row-side, 0px))'
               : 'max(0px, calc(var(--google-row-side, 0px) - 8px))',
-            marginBottom: desktop ? 0 : 'calc(22px - var(--google-row-drop, 0px))',
+            marginBottom: desktop || cardsShown ? 0 : 'calc(22px - var(--google-row-drop, 0px))',
           }}
         >
           {(desktop || creditShown) && <Attribution items={attribution} />}
         </div>
       </div>
-      {/* Bottom-right: my location + zoom. Hidden above a half or full phone sheet, where they'd end up under the card, on
-          a phone with no room for them under the buttons below the card, and on desktop under an open Buddy Matching. */}
-      {mapButtons.location && !(sheetVisible && sheetSnap !== 'peek') && !(desktop && buddyOpen) && (
-        <div
-          className="pointer-events-none absolute right-3 transition-[bottom] duration-200 md:right-4"
-          style={{ bottom: (desktop ? 28 : 24) + aboveSheet }}
-        >
-          <MapControls
-            onLocated={setUserPosition}
-            onError={setMapLocateError}
-            showZoom={mapButtons.zoom}
-            onReport={desktop && canReport ? startReportHere : undefined}
-            reporting={reportLocating}
-          />
-        </div>
-      )}
+      {/* Bottom-right: my location + zoom. Hidden on a phone with no room for them under the buttons below the card, and on
+          desktop under an open Buddy Matching. Phone, with the routes: Layers and my location above the cards (pinch and
+          double-tap zoom), hidden behind the details sheet. */}
+      {routeView
+        ? !detailsSheet && (
+            <div
+              className="pointer-events-none absolute right-3 flex flex-col items-end gap-3 transition-[bottom] duration-200"
+              style={{ bottom: cardsShown ? aboveCards(24) : 24 }}
+            >
+              {layersMenu}
+              <MapControls onLocated={setUserPosition} onError={setMapLocateError} showZoom={false} />
+            </div>
+          )
+        : mapButtons.location &&
+          !(desktop && buddyOpen) && (
+            <div
+              className="pointer-events-none absolute right-3 transition-[bottom] duration-200 md:right-4"
+              style={{ bottom: desktop ? 28 : 24 }}
+            >
+              <MapControls
+                onLocated={setUserPosition}
+                onError={setMapLocateError}
+                showZoom={mapButtons.zoom}
+                onReport={desktop && canReport ? startReportHere : undefined}
+                reporting={reportLocating}
+              />
+            </div>
+          )}
       {desktop && (offlineNotice || mapLocateNotice || pickNotice || reportNotice || lightingNotice || helpNotice) && (
         <div
           className="pointer-events-none absolute top-[calc(1rem+env(safe-area-inset-top))] flex flex-col items-center gap-2"
@@ -1208,9 +1372,9 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       fitPoints={fitPoints}
       fitPadding={fitPadding}
       panTo={panTo}
-      onZoomChange={setMapZoom}
+      onZoomChange={onZoomChange}
       userPosition={userPosition}
-      underHomeIndicator={!sheetVisible}
+      underHomeIndicator
       keyboardShortcuts={desktop}
     >
       {mapOverlays}
@@ -1241,6 +1405,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           onClose={() => {
             setBuddyOpen(false)
           }}
+          overTrip={routeView}
         />
       )}
       <AvoidPlacesDialog
@@ -1306,7 +1471,6 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           mode={mode}
           cyclingPreferences={cyclingPreferences}
           onCyclingChange={changeCyclingPreferences}
-          departureControls={<DepartureOptions departure={departure} onDeparture={setDeparture} night={night} />}
           open={prefsOpen}
           onClose={() => setPrefsOpen(false)}
           factors={cfg.factors}
@@ -1424,7 +1588,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           className="pointer-events-none absolute flex h-12 items-center"
           style={{ right: PANEL_GAP, top: belowTopInset(PANEL_GAP) }}
         >
-          {accountMenu}
+          {accountMenu()}
         </div>
         {dialogs}
       </div>
@@ -1432,43 +1596,72 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   }
 
   return (
-    <div className="relative h-dvh w-full overflow-hidden bg-bg">
-      <div ref={phoneMap} className="absolute inset-x-0 top-0" style={{ bottom: mapBottomInset }}>
+    // Under the search screen the page takes its colour and the map is hidden: with the keyboard up, an iPhone shows the
+    // page through Safari's see-through bars below the screen, which iOS 26 ends above the keyboard.
+    <div className={`relative h-dvh w-full overflow-hidden ${showSearch ? 'bg-surface' : 'bg-bg'}`}>
+      {/* Under the search screen, the map and what's over it can't be reached (inert), as if they weren't there. */}
+      <div
+        ref={phoneMap}
+        className={`absolute inset-x-0 top-0 ${showSearch ? 'invisible' : ''}`}
+        style={{ bottom: mapBottomInset }}
+        inert={showSearch}
+      >
         {map}
       </div>
-      {/* Top: search pill (idle) or the From/To card (directions). No z-index: the sheet comes later, so it still covers
-          this, and an open menu's panel and cover (z-40) can show above the sheet and the business panel. */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 space-y-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
+      {/* Top: search pill (idle), or the trip with Walk / Cycle (directions). No z-index: the sheet and the search screen
+          come later, so they still cover this, and an open menu's panel and cover (z-40) can show above the sheet and the
+          business panel. */}
+      <div
+        className="pointer-events-none absolute inset-x-0 top-0 space-y-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))]"
+        inert={showSearch}
+      >
         <div ref={phoneCard} className="space-y-2">
-          {!directionsOpen ? (
+          {routeView ? (
             <>
-              <SearchPill
-                value={destination}
-                onChange={(v) => v && openDirectionsTo(v)}
-                biasCenter={cfg?.center ?? FALLBACK_CENTER}
-                bounds={bounds ?? null}
-                menu={menu}
-                onAsk={openAsk}
+              {/* With the routes, no account button: the map gets the room (it's in the search pill on the plain map). */}
+              <TripSummary
+                stops={stops}
+                onBack={back}
+                onSwap={swapTrip}
+                onEdit={openSearch}
+                footer={
+                  <RouteTripOptions
+                    mode={mode}
+                    onMode={changeMode}
+                    onPreferences={() => setPrefsOpen(true)}
+                    preferencesChanged={modePreferencesChanged}
+                    departure={<DepartureOptions departure={departure} onDeparture={setDeparture} night={night} look="bar" />}
+                  />
+                }
               />
-              <QuickPicks onPick={pickPreset} />
+              {mode === 'walking' && Object.keys(tripChanges).length > 0 && (
+                <PanelCard className="px-3 pb-2">{tripChangeChips}</PanelCard>
+              )}
+              {askNotice && <PanelCard className="px-4 pb-3">{askNoticeLine}</PanelCard>}
             </>
           ) : (
-            <PanelCard className="px-1.5 py-2">
-              {fields}
-              {missingPicks}
-              <div className="px-1.5">
-                {tripOptions}
-                {mode === 'walking' && tripChangeChips}
-              </div>
-            </PanelCard>
+            // Under the search screen, nothing: its fields are the trip's.
+            !directionsOpen && (
+              <>
+                <SearchPill
+                  value={destination}
+                  onChange={(v) => v && openDirectionsTo(v)}
+                  biasCenter={cfg?.center ?? FALLBACK_CENTER}
+                  bounds={bounds ?? null}
+                  menu={menu}
+                  onAsk={openAsk}
+                  onOpen={() => openSearch(null)}
+                  account={accountMenu(true)}
+                />
+                <QuickPicks onPick={pickPreset} />
+              </>
+            )
           )}
           {/* Mounted with directions open too, to see the first routes arrive; it shows only without them. */}
           <InstallInvite planned={groups.length > 0} hidden={directionsOpen} />
         </div>
         <div className="flex items-start justify-between gap-2">
-          {/* Side by side, the notices are 52px narrower and can wrap to three lines: tighter lines keep them above the
-              sheet. */}
-          <div className={`flex min-w-0 flex-col items-start gap-2 ${mapButtons.sideBySide ? 'leading-tight' : ''}`}>
+          <div className="flex min-w-0 flex-col items-start gap-2">
             {!offlineInSheet && offlineNotice}
             {mapLocateNotice}
             {pickNotice}
@@ -1476,19 +1669,20 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
             {lightingNotice}
             {helpNotice}
           </div>
-          {/* Side by side, the menus' panels are placed against the row instead of their own buttons, so they open from its
-              right end as they would from the column, and Layers' fits a 320px screen too. */}
-          <div
-            className={
-              mapButtons.sideBySide
-                ? 'relative flex flex-row-reverse items-start gap-2 [&>div]:static'
-                : 'flex flex-col items-end gap-2'
-            }
-          >
-            {accountMenu}
-            {mapsAvailable && layersMenu}
-            {mapsAvailable && mapButtons.satellite && mapTypeToggle}
-          </div>
+          {!directionsOpen && mapsAvailable && <div className="flex flex-col items-end gap-2">{layersMenu}</div>}
+          {/* With the routes there's no account menu, so Buddy Matching has a button of its own, under Preferences (lined
+              up with it), and it starts from this trip's places. */}
+          {routeView && (
+            <button
+              type="button"
+              className={`${mapButton} mr-2.5 shrink-0`}
+              onClick={() => setBuddyOpen(true)}
+              aria-label="Buddy Matching"
+              title="Buddy Matching"
+            >
+              <Icon name="users" size={20} />
+            </button>
+          )}
         </div>
         {!directionsOpen && config.error && (
           <PanelCard className="pointer-events-auto p-4">
@@ -1496,14 +1690,83 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           </PanelCard>
         )}
       </div>
-      {sheetVisible && (
-        <BottomSheet snap={sheetSnap} onSnapChange={setSheetSnap} peek={peek} onHeightChange={setSheetPx} label="Route options">
+      {/* Bottom, with the routes: one card per route over the map, or what's keeping them, just above Google's logo and
+          links, which stay along the bottom (index.css .map-under-home-indicator). The disclaimer is in each route's
+          Details. */}
+      {cardsShown && (
+        <div
+          ref={cardsBlock}
+          className="pointer-events-none absolute inset-x-0"
+          style={{ bottom: `calc(min(14px, env(safe-area-inset-bottom)) + ${CARDS_OVER_GOOGLE_ROW}px)` }}
+        >
+          {routeStatus ? (
+            <div className="pointer-events-auto mx-3 rounded-2xl bg-surface px-4 text-fg shadow-float">{routeStatus}</div>
+          ) : (
+            routeData &&
+            selectedGroup && (
+              <>
+                {avoidanceNotice && (
+                  <div className="pointer-events-auto mx-3 mb-2 rounded-2xl bg-surface px-4 shadow-float">{avoidanceNotice}</div>
+                )}
+                <RouteCards
+                  groups={groups}
+                  selected={selectedGroup}
+                  onSelect={(g) => setSelectedKind(g.primary)}
+                  onDetails={openDetails}
+                  updating={routesPending}
+                  selectedExtra={mode === 'walking' ? reportedNotice : null}
+                />
+              </>
+            )
+          )}
+        </div>
+      )}
+      {detailsSheet && (
+        <BottomSheet
+          snap={sheetSnap === 'peek' ? 'half' : sheetSnap}
+          // Down past half closes the details: the route cards are the sheet's smaller size.
+          onSnapChange={(s) => (s === 'peek' ? setDetailsOpen(false) : setSheetSnap(s))}
+          peek={null}
+          label="Route details"
+        >
           {offlineInSheet && offlineNotice && <div className="pb-2">{offlineNotice}</div>}
-          <div className="border-t border-line">
-            {askNoticeLine}
-            {routeBody}
-          </div>
+          {routeBody}
         </BottomSheet>
+      )}
+      {showSearch && (
+        <SearchScreen
+          stops={stops}
+          active={activeField}
+          onActive={setSearchField}
+          onChange={(id, place) => (place ? pickInSearch(id, place) : setField(id, null))}
+          onPreset={(p) => pickInSearch(activeField, presetPlace(p))}
+          onLocate={locateInSearch}
+          locating={locating}
+          locateError={locateError}
+          onPickOnMap={() => setPickMode(activeField)}
+          onAdd={insertTripStop}
+          onRemove={removeTripStop}
+          onReorder={reorderTrip}
+          onSwap={swapTrip}
+          onBack={closeSearch}
+          onPreferences={() => setPrefsOpen(true)}
+          preferencesChanged={modePreferencesChanged}
+          mode={mode}
+          onMode={changeMode}
+          departure={departure}
+          onDeparture={setDeparture}
+          night={night}
+          biasCenter={cfg?.center ?? FALLBACK_CENTER}
+          bounds={bounds ?? null}
+          notice={
+            (offlineNotice || askNotice) && (
+              <div className="space-y-2 px-4 pt-3">
+                {offlineNotice}
+                {askNoticeLine}
+              </div>
+            )
+          }
+        />
       )}
       {business && (
         <div className="pointer-events-none fixed inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-30 flex justify-center">

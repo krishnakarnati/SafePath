@@ -21,8 +21,8 @@ Defaults are Some / A lot / Some / Some / Some / A little. Old numeric settings 
 (ties choose the lower value). Detour willingness stays internal at 50. Reset affects only
 the active mode's preferences. Switching modes preserves locations and settings.
 
-Cycling shows Fastest and Most comfortable first; More options reveals Balanced,
-and Fewer options hides it. Identical alternatives respect the backend's aliases.
+Routes show Most comfortable and Fastest first, then Balanced when it's a path of its own.
+Identical alternatives respect the backend's aliases.
 The existing map uses actual cycling geometry and segment comfort scores; Details
 shows cycling metrics, time-aware lighting evidence, expected open-business proximity
 and uncertainty. Main cycling cards use one concise comparison; full reasons stay in Details.
@@ -131,14 +131,14 @@ src/
   api/client.ts       fetch wrapper, error handling, mock switch
   mocks/              fixtures + mock implementations of every endpoint
   components/
-    PlannerPage.tsx   main screen: state, data fetching, layout (floating panel / bottom sheet)
-    search/           search pill, Places autocomplete, quick picks
-    directions/       From/To fields, time + preferences row, route list, details, preferences
+    PlannerPage.tsx   main screen: state, data fetching, layout (floating panel / phone search screen and route cards)
+    search/           search pill, phone search screen, Places autocomplete, quick picks
+    directions/       From/To fields, trip summary, Walk/Cycle + preferences row, route list and cards, details, preferences
     map/              MapView, DeckOverlay (GoogleMapsOverlay), layer builders, controls, layers menu
     business/         business row and details panel (Places API (New))
     feedback/         rate-route and report-segment dialogs
     menu/             ⋯ menu, About dialog and install steps
-    layout/           bottom sheet, panel card, logo
+    layout/           bottom sheet (phone route details), panel card, logo
     ui/               dialog (bottom sheet on phones), popover, icons, button styles
   study/StudyPage.tsx user-study mode
   hooks/, lib/        fetching, debouncing, theme, time zone, route grouping, opening hours, colours

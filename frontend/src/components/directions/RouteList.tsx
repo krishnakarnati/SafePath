@@ -12,32 +12,17 @@ interface RouteListProps {
   onSelect: (g: RouteGroup) => void
   onDetails: () => void
   updating: boolean
-  /** Whether secondary options (Balanced) are listed. */
-  showMore: boolean
-  onShowMore: (open: boolean) => void
   /** Shown under the selected route's reason (e.g. "Reroute around it"). */
   selectedExtra?: ReactNode
 }
 
 /**
  * Route options: one row per distinct path; the selected one expands. Fastest and Most comfortable
- * are always listed; Balanced only after "More options" (issue #31).
+ * first, then Balanced when it's a path of its own (issue #31).
  */
-export function RouteList({
-  groups,
-  selected,
-  onSelect,
-  onDetails,
-  updating,
-  showMore,
-  onShowMore,
-  selectedExtra,
-}: RouteListProps) {
-  const extra = groups.filter((g) => g.secondary)
-  // Extras go last, so the two main options always sit together.
-  const shown = [...groups.filter((g) => !g.secondary), ...(showMore ? extra : [])]
-  // A selected secondary route can't be hidden, so there's nothing to collapse.
-  const canCollapse = !selected?.secondary || selected.route.mode === 'cycling'
+export function RouteList({ groups, selected, onSelect, onDetails, updating, selectedExtra }: RouteListProps) {
+  // Balanced goes last, so the two main options always sit together.
+  const shown = [...groups.filter((g) => !g.secondary), ...groups.filter((g) => g.secondary)]
   return (
     <>
       <div
@@ -106,44 +91,6 @@ export function RouteList({
           )
         })}
       </div>
-      {extra.length > 0 && (showMore ? canCollapse : true) && (
-        <button type="button" className={`${btnText} -ml-3 mt-1`} aria-expanded={showMore} onClick={() => onShowMore(!showMore)}>
-          {showMore ? 'Fewer options' : 'More options'}
-          <Icon name={showMore ? 'chevronUp' : 'chevronDown'} size={16} />
-        </button>
-      )}
     </>
-  )
-}
-
-/** Compact summary of the selected route for the phone sheet's peek state. */
-export function RouteSummary({ group, onExpand }: { group: RouteGroup; onExpand: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onExpand}
-      // As on the route rows: the focus outline inside, in the 4px the button reaches past its text (it's the top of the
-      // phone sheet's list).
-      className="-mx-1 flex w-[calc(100%+0.5rem)] items-start gap-3 px-1 py-2 text-left focus-visible:-outline-offset-2"
-      aria-label={`${group.name}, ${formatDuration(group.route.duration_s)}. Show route options`}
-    >
-      <span className="min-w-0 flex-1">
-        <span className="flex flex-wrap items-center gap-x-2">
-          <span className="text-[15px] font-semibold text-fg">{group.name}</span>
-          {group.kinds.includes('fastest') && (
-            <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[12px] font-medium text-muted">Normal route</span>
-          )}
-        </span>
-        {group.highlight && <span className="mt-0.5 block text-[14px] text-muted">{group.highlight}</span>}
-        {group.route.mode === 'cycling' && <CyclingNotices route={group.route} />}
-        <span className="mt-1 block text-[13px] text-accent-strong">Swipe up for route options</span>
-      </span>
-      <span className="shrink-0 text-right">
-        <span className="block text-xl leading-tight font-bold text-fg tabular-nums">
-          {formatDuration(group.route.duration_s)}
-        </span>
-        <span className="block text-[14px] text-muted tabular-nums">{formatDistance(group.route.distance_m)}</span>
-      </span>
-    </button>
   )
 }
