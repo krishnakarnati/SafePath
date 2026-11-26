@@ -21,7 +21,6 @@ interface TripOptionsProps {
   mode: TransportMode
   onMode: (mode: TransportMode) => void
   onPreferences: () => void
-  onAsk?: () => void
   preferencesChanged: boolean
 }
 
@@ -49,7 +48,6 @@ export function TripOptions({
   mode,
   onMode,
   onPreferences,
-  onAsk,
   preferencesChanged,
   departure,
 }: TripOptionsProps & { departure: ReactNode }) {
@@ -71,7 +69,6 @@ export function TripOptions({
       </div>
       {departure}
       <PreferencesButton onClick={onPreferences} changed={preferencesChanged} />
-      {onAsk && <VoiceButton onClick={onAsk} />}
     </div>
   )
 }
@@ -84,7 +81,6 @@ export function RouteTripOptions({
   mode,
   onMode,
   onPreferences,
-  onAsk,
   preferencesChanged,
   departure,
 }: TripOptionsProps & { departure: ReactNode }) {
@@ -108,22 +104,7 @@ export function RouteTripOptions({
       </div>
       {departure}
       <PreferencesButton onClick={onPreferences} changed={preferencesChanged} />
-      {onAsk && <VoiceButton onClick={onAsk} />}
     </div>
-  )
-}
-
-function VoiceButton({ onClick }: { onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-accent-strong transition-colors duration-150 hover:bg-surface-2"
-      onClick={onClick}
-      aria-label="Control SafePath by voice"
-      title="Control SafePath by voice"
-    >
-      <Icon name="mic" size={20} />
-    </button>
   )
 }
 

@@ -368,6 +368,16 @@ test('voice direction, mode and swap commands request a missing start; clear doe
     'after reversing, an existing destination is already the start',
   )
   assert.equal(askUiEffects(answer({ trip_action: 'clear' }), options).needsOrigin, false)
+  assert.equal(
+    askUiEffects(answer({ panel: 'preferences', mode: 'cycling' }), options).needsOrigin,
+    false,
+    'showing cycling preferences changes the selected mode without opening directions or looking up a start',
+  )
+  assert.equal(
+    askUiEffects(answer({ mode: 'walking' }), { ...options, startAvailable: true }).needsOrigin,
+    false,
+    'a trip start already supplied by the request is retained when the mode changes',
+  )
 })
 
 test('saved preferences open their panel only when the command is not also planning a trip', () => {
@@ -375,6 +385,14 @@ test('saved preferences open their panel only when the command is not also plann
   const options = { routeAvailable: false, startAvailable: true, destinationAvailable: false }
   assert.equal(askUiEffects(saved, { ...options, hasTripRequest: false }).opensPreferences, true)
   assert.equal(askUiEffects(saved, { ...options, hasTripRequest: true }).opensPreferences, false)
+  assert.equal(
+    askUiEffects(answer({ preference_scope: 'saved', weight_adjustments: { lighting: 'increase' } }), {
+      ...options,
+      hasTripRequest: false,
+    }).opensPreferences,
+    true,
+    'a saved relative walking preference opens Preferences too',
+  )
   const tripCycling = answer({ intent: 'walk', cycling_preferences: { traffic_avoidance: 100 } })
   assert.equal(
     askUiEffects(tripCycling, { ...options, hasTripRequest: true }).saveCyclingPreferences,

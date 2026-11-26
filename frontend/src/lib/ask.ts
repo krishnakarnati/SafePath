@@ -193,14 +193,18 @@ export function askUiEffects(
   },
 ) {
   const wantsDirections =
-    answer.panel === 'directions' || answer.panel === 'route_details' || answer.mode !== null || answer.trip_action === 'swap'
+    answer.panel === 'directions' ||
+    answer.panel === 'route_details' ||
+    (answer.mode !== null && !answer.panel) ||
+    answer.trip_action === 'swap'
   const startAfterAction = answer.trip_action === 'swap' ? options.destinationAvailable : options.startAvailable
   const hasCyclingChanges =
     Object.keys(answer.cycling_preferences ?? {}).length > 0 || Object.keys(answer.cycling_adjustments ?? {}).length > 0
   const opensPreferences =
     !options.hasTripRequest &&
     (answer.panel === 'preferences' ||
-      (answer.preference_scope === 'saved' && Object.keys(answer.weights ?? {}).length > 0) ||
+      (answer.preference_scope === 'saved' &&
+        (Object.keys(answer.weights ?? {}).length > 0 || Object.keys(answer.weight_adjustments ?? {}).length > 0)) ||
       hasCyclingChanges)
   return {
     opensPreferences,

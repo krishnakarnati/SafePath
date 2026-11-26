@@ -639,7 +639,11 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     const uiEffects = askUiEffects(answer, {
       hasTripRequest: hasTripAction,
       routeAvailable: Boolean(routeData && selectedGroup),
-      startAvailable: Boolean(origin),
+      startAvailable: next
+        ? Boolean(next.stops[0].place)
+        : answer.trip_action === 'swap'
+          ? Boolean(destination)
+          : Boolean(origin),
       destinationAvailable: Boolean(destination),
     })
     const walkingBase =
@@ -687,6 +691,10 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       swapTrip()
       setDirectionsOpen(true)
       setSheetSnap('peek')
+      if (answer.departure) setDeparture(answer.departure)
+      if (Object.keys(walkingUpdates).length && answer.preference_scope === 'trip') {
+        setTripChanges((prev) => ({ ...prev, ...walkingUpdates }))
+      }
     } else if (answer.trip_action === 'clear') {
       const firstId = stops[0].id
       const lastId = stops[stops.length - 1].id
@@ -1128,6 +1136,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       onReorder={reorderTrip}
       onChange={setField}
       onSwap={swapTrip}
+      onAsk={openAsk}
       onBack={back}
       pickMode={pickMode}
       onPickMode={setPickMode}
@@ -1165,7 +1174,6 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       mode={mode}
       onMode={changeMode}
       onPreferences={() => setPrefsOpen(true)}
-      onAsk={openAsk}
       preferencesChanged={modePreferencesChanged}
       departure={<DepartureOptions departure={departure} onDeparture={setDeparture} night={night} look="bar" />}
     />
@@ -1628,7 +1636,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       {cfg && weights && (
         <PreferencesDialog
           mode={mode}
-          cyclingPreferences={cyclingPreferencesForTrip}
+          cyclingPreferences={cyclingPreferences}
           onCyclingChange={changeCyclingPreferences}
           open={prefsOpen}
           onClose={() => setPrefsOpen(false)}
@@ -1782,12 +1790,12 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
                 stops={stops}
                 onBack={back}
                 onSwap={swapTrip}
+                onAsk={openAsk}
                 onEdit={openSearch}
                 footer={
                   <RouteTripOptions
                     mode={mode}
                     onMode={changeMode}
-                    onAsk={openAsk}
                     onPreferences={() => setPrefsOpen(true)}
                     preferencesChanged={modePreferencesChanged}
                     departure={<DepartureOptions departure={departure} onDeparture={setDeparture} night={night} look="bar" />}

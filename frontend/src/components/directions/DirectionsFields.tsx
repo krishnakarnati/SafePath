@@ -21,6 +21,7 @@ interface DirectionsFieldsProps {
   pickMode: Field | null
   onPickMode: (f: Field | null) => void
   onLocate: () => void
+  onAsk?: () => void
   locating: boolean
   locateError: string | null
   focusStart: boolean
@@ -60,6 +61,17 @@ export function DirectionsFields(props: DirectionsFieldsProps) {
         <button type="button" className={iconButton} onClick={props.onSwap} aria-label="Reverse trip" title="Reverse trip">
           <Icon name="swap" size={20} />
         </button>
+        {props.onAsk && (
+          <button
+            type="button"
+            className={iconButton}
+            onClick={props.onAsk}
+            aria-label="Control SafePath by voice"
+            title="Control SafePath by voice"
+          >
+            <Icon name="mic" size={20} />
+          </button>
+        )}
         {props.menu}
       </div>
       {/* Room on every side for the rows' focus rings, which the scroller clips, also when focus scrolls a row into
