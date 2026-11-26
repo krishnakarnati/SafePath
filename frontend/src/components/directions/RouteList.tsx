@@ -12,32 +12,17 @@ interface RouteListProps {
   onSelect: (g: RouteGroup) => void
   onDetails: () => void
   updating: boolean
-  /** Whether secondary options (Balanced) are listed. */
-  showMore: boolean
-  onShowMore: (open: boolean) => void
   /** Shown under the selected route's reason (e.g. "Reroute around it"). */
   selectedExtra?: ReactNode
 }
 
 /**
  * Route options: one row per distinct path; the selected one expands. Fastest and Most comfortable
- * are always listed; Balanced only after "More options" (issue #31).
+ * first, then Balanced when it's a path of its own (issue #31).
  */
-export function RouteList({
-  groups,
-  selected,
-  onSelect,
-  onDetails,
-  updating,
-  showMore,
-  onShowMore,
-  selectedExtra,
-}: RouteListProps) {
-  const extra = groups.filter((g) => g.secondary)
-  // Extras go last, so the two main options always sit together.
-  const shown = [...groups.filter((g) => !g.secondary), ...(showMore ? extra : [])]
-  // A selected secondary route can't be hidden, so there's nothing to collapse.
-  const canCollapse = !selected?.secondary || selected.route.mode === 'cycling'
+export function RouteList({ groups, selected, onSelect, onDetails, updating, selectedExtra }: RouteListProps) {
+  // Balanced goes last, so the two main options always sit together.
+  const shown = [...groups.filter((g) => !g.secondary), ...groups.filter((g) => g.secondary)]
   return (
     <>
       <div
@@ -106,12 +91,6 @@ export function RouteList({
           )
         })}
       </div>
-      {extra.length > 0 && (showMore ? canCollapse : true) && (
-        <button type="button" className={`${btnText} -ml-3 mt-1`} aria-expanded={showMore} onClick={() => onShowMore(!showMore)}>
-          {showMore ? 'Fewer options' : 'More options'}
-          <Icon name={showMore ? 'chevronUp' : 'chevronDown'} size={16} />
-        </button>
-      )}
     </>
   )
 }

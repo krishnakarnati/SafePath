@@ -21,8 +21,8 @@ Defaults are Some / A lot / Some / Some / Some / A little. Old numeric settings 
 (ties choose the lower value). Detour willingness stays internal at 50. Reset affects only
 the active mode's preferences. Switching modes preserves locations and settings.
 
-Cycling shows Fastest and Most comfortable first; More options reveals Balanced,
-and Fewer options hides it. Identical alternatives respect the backend's aliases.
+Routes show Most comfortable and Fastest first, then Balanced when it's a path of its own.
+Identical alternatives respect the backend's aliases.
 The existing map uses actual cycling geometry and segment comfort scores; Details
 shows cycling metrics, time-aware lighting evidence, expected open-business proximity
 and uncertainty. Main cycling cards use one concise comparison; full reasons stay in Details.

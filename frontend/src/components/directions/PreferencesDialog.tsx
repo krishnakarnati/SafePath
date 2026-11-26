@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react'
 import type { CyclingPreferences, TransportMode } from '../../api/types'
 import { CYCLING_DEFAULTS, CYCLING_FACTORS, cyclingLevelValue, cyclingValueLevel } from '../../lib/cyclingPreferences'
 import type { Factor, FactorKey, Weights } from '../../api/types'
@@ -10,7 +9,6 @@ interface PreferencesDialogProps {
   mode?: TransportMode
   cyclingPreferences?: CyclingPreferences
   onCyclingChange?: (preferences: CyclingPreferences) => void
-  departureControls?: ReactNode
   open: boolean
   onClose: () => void
   factors: Factor[]
@@ -29,7 +27,6 @@ export function PreferencesDialog({
   mode = 'walking',
   cyclingPreferences = CYCLING_DEFAULTS,
   onCyclingChange,
-  departureControls,
   open,
   onClose,
   factors,
@@ -54,7 +51,6 @@ export function PreferencesDialog({
       description="The most comfortable route follows these (Balanced too, more gently). The fastest route stays the same."
     >
       <div className="space-y-5">
-        {departureControls && <section aria-label="Departure time">{departureControls}</section>}
         {cycling ? (
           CYCLING_FACTORS.map(({ key, label, hint }) => (
             <fieldset key={key}>

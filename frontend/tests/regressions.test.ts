@@ -205,6 +205,14 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
   const click = async (name: string) => {
     await act(async () => button(name).click())
   }
+  // The round Preferences button: named "Preferences (customised)" once they're changed.
+  const openPreferences = async () => {
+    const matches = [...document.querySelectorAll('button')].filter((el) =>
+      /^Preferences( \(customised\))?$/.test(el.getAttribute('aria-label') ?? ''),
+    )
+    assert.equal(matches.length, 1, 'Expected one Preferences button')
+    await act(async () => matches[0].click())
+  }
   const input = (name: string) =>
     document.getElementById(
       [...document.querySelectorAll('label')].find((l) => l.textContent === name)!.htmlFor,
@@ -506,7 +514,7 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
       const fit = map().getAttribute('data-fit-key')
       const layers = map().getAttribute('data-layer-count')
       assert.ok(fit)
-      await click('Preferences')
+      await openPreferences()
       // Pick the first preference's Off control without selecting another group.
       const group = document.querySelector('[role="radiogroup"][aria-label="Well-lit streets"]')!
       const off = [...group.querySelectorAll('button')].find((el) => el.textContent?.trim() === 'Off')!
@@ -520,7 +528,7 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
       await settle()
       assert.equal(map().getAttribute('data-fit-key'), fit)
       await click('Done')
-      await click('Preferences')
+      await openPreferences()
       await click('Leave now')
       await click('Leave at…')
       assert.equal(map().getAttribute('data-fit-key'), fit)
@@ -596,7 +604,7 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
           document.querySelector('[aria-label="Changed for this trip"]')!.textContent!,
           /Avoid late-night bar areas: A lot/,
         )
-        await click('Preferences')
+        await openPreferences()
         const bars = document.querySelector('[role="radiogroup"][aria-label="Avoid late-night bar areas"]')!
         assert.equal(bars.querySelector('[aria-checked="true"]')!.textContent, 'A little', 'the saved value is the default')
         assert.equal(button('Reset').disabled, false, 'saved preferences are the defaults, but the trip has spoken changes')
@@ -671,7 +679,7 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
       assert.deepEqual(pending.at(-1)!.request.avoid_places, [c])
       await settle()
       const original = pending.at(-1)!.request
-      await click('Preferences')
+      await openPreferences()
       await click('Places to avoid (1)')
       await click('Remove Avoided cafe from places to avoid')
       await click('Done')
@@ -852,7 +860,7 @@ test('badges stacked north–south use the map projection, so they never overlap
   assert.equal(splitBadges([a, place('far', latAt(y + 40), -80.5225)], zoom).badges.length, 2)
 })
 
-test('fastest and most comfortable are the main options; a distinct balanced route waits under More options', () => {
+test('fastest and most comfortable are the main options; balanced, as a path of its own, comes last', () => {
   const [fastest, balanced, comfort] = mockRoute({ origin: a, destination: c }).routes
   const route = (base: typeof fastest, kind: typeof fastest.kind, same_as: (typeof fastest.kind)[]) => ({
     ...base,
@@ -873,22 +881,18 @@ test('fastest and most comfortable are the main options; a distinct balanced rou
       ['Most comfortable', false],
     ],
   )
-  // A different path that walks almost the same as a main option isn't offered at all.
+  // A different path that walks almost the same as a main option is still an option of its own, last.
   const lookalike = { ...middle, duration_s: 820, lit_share: 0.68, open_businesses: 5 }
+  const withLookalike = groupRoutes([fast, lookalike, cosy])
   assert.deepEqual(
-    groupRoutes([fast, lookalike, cosy]).map((g) => g.name),
-    ['Fastest', 'Most comfortable'],
+    withLookalike.map((g) => [g.name, g.secondary]),
+    [
+      ['Fastest', false],
+      ['Balanced', true],
+      ['Most comfortable', false],
+    ],
   )
-  // Picked Balanced, then a settings change made it a lookalike: the selection follows it to the
-  // option it matched, instead of jumping to the first row (Fastest).
-  assert.equal(groupOf(three, 'balanced')?.name, 'Balanced')
-  const recalculated = groupRoutes([fast, lookalike, cosy])
-  assert.equal(groupOf(recalculated, 'balanced')?.primary, 'comfort')
-  // A lookalike of Fastest goes to Fastest; one matching both goes to Most comfortable.
-  const nearFast = { ...lookalike, duration_s: 640, lit_share: 0.32, open_businesses: 4 }
-  assert.equal(groupOf(groupRoutes([fast, nearFast, cosy]), 'balanced')?.primary, 'fastest')
-  const sameAll = groupRoutes([fast, { ...fast, kind: 'balanced' as const }, { ...fast, kind: 'comfort' as const }])
-  assert.equal(groupOf(sameAll, 'balanced')?.primary, 'comfort')
+  assert.equal(groupOf(withLookalike, 'balanced')?.name, 'Balanced')
   // Balanced sharing a path with a main option just disappears into it, without renaming it.
   const merged = groupRoutes([
     route(fastest, 'fastest', ['balanced']),

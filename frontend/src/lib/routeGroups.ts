@@ -12,41 +12,26 @@ export interface RouteGroup {
   name: string
   highlight: string
   /**
-   * Shown only under "More options". People pick the fastest or the most comfortable route
-   * (issue #31), so Balanced is tucked away when it's a path of its own.
+   * Listed after the main two: people mostly pick the fastest or the most comfortable route
+   * (issue #31), so Balanced, when it's a path of its own, comes last.
    */
   secondary: boolean
-  /**
-   * Kinds left out because they walk nearly the same as this option (a Balanced lookalike). A
-   * selection of one of them lands here, not on the first row, when routes are recalculated.
-   */
-  standsFor: RouteKind[]
 }
 
 /** The two options people actually choose between; Balanced only names a group it shares with neither. */
 const MAIN_KINDS: readonly RouteKind[] = ['fastest', 'comfort']
 
 /**
- * Options in API order. Balanced is left out altogether when it's nearly the same walk as Fastest or
- * Most comfortable, so "More options" only appears when it offers something clearly different.
+ * Options in API order. Balanced is an option of its own, even when it walks nearly the same as
+ * Fastest or Most comfortable, unless it's the very same path (then it's part of that option).
  */
 export function groupRoutes(routes: Route[], isNight = false): RouteGroup[] {
-  const all: { kinds: RouteKind[]; route: Route }[] = []
+  const groups: { kinds: RouteKind[]; route: Route }[] = []
   for (const r of routes) {
-    const g = all.find((x) => x.kinds.some((k) => r.same_as.includes(k)))
+    const g = groups.find((x) => x.kinds.some((k) => r.same_as.includes(k)))
     if (g) g.kinds.push(r.kind)
-    else all.push({ kinds: [r.kind], route: r })
+    else groups.push({ kinds: [r.kind], route: r })
   }
-  const isMain = (g: { kinds: RouteKind[] }) => g.kinds.some((k) => MAIN_KINDS.includes(k))
-  // Most comfortable first: a lookalike that matches both options is closer in spirit to comfort.
-  const mains = all.filter(isMain).sort((a, b) => Number(b.kinds.includes('comfort')) - Number(a.kinds.includes('comfort')))
-  const standsFor = new Map<{ kinds: RouteKind[]; route: Route }, RouteKind[]>()
-  const groups = all.filter((g) => {
-    if (isMain(g)) return true
-    const twin = g.route.mode === 'cycling' ? undefined : mains.find((m) => nearlySame(g.route, m.route))
-    if (twin) standsFor.set(twin, [...(standsFor.get(twin) ?? []), ...g.kinds])
-    return !twin
-  })
   const fastest = routes.find((r) => r.kind === 'fastest') ?? null
   return groups.map((g, i) => {
     const main = g.kinds.filter((k) => MAIN_KINDS.includes(k))
@@ -64,25 +49,13 @@ export function groupRoutes(routes: Route[], isNight = false): RouteGroup[] {
           i,
         ),
       secondary: main.length === 0,
-      standsFor: standsFor.get(g) ?? [],
     }
   })
 }
 
-/** Different paths that a walker wouldn't tell apart: within 90 s, 5 points of lighting, 3 open places and 5 points of bar area. */
-function nearlySame(a: Route, b: Route): boolean {
-  if (a.mode === 'cycling' || b.mode === 'cycling') return false
-  return (
-    Math.abs(a.duration_s - b.duration_s) < 90 &&
-    Math.abs(a.lit_share - b.lit_share) < 0.05 &&
-    Math.abs(a.open_businesses - b.open_businesses) < 3 &&
-    Math.abs(a.bar_area_share - b.bar_area_share) < 0.05
-  )
-}
-
-/** The option showing `kind`: its own row, or the row it was left out as a lookalike of. */
+/** The option showing `kind`. */
 export function groupOf(groups: RouteGroup[], kind: RouteKind): RouteGroup | undefined {
-  return groups.find((g) => g.kinds.includes(kind)) ?? groups.find((g) => g.standsFor.includes(kind))
+  return groups.find((g) => g.kinds.includes(kind))
 }
 
 /**

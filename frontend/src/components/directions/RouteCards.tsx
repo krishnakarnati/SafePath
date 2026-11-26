@@ -15,20 +15,34 @@ interface RouteCardsProps {
   selectedExtra?: ReactNode
 }
 
-/** Three numbers to compare routes by, from the route's Details: two lines of chips on a phone. */
-function facts(route: Route): { icon: IconName; text: string; tone: string }[] {
-  const comfort = { icon: 'shield' as const, text: `Comfort ${Math.round(route.comfort_score)}`, tone: 'text-muted' }
+/** Three numbers to compare routes by, from the route's Details: one short line on a card. */
+function facts(route: Route): { icon: IconName; text: string; title: string; tone: string }[] {
+  const comfort = {
+    icon: 'shield' as const,
+    text: `Comfort ${Math.round(route.comfort_score)}`,
+    title: 'Comfort score out of 100',
+    tone: 'text-muted',
+  }
   if (route.mode === 'cycling') {
     const lit = route.cycling.time_aware?.streetlight_proximity_share
     return [
-      { icon: 'route', text: `${formatPercent(route.cycling.infrastructure_share)} bike lanes & paths`, tone: 'text-accent' },
-      ...(lit === undefined ? [] : [{ icon: 'bulb' as const, text: `${formatPercent(lit)} near lights`, tone: 'text-warn' }]),
+      {
+        icon: 'route',
+        text: `${formatPercent(route.cycling.infrastructure_share)} bike lanes`,
+        title: 'Share of the route on bike lanes and paths',
+        tone: 'text-accent',
+      },
+      ...(lit === undefined
+        ? []
+        : [
+            { icon: 'bulb' as const, text: formatPercent(lit), title: 'Share of the route near streetlights', tone: 'text-warn' },
+          ]),
       comfort,
     ]
   }
   return [
-    { icon: 'bulb', text: `${formatPercent(route.lit_share)} near lights`, tone: 'text-warn' },
-    { icon: 'store', text: `${route.open_businesses} open`, tone: 'text-accent' },
+    { icon: 'bulb', text: formatPercent(route.lit_share), title: 'Share of the route near streetlights', tone: 'text-warn' },
+    { icon: 'store', text: `${route.open_businesses} open`, title: 'Businesses open along the way', tone: 'text-accent' },
     comfort,
   ]
 }
@@ -36,7 +50,7 @@ function facts(route: Route): { icon: IconName; text: string; tone: string }[] {
 /**
  * Phone: one card per route along the bottom of the map. Swiping to a card, or tapping it, selects its route. Most
  * comfortable, selected to start with, is the first card, with Fastest showing past its edge; Balanced, when it's a path
- * of its own, is the last card (the list's "More options").
+ * of its own, is the last card.
  */
 export function RouteCards({ groups, selected, onSelect, onDetails, updating, selectedExtra }: RouteCardsProps) {
   const main = groups.filter((g) => !g.secondary)
@@ -116,8 +130,9 @@ export function RouteCards({ groups, selected, onSelect, onDetails, updating, se
           return (
             <div
               key={g.primary}
-              // The next card shows past this one's edge, so there's something to swipe to.
-              className={`flex w-[calc(100vw-4.5rem)] max-w-sm shrink-0 snap-start flex-col rounded-2xl bg-surface text-fg shadow-float ring-2 transition-shadow duration-150 ${
+              // The next card shows past this one's edge, so there's something to swipe to. Short, so the map keeps the
+              // room: the name, the time with the distance beside it, then one line of numbers; Details at the top right.
+              className={`relative flex w-[calc(100vw-4.5rem)] max-w-sm shrink-0 snap-start flex-col rounded-2xl bg-surface text-fg shadow-float ring-2 transition-shadow duration-150 ${
                 isSel ? 'ring-accent' : 'ring-transparent'
               }`}
             >
@@ -127,30 +142,29 @@ export function RouteCards({ groups, selected, onSelect, onDetails, updating, se
                 aria-checked={isSel}
                 aria-label={`${g.name}, ${formatDuration(g.route.duration_s)}, ${formatDistance(g.route.distance_m)}. ${g.highlight}`}
                 onClick={() => onSelect(g)}
-                className="flex-1 rounded-t-2xl px-4 pt-3 text-left focus-visible:-outline-offset-2"
+                className="flex-1 rounded-2xl px-4 py-3 text-left focus-visible:-outline-offset-2"
               >
-                <span className={`block text-[14px] font-semibold ${isSel ? 'text-accent-strong' : 'text-fg'}`}>{g.name}</span>
-                <span className="flex items-baseline justify-between gap-3">
-                  <span className="text-[28px] leading-tight font-bold tabular-nums">{formatDuration(g.route.duration_s)}</span>
-                  <span className="text-[15px] text-muted tabular-nums">{formatDistance(g.route.distance_m)}</span>
+                <span className={`block pr-20 text-[13px] font-semibold ${isSel ? 'text-accent-strong' : 'text-fg'}`}>
+                  {g.name}
                 </span>
-                <span className="mt-2 flex flex-wrap gap-1.5">
+                <span className="mt-1 flex items-baseline gap-2">
+                  <span className="text-[26px] leading-none font-bold tabular-nums">{formatDuration(g.route.duration_s)}</span>
+                  <span className="text-[14px] text-muted tabular-nums">{formatDistance(g.route.distance_m)}</span>
+                </span>
+                <span className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[13px] text-muted">
                   {facts(g.route).map((f) => (
-                    <span
-                      key={f.text}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-surface-2 px-2.5 py-1 text-[13px] text-fg"
-                    >
-                      <Icon name={f.icon} size={15} className={f.tone} />
+                    <span key={f.title} className="inline-flex items-center gap-1 whitespace-nowrap" title={f.title}>
+                      <Icon name={f.icon} size={14} className={`shrink-0 ${f.tone}`} />
                       {f.text}
                     </span>
                   ))}
                 </span>
                 {isSel && g.route.mode === 'cycling' && <CyclingNotices route={g.route} />}
               </button>
-              {isSel && selectedExtra && <div className="px-4 pt-2">{selectedExtra}</div>}
+              {isSel && selectedExtra && <div className="-mt-1 px-4 pb-2.5">{selectedExtra}</div>}
               <button
                 type="button"
-                className="mx-1 mb-1 flex min-h-11 items-center justify-between rounded-xl px-3 text-[15px] font-medium text-fg transition-colors duration-150 hover:bg-surface-2"
+                className="absolute top-1.5 right-1.5 inline-flex min-h-9 items-center gap-0.5 rounded-full pr-1.5 pl-3 text-[13px] font-medium text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-fg"
                 aria-label={`Details: ${g.name}`}
                 onClick={() => {
                   if (!isSel) onSelect(g)
@@ -158,7 +172,7 @@ export function RouteCards({ groups, selected, onSelect, onDetails, updating, se
                 }}
               >
                 Details
-                <Icon name="chevronRight" size={18} className="text-muted" />
+                <Icon name="chevronRight" size={16} />
               </button>
             </div>
           )

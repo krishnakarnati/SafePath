@@ -55,12 +55,11 @@ test('wrong mode, malformed metrics and silently dropped stops fail clearly', ()
   assert.notEqual(routeTripKey(request), routeTripKey({ ...request, mode: 'walking' }))
 })
 
-test('cycling map layers use actual segment geometry and discard hidden Balanced', () => {
+test('cycling map layers use actual segment geometry, with the other routes muted', () => {
   const routes = cyclingResponse(request, cyclingFixture()).routes
   const layers = plannerRouteLayers({
     routes,
     selected: 'comfort',
-    hidden: ['balanced'],
     theme: 'dark',
     satellite: false,
     onSelectRoute() {},
@@ -71,7 +70,7 @@ test('cycling map layers use actual segment geometry and discard hidden Balanced
   const muted = layers.find((layer) => layer.id === 'routes-muted')!
   assert.deepEqual(
     (muted.props.data as typeof routes).map((route) => route.kind),
-    ['fastest'],
+    routes.filter((route) => route.kind !== 'comfort').map((route) => route.kind),
   )
 })
 

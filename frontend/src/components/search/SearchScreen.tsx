@@ -1,8 +1,10 @@
 import { useState, type ReactNode } from 'react'
-import type { Bounds, LatLng } from '../../api/types'
+import type { Bounds, LatLng, TransportMode } from '../../api/types'
+import type { Departure } from '../../lib/departure'
 import { useMapsAvailable } from '../../lib/mapsAvailable'
 import { MAX_TRIP_STOPS, PRESETS, type PlaceValue, type Preset, type TripStop } from '../../lib/places'
 import { useCoveredBottom } from '../../lib/sheet'
+import { DepartureOptions } from '../directions/TripOptions'
 import { iconButton } from '../ui/buttons'
 import { Icon } from '../ui/Icon'
 import { PlaceSearch, PlaceSearchUnavailable } from './PlaceSearch'
@@ -27,6 +29,12 @@ interface SearchScreenProps {
   onBack: () => void
   onPreferences: () => void
   preferencesChanged: boolean
+  /** Walk or Cycle, chosen ahead: the trip opens on these routes. */
+  mode: TransportMode
+  onMode: (mode: TransportMode) => void
+  departure: Departure
+  onDeparture: (d: Departure) => void
+  night: { isNight: boolean; sunrise: string; sunset: string } | null
   biasCenter: LatLng
   bounds: Bounds | null
   /** Shown above the list, like what a spoken request couldn't fill in. */
@@ -55,9 +63,6 @@ export function SearchScreen(props: SearchScreenProps) {
   // still be scrolled into view. (What shows through Safari's see-through bars there is the page's, see PlannerPage.)
   const [screen, setScreen] = useState<HTMLElement | null>(null)
   const keyboard = useCoveredBottom(screen)
-  const [list, setList] = useState<HTMLDivElement | null>(null)
-  // The field whose suggestions are showing in the list, in place of the places to pick from.
-  const [suggesting, setSuggesting] = useState<string | null>(null)
   const last = stops.length - 1
   const twoPlaces = stops.length === 2
   const activeIndex = Math.max(
@@ -86,7 +91,8 @@ export function SearchScreen(props: SearchScreenProps) {
             const name = start ? 'Start' : `Stop ${index}`
             const isActive = stop.id === active
             return (
-              <li key={stop.id} className="flex items-center gap-1">
+              // Suggestions drop down under this row, across the whole screen (data-place-field).
+              <li key={stop.id} data-place-field className="flex items-center gap-1">
                 <div
                   className={`flex min-w-0 flex-1 items-center rounded-xl pl-3 transition-colors duration-150 ${
                     isActive ? 'bg-surface ring-2 ring-accent' : 'bg-surface-2'
@@ -107,8 +113,6 @@ export function SearchScreen(props: SearchScreenProps) {
                         inputClassName={`${FIELD_INPUT} ${stop.place?.source === 'gps' ? 'text-accent-strong' : 'text-fg'}`}
                         focusRequested={isActive}
                         onFocus={() => props.onActive(stop.id)}
-                        listIn={list}
-                        onListShown={(shown) => setSuggesting((field) => (shown ? stop.id : field === stop.id ? null : field))}
                       />
                     ) : (
                       <button
@@ -169,80 +173,109 @@ export function SearchScreen(props: SearchScreenProps) {
         </ol>
         {twoPlaces && <div className="self-center">{swap}</div>}
       </div>
-      <div className="flex flex-wrap items-center gap-2 py-3 pr-4 pl-14">
-        <button type="button" className={ACTION} onClick={props.onAdd} disabled={stops.length >= MAX_TRIP_STOPS}>
-          <Icon name="plus" size={16} /> Add stop
-        </button>
-        <button
-          type="button"
-          className={ACTION}
-          onClick={props.onPreferences}
-          aria-label={props.preferencesChanged ? 'Preferences (customised)' : 'Preferences'}
-        >
-          <span className="relative">
-            <Icon name="tune" size={16} />
+      {/* One row across the screen: Walk or Cycle (the routes the trip opens on), when to leave, another stop, and
+          preferences at its end. The departure panel hangs from the whole row. */}
+      <div className="px-4 py-3">
+        <div className="relative flex items-center gap-1.5 [&>div]:static">
+          <div role="radiogroup" aria-label="Transport mode" className="flex shrink-0 rounded-full border border-line p-0.5">
+            {(['walking', 'cycling'] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={props.mode === value}
+                className={`min-h-[30px] rounded-full px-2 text-sm transition-colors duration-150 ${
+                  props.mode === value
+                    ? 'bg-accent-soft font-semibold text-accent-strong'
+                    : 'font-medium text-muted hover:text-fg'
+                }`}
+                onClick={() => props.onMode(value)}
+              >
+                {value === 'walking' ? 'Walk' : 'Cycle'}
+              </button>
+            ))}
+          </div>
+          {/* Leave time and the new stop share what room is left, so the row has no gap. */}
+          <DepartureOptions departure={props.departure} onDeparture={props.onDeparture} night={props.night} look="tile" />
+          <button
+            type="button"
+            // Below 370px wide, a circle with the plus alone, leaving the room to the time to leave.
+            className={`${ACTION} flex-auto justify-center max-[369px]:w-9 max-[369px]:flex-none max-[369px]:px-0`}
+            onClick={props.onAdd}
+            disabled={stops.length >= MAX_TRIP_STOPS}
+            aria-label="Add stop"
+            title={stops.length >= MAX_TRIP_STOPS ? `Maximum ${MAX_TRIP_STOPS} locations` : 'Add stop'}
+          >
+            <Icon name="plus" size={16} className="shrink-0" />
+            <span className="max-[369px]:sr-only">Stop</span>
+          </button>
+          {/* A circle of its own: the pill's side padding would squeeze the icon. */}
+          <button
+            type="button"
+            className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line text-fg transition-colors duration-150 hover:bg-surface-2"
+            onClick={props.onPreferences}
+            aria-label={props.preferencesChanged ? 'Preferences (customised)' : 'Preferences'}
+            title="Preferences"
+          >
+            <Icon name="tune" size={20} className="shrink-0" />
             {props.preferencesChanged && (
-              <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-accent ring-2 ring-surface" />
+              <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-accent ring-2 ring-surface" />
             )}
-          </span>
-          Preferences
-        </button>
-        {stops.length >= MAX_TRIP_STOPS && <span className="text-xs text-muted">Maximum 7 locations</span>}
+          </button>
+        </div>
       </div>
-      {props.locateError && <p className="pr-4 pb-3 pl-14 text-[13px] text-danger">{props.locateError}</p>}
+      {props.locateError && <p className="px-4 pb-3 text-[13px] text-danger">{props.locateError}</p>}
+      {/* While typing, Google's suggestions drop down under the field being typed in, over this list. */}
       <div
-        ref={setList}
         className={`no-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-line ${
           keyboard ? '' : 'pb-[env(safe-area-inset-bottom)]'
         }`}
         style={keyboard ? { paddingBottom: keyboard } : undefined}
       >
         {props.notice}
-        {suggesting === null && (
-          <>
-            <ul>
+        <>
+          <ul>
+            <li>
+              <button type="button" className={ROW} onClick={props.onLocate} disabled={props.locating}>
+                <span className={`${ROW_ICON} bg-accent-soft text-accent-strong`}>
+                  <Icon name="myLocation" size={18} className={props.locating ? 'animate-pulse' : undefined} />
+                </span>
+                <span className="text-[15px] font-medium text-accent-strong">
+                  {props.locating ? 'Finding your location…' : 'Your location'}
+                  <span className="sr-only"> as {activeName}</span>
+                </span>
+              </button>
+            </li>
+            {mapsAvailable && (
               <li>
-                <button type="button" className={ROW} onClick={props.onLocate} disabled={props.locating}>
-                  <span className={`${ROW_ICON} bg-accent-soft text-accent-strong`}>
-                    <Icon name="myLocation" size={18} className={props.locating ? 'animate-pulse' : undefined} />
+                <button type="button" className={ROW} onClick={props.onPickOnMap}>
+                  <span className={ROW_ICON}>
+                    <Icon name="pin" size={18} />
                   </span>
-                  <span className="text-[15px] font-medium text-accent-strong">
-                    {props.locating ? 'Finding your location…' : 'Your location'}
-                    <span className="sr-only"> as {activeName}</span>
+                  <span className="text-[15px] text-fg">
+                    Choose on map<span className="sr-only"> for {activeName}</span>
                   </span>
                 </button>
               </li>
-              {mapsAvailable && (
-                <li>
-                  <button type="button" className={ROW} onClick={props.onPickOnMap}>
-                    <span className={ROW_ICON}>
-                      <Icon name="pin" size={18} />
-                    </span>
-                    <span className="text-[15px] text-fg">
-                      Choose on map<span className="sr-only"> for {activeName}</span>
-                    </span>
-                  </button>
-                </li>
-              )}
-            </ul>
-            <h2 className="px-4 pt-4 pb-1 text-[13px] font-medium text-muted">Popular places</h2>
-            <ul>
-              {PRESETS.map((p) => (
-                <li key={p.id}>
-                  <button type="button" className={ROW} onClick={() => props.onPreset(p)}>
-                    <span className={ROW_ICON}>
-                      <Icon name="pin" size={18} />
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block truncate text-[15px] text-fg">{p.label}</span>
-                      <span className="block text-[13px] text-muted">{p.town}</span>
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </>
-        )}
+            )}
+          </ul>
+          <h2 className="px-4 pt-4 pb-1 text-[13px] font-medium text-muted">Popular places</h2>
+          <ul>
+            {PRESETS.map((p) => (
+              <li key={p.id}>
+                <button type="button" className={ROW} onClick={() => props.onPreset(p)}>
+                  <span className={ROW_ICON}>
+                    <Icon name="pin" size={18} />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block truncate text-[15px] text-fg">{p.label}</span>
+                    <span className="block text-[13px] text-muted">{p.town}</span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
       </div>
     </section>
   )

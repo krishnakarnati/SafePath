@@ -159,37 +159,28 @@ async function phone(els: { card: Element; map: Element }, card: number, map: nu
   await resize(els.map, map)
 }
 
-test('on a phone, the map buttons that would run into each other give way: zoom, Satellite, then my location', async () => {
+test('on a phone, the map buttons that would run into each other give way: zoom, then my location', async () => {
   const els = await phoneMap()
-  const all = ['Layers', 'Satellite', 'Show my location', 'Zoom in', 'Zoom out']
+  const all = ['Layers', 'Show my location', 'Zoom in', 'Zoom out']
   try {
     assert.deepEqual(shown(), all, 'before anything is measured, there is nothing to run into')
     assert.ok(accountInPill())
     // 412x915: room for everything.
     await phone(els, 160, 741)
     assert.deepEqual(shown(), all)
-    // 360x640 with the install invitation under the search pill: zoom goes (pinch still zooms).
-    await phone(els, 320, 560)
-    assert.deepEqual(shown(), ['Layers', 'Satellite', 'Show my location'])
-    // 320x568 with the invitation: Satellite goes too.
+    // 320x568 with the install invitation under the search pill: zoom goes (pinch still zooms).
     await phone(els, 320, 480)
     assert.deepEqual(shown(), ['Layers', 'Show my location'])
     // Shorter still: my location too. Gone from the page, so Tab and screen readers don't reach them.
     await phone(els, 320, 420)
     assert.deepEqual(shown(), ['Layers'])
     assert.ok(!document.querySelector('button[aria-label="Zoom in"], button[aria-label="Show my location"]'))
-    await click(named('Layers')!)
-    assert.ok(satelliteSwitch(), 'Layers still has the Satellite switch')
-    await click(named('Layers')!)
 
-    // Exactly the stacks' own 8px between the column under the card (Layers, then Satellite) and the buttons above the
-    // map's edge, and 1px less.
+    // Exactly the stacks' own 8px between Layers under the card and the buttons above the map's edge, and 1px less.
     const card = 300
     for (const [map, want] of [
-      [card + 281, all],
-      [card + 280, ['Layers', 'Satellite', 'Show my location']],
-      [card + 180, ['Layers', 'Satellite', 'Show my location']],
-      [card + 179, ['Layers', 'Show my location']],
+      [card + 229, all],
+      [card + 228, ['Layers', 'Show my location']],
       [card + 128, ['Layers', 'Show my location']],
       [card + 127, ['Layers']],
     ] as const) {
@@ -200,7 +191,7 @@ test('on a phone, the map buttons that would run into each other give way: zoom,
     // It follows the page: the invitation closed (the card shrinks), then the map's edge moving down.
     await phone(els, 320, 420)
     await resize(els.card, 216)
-    assert.deepEqual(shown(), ['Layers', 'Satellite', 'Show my location'])
+    assert.deepEqual(shown(), ['Layers', 'Show my location'])
     await resize(els.map, 741)
     assert.deepEqual(shown(), all)
     assert.ok(accountInPill())
@@ -209,12 +200,13 @@ test('on a phone, the map buttons that would run into each other give way: zoom,
   }
 })
 
-test('without the Satellite button, Layers has a Satellite switch for the same map type, and its button is accented while it’s on', async () => {
+test('on a phone, Satellite is the first switch in Layers, whatever the room, and Layers is accented while it’s on', async () => {
   const els = await phoneMap()
   const layers = () => named('Layers')!
   const accented = () => layers().querySelector('svg')!.classList.contains('text-accent-strong')
   try {
-    await phone(els, 300, 440)
+    // Room for every button: still no Satellite button.
+    await phone(els, 216, 741)
     assert.ok(!satelliteButton())
     await click(layers())
     // First, so a panel too short for every row (it scrolls) doesn't hide it below the others.
@@ -229,23 +221,17 @@ test('without the Satellite button, Layers has a Satellite switch for the same m
     await click(satelliteSwitch()!)
     assert.equal(mapType(), 'satellite')
     assert.equal(satelliteSwitch()!.getAttribute('aria-checked'), 'true')
-    assert.ok(accented(), 'satellite is on, and its button is gone')
     await click(layers())
+    assert.ok(accented(), 'satellite is on')
 
-    // Room again (say, the phone turned or the invitation went): the button is back, showing satellite on, and the switch goes.
-    await phone(els, 216, 741)
-    assert.equal(satelliteButton()!.getAttribute('aria-pressed'), 'true')
-    assert.equal(accented(), false, 'the Satellite button shows it')
-    await click(layers())
-    assert.ok(!satelliteSwitch())
-    await click(layers())
-    await click(satelliteButton()!)
-    assert.equal(mapType(), 'roadmap')
-
+    // Less room changes nothing about it.
     await phone(els, 300, 440)
+    assert.ok(!satelliteButton())
     await click(layers())
-    assert.equal(satelliteSwitch()!.getAttribute('aria-checked'), 'false')
+    await click(satelliteSwitch()!)
+    assert.equal(mapType(), 'roadmap')
     await click(layers())
+    assert.equal(accented(), false)
   } finally {
     await act(async () => root.render(null))
   }
@@ -283,7 +269,7 @@ test('on a computer, every map button shows, whatever a phone had measured, exce
   }
 })
 
-test('on a phone with routes, Layers (with its Satellite switch) and my location sit above the route cards, and the account button beside Walk and Cycle', async () => {
+test('on a phone with routes, Layers (with its Satellite switch) and my location sit above the route cards, and there’s no account button', async () => {
   await phoneMap()
   try {
     await planTrip()
@@ -292,8 +278,35 @@ test('on a phone with routes, Layers (with its Satellite switch) and my location
     await click(named('Layers')!)
     assert.ok(satelliteSwitch(), 'Satellite is a switch in Layers')
     await click(named('Layers')!)
-    const modes = document.querySelector('[role="radiogroup"][aria-label="Transport mode"]')!
-    assert.ok(modes.parentElement!.parentElement!.contains(named('Sign in')!), 'in the row with Walk and Cycle')
+    assert.equal(named('Sign in'), undefined, 'the map gets the room')
+    // Walk and Cycle, when to leave and Preferences are in the trip's card, under its places.
+    const card = named('Back to search')!.parentElement!.parentElement!
+    assert.ok(card.querySelector('[role="radiogroup"][aria-label="Transport mode"]'))
+    assert.ok(card.contains(named('Leave now')!) && card.contains(named('Preferences')!))
+  } finally {
+    await act(async () => root.render(null))
+  }
+})
+
+test('on a phone, the layers’ key folds into one Key button over the map, and opens on a tap', async () => {
+  const els = await phoneMap()
+  const { api } = await server.ssrLoadModule('/src/api/client.ts')
+  api.getHelpLayer = async () => ({ places: [] })
+  const key = () => named('Map key')
+  const police = () => [...document.querySelectorAll('span')].some((s) => s.textContent?.trim() === 'Police Hospital')
+  try {
+    await phone(els, 300, 700)
+    assert.equal(key(), undefined, 'no layer on, no key')
+    await click(named('Layers')!)
+    await click(document.querySelector<HTMLElement>('[role="switch"][aria-label="Police & hospitals"]')!)
+    await click(named('Layers')!)
+    assert.equal(key()!.getAttribute('aria-expanded'), 'false')
+    assert.ok(!police(), 'folded away')
+    await click(key()!)
+    assert.equal(key()!.getAttribute('aria-expanded'), 'true')
+    assert.ok(police())
+    await click(key()!)
+    assert.ok(!police())
   } finally {
     await act(async () => root.render(null))
   }

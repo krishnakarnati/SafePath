@@ -104,6 +104,24 @@ body {
   [role='button'] {
     touch-action: manipulation;
   }
+
+  /* An iPhone sizes a date or time field by its native control and keeps that width in a narrower box: side by side,
+     two of them ran into each other and out of their panel. Here they shrink like any other field, with the value at
+     the start, as in the others. */
+  input[type='date'],
+  input[type='time'] {
+    min-width: 0;
+  }
+  @supports (-webkit-touch-callout: none) {
+    input[type='date'],
+    input[type='time'] {
+      -webkit-appearance: none;
+      appearance: none;
+    }
+  }
+  input::-webkit-date-and-time-value {
+    text-align: start;
+  }
 }
 
 dialog.sp-dialog {

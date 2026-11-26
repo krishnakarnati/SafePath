@@ -568,6 +568,75 @@ test('on a phone, the search screen over a trip goes back to its routes, and Bac
   await render(null)
 })
 
+test('on a phone, Walk or Cycle and the departure chosen in the search screen are what the trip opens on', async () => {
+  const { api } = await server.ssrLoadModule('/src/api/client.ts')
+  const saved = api.postCyclingRoute
+  const requests: RouteRequest[] = []
+  const modes = () =>
+    [...searchScreen()!.querySelectorAll('[role="radiogroup"][aria-label="Transport mode"] [role="radio"]')].map(
+      (r) => `${r.textContent}${r.getAttribute('aria-checked') === 'true' ? ' *' : ''}`,
+    )
+  try {
+    dom.window.localStorage.removeItem('safepath.transportMode')
+    await phonePlanner()
+    api.postCyclingRoute = async (request: RouteRequest) => {
+      requests.push(request)
+      return cyclingResponse(request, cyclingFixture())
+    }
+    await click('Search for a destination')
+    assert.deepEqual(modes(), ['Walk *', 'Cycle'])
+    await click('Cycle')
+    assert.deepEqual(modes(), ['Walk', 'Cycle *'])
+    // Leave now opens the departure panel, hung from the whole row of buttons.
+    await click('Leave now')
+    const panel = searchScreen()!.querySelector('[role="dialog"][aria-label="Departure time"]')!
+    assert.ok(panel)
+    assert.ok(
+      panel.parentElement!.parentElement!.querySelector('[aria-label="Transport mode"]'),
+      'in the row with Walk and Cycle',
+    )
+    await click('Leave at…')
+    const leave = searchScreen()!.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!
+    assert.notEqual(leave.textContent, 'Leave now', 'the button shows the time instead')
+    assert.doesNotMatch(leave.textContent!, /^Leave/, 'just the time, so it fits')
+    assert.match(leave.getAttribute('aria-label')!, /\d:\d\d/)
+    // Closed again with the same button.
+    await act(async () => leave.click())
+    await settle()
+    assert.equal(searchScreen()!.querySelector('[role="dialog"][aria-label="Departure time"]'), null)
+    await pickPlace('Uptown Waterloo Public Square')
+    await pickPlace('UW Davis Centre')
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 450)))
+    await settle()
+    assert.ok(onRoutes())
+    assert.equal(mode(), 'Cycle', 'the trip opens on its cycling routes')
+    assert.equal(requests.at(-1)?.mode, 'cycling')
+    assert.ok(requests.at(-1)?.departure_time, 'for the time chosen')
+  } finally {
+    await render(null)
+    api.postCyclingRoute = saved
+    dom.window.localStorage.removeItem('safepath.transportMode')
+  }
+})
+
+test('on a phone, + Stop adds a stop before the destination, and its field takes focus', async () => {
+  await phonePlanner()
+  // To Uptown: the search screen, with the start to choose.
+  await click('Uptown')
+  const values = () => [...searchScreen()!.querySelectorAll('ol > li')].map((li) => li.querySelector('input')?.value ?? '')
+  const field = (name: string) =>
+    document.getElementById([...searchScreen()!.querySelectorAll('label')].find((l) => l.textContent === name)!.htmlFor)
+  assert.deepEqual(values(), ['', 'Uptown Waterloo Public Square'])
+  await click('Add stop')
+  assert.deepEqual(values(), ['', '', 'Uptown Waterloo Public Square'], 'between the start and the destination')
+  assert.ok(document.activeElement === field('Stop 1'), 'the new stop has focus')
+  // A pick fills it, and goes on to the start, still empty.
+  await pickPlace('Wilfrid Laurier University')
+  assert.deepEqual(values(), ['', 'Wilfrid Laurier University', 'Uptown Waterloo Public Square'])
+  assert.ok(document.activeElement === field('Start'))
+  await render(null)
+})
+
 test('on a phone, the map’s buttons and notices stay where they can be seen and tapped', async () => {
   const denied = { code: 1, PERMISSION_DENIED: 1 }
   let online = true
@@ -1237,11 +1306,9 @@ test('cycling cards and Details stay compact on phone and desktop without hiding
           onSelect() {},
           onDetails() {},
           updating: false,
-          showMore: false,
-          onShowMore() {},
         }),
       )
-      assert.equal(document.querySelectorAll('[role="radio"]').length, 2)
+      assert.equal(document.querySelectorAll('[role="radio"]').length, 3, 'Balanced too, last')
       assert.match(text(), /Check the start of your cycling route/)
       assert.equal(text().match(/Check the start of your cycling route/g)?.length, 1)
       assert.doesNotMatch(

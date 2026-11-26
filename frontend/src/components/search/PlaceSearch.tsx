@@ -1,5 +1,5 @@
 import { useMapsLibrary } from '@vis.gl/react-google-maps'
-import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import type { Bounds, LatLng } from '../../api/types'
 import { useBackClose } from '../../hooks/useBackClose'
@@ -7,7 +7,6 @@ import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { SEARCH_BIAS_RADIUS_M, type PlaceValue } from '../../lib/places'
 import { onViewportChange, visibleViewport } from '../../lib/sheet'
 import { input } from '../ui/buttons'
-import { Icon } from '../ui/Icon'
 
 interface PlaceSearchProps {
   label: string
@@ -21,10 +20,6 @@ interface PlaceSearchProps {
   focusRequested?: boolean
   onFocus?: () => void
   onBlur?: () => void
-  /** Suggestions show in this element, as part of the page (the phone's search screen), instead of floating over it. */
-  listIn?: HTMLElement | null
-  /** Whether suggestions or a search message are showing, so a page around them can make room. */
-  onListShown?: (shown: boolean) => void
 }
 
 interface Suggestion {
@@ -50,8 +45,6 @@ export function PlaceSearch({
   focusRequested,
   onFocus,
   onBlur,
-  listIn,
-  onListShown,
 }: PlaceSearchProps) {
   const places = useMapsLibrary('places')
   const listId = useId()
@@ -170,25 +163,21 @@ export function PlaceSearch({
   // A message shows where the suggestions would, so it never stretches the field (the search pill is one line tall).
   const showList = open && wantSuggestions && suggestions.length > 0 && !error
   const floating = showList || error !== null
-  const inline = listIn != null
   useBackClose(showList, () => setOpen(false))
-
-  const shownChanged = useEffectEvent((shown: boolean) => onListShown?.(shown))
-  useEffect(() => {
-    shownChanged(floating)
-  }, [floating])
-  useEffect(() => () => shownChanged(false), [])
 
   // Render outside scrollable stop rows so suggestions are never clipped.
   useLayoutEffect(() => {
-    if (!floating || inline) return
+    if (!floating) return
     setPortalTarget(inputRef.current?.closest('dialog') ?? null)
     const position = () => {
-      const rect = inputRef.current?.getBoundingClientRect()
+      // The phone's search screen marks its fields (data-place-field): under the field, across the whole screen. Else
+      // under the box, at least 280px wide.
+      const field = inputRef.current?.closest('[data-place-field]')
+      const rect = (field ?? inputRef.current)?.getBoundingClientRect()
       if (!rect) return
       // Room is measured in the visible part of the window, so the list stays above an on-screen keyboard.
       const view = visibleViewport()
-      const width = Math.min(Math.max(rect.width, 280), window.innerWidth - 16)
+      const width = field ? window.innerWidth - 16 : Math.min(Math.max(rect.width, 280), window.innerWidth - 16)
       const below = view.top + view.height - rect.bottom - 12
       const above = below < 180 && rect.top - view.top > below
       const maxHeight = Math.max(80, Math.min(320, above ? rect.top - view.top - 12 : below))
@@ -206,7 +195,7 @@ export function PlaceSearch({
       stopWatching()
       window.removeEventListener('scroll', position, true)
     }
-  }, [floating, inline])
+  }, [floating])
 
   return (
     <div className="relative">
@@ -284,8 +273,8 @@ export function PlaceSearch({
             id={listId}
             role="listbox"
             aria-label={`${label} suggestions`}
-            className={inline ? 'py-1' : 'fixed z-50 overflow-auto overscroll-contain rounded-2xl bg-surface py-2 shadow-float'}
-            style={inline ? undefined : listPosition}
+            className="fixed z-50 overflow-auto overscroll-contain rounded-2xl bg-surface py-2 shadow-float"
+            style={listPosition}
           >
             {suggestions.map((s, i) => (
               <div
@@ -294,44 +283,33 @@ export function PlaceSearch({
                 role="option"
                 tabIndex={-1}
                 aria-selected={i === active}
-                className={`flex cursor-pointer px-4 py-2 ${inline ? 'min-h-14 items-center gap-3' : 'min-h-12 flex-col justify-center'} ${i === active ? 'bg-surface-2' : ''}`}
+                className={`flex min-h-12 cursor-pointer flex-col justify-center px-4 py-2 ${i === active ? 'bg-surface-2' : ''}`}
                 onMouseDown={(e) => {
                   e.preventDefault()
                   void choose(s)
                 }}
                 onMouseEnter={() => setActive(i)}
               >
-                {inline && (
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface-2 text-muted">
-                    <Icon name="pin" size={18} />
-                  </span>
-                )}
-                <span className="min-w-0">
-                  <span className="block text-[15px] text-fg">{s.main}</span>
-                  {s.secondary && <span className="block truncate text-[13px] text-muted">{s.secondary}</span>}
-                </span>
+                <span className="block text-[15px] text-fg">{s.main}</span>
+                {s.secondary && <span className="block truncate text-[13px] text-muted">{s.secondary}</span>}
               </div>
             ))}
             <div aria-hidden="true" className="px-4 pt-1 text-right text-[11px] text-muted">
               Search by Google
             </div>
           </div>,
-          listIn ?? portalTarget ?? document.body,
+          portalTarget ?? document.body,
         )}
       {error &&
         createPortal(
           <p
             role="status"
-            className={
-              inline
-                ? 'px-4 py-3 text-[14px] text-danger'
-                : 'fixed z-50 rounded-2xl bg-surface px-4 py-3 text-[13px] text-danger shadow-float'
-            }
-            style={inline ? undefined : listPosition}
+            className="fixed z-50 rounded-2xl bg-surface px-4 py-3 text-[13px] text-danger shadow-float"
+            style={listPosition}
           >
             {error}
           </p>,
-          listIn ?? portalTarget ?? document.body,
+          portalTarget ?? document.body,
         )}
     </div>
   )

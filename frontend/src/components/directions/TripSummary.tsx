@@ -10,49 +10,54 @@ interface TripSummaryProps {
   onSwap: () => void
   /** Opens the search screen on this stop's field. */
   onEdit: (id: string) => void
+  /** Under the places, across the card: Walk / Cycle, when to leave and Preferences. */
+  footer?: ReactNode
 }
 
 /** Phone, over the map with the routes: just where the trip starts and ends. Tapping a place changes the trip. */
-export function TripSummary({ stops, onBack, onSwap, onEdit }: TripSummaryProps) {
+export function TripSummary({ stops, onBack, onSwap, onEdit, footer }: TripSummaryProps) {
   const start = stops[0]
   const end = stops[stops.length - 1]
   const between = stops.length - 2
   const startLabel = start.place?.label ?? 'Choose start'
   const endLabel = end.place?.label ?? 'Where to?'
   return (
-    <PanelCard className="flex items-center gap-1 px-1.5 py-1.5">
-      <button type="button" className={iconButton} onClick={onBack} aria-label="Back to search">
-        <Icon name="back" size={20} />
-      </button>
-      <div className="min-w-0 flex-1">
-        <Place
-          icon={<span className="h-3 w-3 rounded-full border-[2.5px] border-fg" />}
-          text={startLabel}
-          empty={!start.place}
-          label={`Start: ${startLabel}`}
-          onClick={() => onEdit(start.id)}
-          divider
-        />
-        {between > 0 && (
+    <PanelCard>
+      <div className="flex items-center gap-1 px-1.5 py-1.5">
+        <button type="button" className={iconButton} onClick={onBack} aria-label="Back to search">
+          <Icon name="back" size={20} />
+        </button>
+        <div className="min-w-0 flex-1">
           <Place
-            icon={<span className="h-1.5 w-1.5 rounded-full bg-muted" />}
-            text={between === 1 ? '1 stop' : `${between} stops`}
-            label={between === 1 ? '1 stop' : `${between} stops`}
-            onClick={() => onEdit(stops[1].id)}
+            icon={<span className="h-3 w-3 rounded-full border-[2.5px] border-fg" />}
+            text={startLabel}
+            empty={!start.place}
+            label={`Start: ${startLabel}`}
+            onClick={() => onEdit(start.id)}
             divider
           />
-        )}
-        <Place
-          icon={<Icon name="pin" size={17} className="text-accent" />}
-          text={endLabel}
-          empty={!end.place}
-          label={`Destination: ${endLabel}`}
-          onClick={() => onEdit(end.id)}
-        />
+          {between > 0 && (
+            <Place
+              icon={<span className="h-1.5 w-1.5 rounded-full bg-muted" />}
+              text={between === 1 ? '1 stop' : `${between} stops`}
+              label={between === 1 ? '1 stop' : `${between} stops`}
+              onClick={() => onEdit(stops[1].id)}
+              divider
+            />
+          )}
+          <Place
+            icon={<Icon name="pin" size={17} className="text-accent" />}
+            text={endLabel}
+            empty={!end.place}
+            label={`Destination: ${endLabel}`}
+            onClick={() => onEdit(end.id)}
+          />
+        </div>
+        <button type="button" className={iconButton} onClick={onSwap} aria-label="Reverse trip" title="Reverse trip">
+          <Icon name="swap" size={20} />
+        </button>
       </div>
-      <button type="button" className={iconButton} onClick={onSwap} aria-label="Reverse trip" title="Reverse trip">
-        <Icon name="swap" size={20} />
-      </button>
+      {footer && <div className="border-t border-line px-3 py-2">{footer}</div>}
     </PanelCard>
   )
 }
