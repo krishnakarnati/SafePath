@@ -1424,3 +1424,57 @@ test('on a phone, Buddy Matching opens from the routes, under Preferences, with 
     await render(null)
   }
 })
+
+test('on a phone, only the latest "Your location" for a place can fill it: an earlier one answering late is dropped', async () => {
+  const asked: { found: (pos: unknown) => void }[] = []
+  Object.defineProperty(dom.window.navigator, 'geolocation', {
+    configurable: true,
+    value: { getCurrentPosition: (found: (pos: unknown) => void) => asked.push({ found }) },
+  })
+  const at = (latitude: number, longitude: number) => ({ coords: { latitude, longitude, accuracy: 10 } })
+  const destination = () =>
+    [...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label')?.startsWith('Destination: '))!
+  const yourLocation = () =>
+    [...searchScreen()!.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.startsWith('Your location'))!
+  const locateDestination = async () => {
+    await act(async () => destination().click())
+    await settle()
+    await act(async () => yourLocation().click())
+    await settle()
+  }
+  try {
+    await phonePlanner()
+    const { api } = await server.ssrLoadModule('/src/api/client.ts')
+    const sent: RouteRequest[] = []
+    const route = api.postRoute
+    api.postRoute = async (request: RouteRequest, ...rest: unknown[]) => {
+      sent.push(request)
+      return route(request, ...rest)
+    }
+    await planTrip()
+    // Your location, then another destination before it comes, then Your location again.
+    await locateDestination()
+    await pickPlace('Wilfrid Laurier University')
+    await locateDestination()
+    assert.equal(asked.length, 2)
+
+    // The first answers late: dropped, and the editor stays open for the second.
+    await act(async () => asked[0].found(at(43.41, -80.41)))
+    await settle()
+    assert.ok(searchScreen(), 'still waiting for the latest one')
+    assert.equal(destination(), undefined)
+
+    // The second fills the destination.
+    await act(async () => asked[1].found(at(43.47, -80.54)))
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 450)))
+    await settle()
+    assert.ok(onRoutes())
+    assert.equal(destination().getAttribute('aria-label'), 'Destination: Your location')
+    assert.deepEqual(sent.at(-1)!.destination, { lat: 43.47, lng: -80.54 })
+    assert.ok(!sent.some((r) => r.destination.lat === 43.41), 'the earlier fix was never routed to')
+    api.postRoute = route
+  } finally {
+    await render(null)
+    Reflect.deleteProperty(dom.window.navigator, 'geolocation')
+  }
+})

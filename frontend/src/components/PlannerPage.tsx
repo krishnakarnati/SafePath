@@ -470,9 +470,10 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   }, [])
 
   // --- Places & location ---
-  // The fields "Your location" is on its way for. Choosing something else for one of them meanwhile wins: the late fix
-  // is dropped, so it can't replace that choice.
-  const locatingFor = useRef(new Set<Field>())
+  // The fields "Your location" is on its way for, each with its latest lookup. Only that lookup may fill the field: an
+  // earlier one answering late is dropped, and so is the latest once something else is chosen for the field.
+  const locatingFor = useRef(new Map<Field, number>())
+  const lastLookup = useRef(0)
   const setField = useCallback((field: Field, value: PlaceValue | null) => {
     if (locatingFor.current.delete(field)) setLocating(locatingFor.current.size > 0)
     setStops((prev) => prev.map((s) => (s.id === field ? { ...s, place: value } : s)))
@@ -483,13 +484,15 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   /** Fills `field` (`start`: the trip's start) with where you are, unless something else is chosen for it first. */
   const locateInto = useCallback((field: Field, start: boolean) => {
     setFocusStop(null)
-    locatingFor.current.add(field)
+    const lookup = ++lastLookup.current
+    locatingFor.current.set(field, lookup)
     setLocating(true)
     setLocateError(null)
     void getPosition().then(
       (p) => {
         setUserPosition(p)
-        if (!locatingFor.current.delete(field)) return
+        if (locatingFor.current.get(field) !== lookup) return
+        locatingFor.current.delete(field)
         setLocating(locatingFor.current.size > 0)
         // Not setField: a place being picked on the map meanwhile stays in pick mode.
         setStops((prev) =>
@@ -500,7 +503,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         setFocusStop(null)
       },
       (err: LocationError) => {
-        if (!locatingFor.current.delete(field)) return
+        if (locatingFor.current.get(field) !== lookup) return
+        locatingFor.current.delete(field)
         setLocating(locatingFor.current.size > 0)
         // Nothing was chosen, so the search screen stays open, with the reason.
         setLocateFromSearch(false)
