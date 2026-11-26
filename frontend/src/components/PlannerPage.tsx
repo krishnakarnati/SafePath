@@ -570,19 +570,28 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     })
   }
   const here = (p: LatLng): PlaceValue => ({ position: p, label: 'Your location', source: 'gps' })
+  /** Selects `kind` now, and keeps it through the trip change about to happen (if the trip does change). */
+  const selectForNewTrip = (kind: RouteKind, tripChanges: boolean) => {
+    setSelectedKind(kind)
+    if (tripChanges) setNextKind(kind)
+  }
+  const samePoint = (a: LatLng | undefined, b: LatLng) => a?.lat === b.lat && a?.lng === b.lng
   /** A new comfort route from where you are that keeps away from the spot you reported. */
   const rerouteFromHere = (p: LatLng) => {
     setTripAvoid({ key: avoidKey, areas: [...tripAvoidAreas, p].slice(-maxAreas) })
-    setSelectedKind('comfort')
-    if (!origin || origin.position.lat !== p.lat || origin.position.lng !== p.lng) setNextKind('comfort')
+    selectForNewTrip('comfort', !samePoint(origin?.position, p))
     setOrigin(here(p))
     setDetailsOpen(false)
     setReportHere(null)
   }
+  /** Straight to the nearest police or hospital: the quickest way there, whatever was selected. */
   const walkToHelp = (p: LatLng, place: Business) => {
+    const to = { lat: place.lat, lng: place.lng }
+    const sameTrip = stops.length === 2 && samePoint(stops[0].place?.position, p) && samePoint(stops[1].place?.position, to)
+    selectForNewTrip('fastest', !sameTrip)
     setStops([
       { id: 'start', place: here(p) },
-      { id: 'end', place: { position: { lat: place.lat, lng: place.lng }, label: businessName(place), source: 'search' } },
+      { id: 'end', place: { position: to, label: businessName(place), source: 'search' } },
     ])
     setPanTarget(null)
     setDetailsOpen(false)

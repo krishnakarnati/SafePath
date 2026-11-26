@@ -105,7 +105,7 @@ stops is assumed. Your existing feature store works without a data rebuild.
 - **Directions**: From/To with "use my location", "choose on map" and swap; "Leave now ▾" (or a date
   and time, Waterloo time) with an "After dark" note; **Preferences** (four factors, Off → A lot).
 - **Routes**: one row per distinct path (identical paths are merged, e.g. "Balanced · Most
-  comfortable"). The fastest (normal) route is selected by default. The selected row shows the
+  comfortable"). The most comfortable route is selected by default. The selected row shows the
   reason and a Details button; the map colours its segments by comfort (red → green); other routes
   are grey and can be tapped.
 - **Details**: why, main streets, near-streetlights share, open businesses, comfort score, places
