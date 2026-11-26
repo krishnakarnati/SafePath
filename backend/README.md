@@ -20,7 +20,7 @@ uv run pytest                   # unit + API tests, and the latency test once da
 | `safepath/router.py` | per-request conditions (night, open businesses, bar hours), Dijkstra (SciPy `csgraph`) for fastest/balanced/comfort, route metrics, one-line reason |
 | `safepath/opening_hours.py` | OSM `opening_hours` → 672 × 15-min weekly slots |
 | `safepath/store.py` | loads the feature store (file or Supabase) into numpy arrays + a CSR walk graph |
-| `safepath/ask.py` | spoken requests (#16): Gemini hears a recording and fills a fixed JSON schema, checked here; per-device and daily caps |
+| `safepath/ask.py` | spoken SafePath controls: Gemini fills a fixed trip/preferences/panel schema, checked here; per-device and daily caps |
 | `safepath/feedback.py` | route ratings, segment reports, study responses (Supabase or local JSONL); shared-report aggregation |
 | `safepath/api.py` | HTTP API — contract in [`../docs/API.md`](../docs/API.md) |
 | `safepath/config.py` | factors, default weights and every threshold the user study will tune |

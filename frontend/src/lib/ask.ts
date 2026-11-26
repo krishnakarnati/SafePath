@@ -170,7 +170,14 @@ export function tripFromAsk(
 
 /** The route to show: the one asked for, or the most comfortable when only preferences changed (fastest ignores them). */
 export function askedRoute(answer: AskResponse): RouteKind | null {
-  return answer.route ?? (Object.keys(answer.weights).length ? 'comfort' : null)
+  return answer.route ??
+    (answer.intent === 'walk' &&
+    (Object.keys(answer.weights ?? {}).length > 0 ||
+      Object.keys(answer.weight_adjustments ?? {}).length > 0 ||
+      Object.keys(answer.cycling_preferences ?? {}).length > 0 ||
+      Object.keys(answer.cycling_adjustments ?? {}).length > 0)
+      ? 'comfort'
+      : null)
 }
 
 const tokens = (s: string) =>

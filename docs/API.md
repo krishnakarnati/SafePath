@@ -191,7 +191,7 @@ when a user taps a business (search by name near `lat/lng`).
 
 ## `POST /ask`
 
-A spoken request ("Get me home, avoid the bar strip") that Gemini hears and reads into planner fields
+A spoken request that Gemini maps to checked planner and app-control fields
 (#16). Available when `/config` says `ask.enabled` (the server has `GEMINI_API_KEY`). The app records
 up to `max_seconds`, stopping after a pause.
 
@@ -212,14 +212,24 @@ up to `max_seconds`, stopping after a pause.
   "stops": [],
   "departure": null,
   "weights": { "bars": 3 },
-  "route": null
+  "weight_adjustments": {},
+  "route": null,
+  "panel": null,
+  "mode": null,
+  "preference_scope": "trip",
+  "cycling_preferences": {},
+  "cycling_adjustments": {},
+  "layers": {},
+  "map_type": null,
+  "theme": null,
+  "trip_action": null
 }
 ```
 
 - `heard`: what the person said, as Gemini heard it (at most 200 characters; `""` if no one spoke). The
   app shows it so people can tell when they were misheard.
-- `intent`: `walk`; `other` (not about a walk, every other field empty); or `unclear` (about a walk, but
-  nothing usable).
+- `intent`: `walk` for a trip request, `control` for an app-only command, `other` for unsupported requests,
+  or `unclear` when the request has no usable command.
 - `emergency`: the person says they are in danger right now. The app then shows "call 911" first,
   whatever the intent.
 - Places are `{ "kind": "current_location" }`, `{ "kind": "home" }` or `{ "kind": "place", "query": "..." }`,
@@ -227,8 +237,18 @@ up to `max_seconds`, stopping after a pause.
   so the server never sees where it is. At most 5 `stops`.
 - `departure`: `{ "mode": "now" }`, `{ "mode": "at", "date": "2026-11-13", "time": "23:00" }` (Toronto wall
   time, within the next 7 days) or `null`.
-- `weights`: only the factors the request asks about, 0–3. The app applies them to this trip only.
+- `weights`: only the walking comfort factors the request asks about, 0–3. `preference_scope` is `trip` or
+  `saved`; saved changes update the user's existing device/account preference storage.
+- `weight_adjustments`: relative `increase`/`decrease` requests; the app changes one walking preference step,
+  within its configured range.
 - `route`: `fastest`, `balanced`, `comfort` or `null`.
+- `panel`: a supported app panel/page (`preferences`, `buddy`, `avoid_places`, `home`, `account`, `about`, `layers`,
+  `directions`, `route_details`, `study`, `planner`, `privacy`, `terms`) or `null`.
+- `mode`: `walking`, `cycling` or `null`; cycling preference values are the existing 0/25/60/100 levels.
+- `cycling_adjustments`: relative changes move a cycling setting by one existing UI level.
+- `layers`: requested visibility changes for streetlights, businesses, police/hospitals and heatmap.
+- `map_type` and `theme`: requested map style and app theme, or `null`.
+- `trip_action`: `swap`, `clear` or `null`.
 
 The model fills a fixed JSON schema and the server checks every field; apart from `heard`, the app
 never shows model text. Recordings and text are never stored or logged. A request in an unsupported

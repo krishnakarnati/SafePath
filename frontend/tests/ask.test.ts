@@ -37,7 +37,17 @@ const answer = (over: Partial<AskResponse> = {}): AskResponse => ({
   stops: [],
   departure: null,
   weights: {},
+  weight_adjustments: {},
   route: null,
+  panel: null,
+  mode: null,
+  preference_scope: 'trip',
+  cycling_preferences: {},
+  cycling_adjustments: {},
+  layers: {},
+  map_type: null,
+  theme: null,
+  trip_action: null,
   ...over,
 })
 const trip = (...places: (PlaceValue | null)[]): TripStop[] =>

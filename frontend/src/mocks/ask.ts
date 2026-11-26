@@ -22,8 +22,42 @@ export function mockAsk(text: string): AskResponse {
     stops: [],
     departure: /\bnow\b/.test(t) ? { mode: 'now' } : null,
     weights,
+    weight_adjustments: {},
     route: /fast|quick/.test(t) ? 'fastest' : null,
+    panel: /buddy/.test(t)
+      ? 'buddy'
+      : /preferences|settings/.test(t)
+        ? 'preferences'
+        : /sign in|account/.test(t)
+          ? 'account'
+          : /places to avoid|avoid places/.test(t)
+            ? 'avoid_places'
+            : /about/.test(t)
+              ? 'about'
+              : /layers/.test(t)
+                ? 'layers'
+                : /home settings|saved home/.test(t)
+                  ? 'home'
+                  : null,
+    mode: /cycl|bike/.test(t) ? 'cycling' : null,
+    preference_scope: /my preferences|my settings|always|from now on/.test(t) ? 'saved' : 'trip',
+    cycling_preferences: {},
+    cycling_adjustments: {},
+    layers: {},
+    map_type: /satellite/.test(t) ? 'satellite' : null,
+    theme: /dark mode/.test(t) ? 'dark' : /light mode/.test(t) ? 'light' : null,
+    trip_action: /swap|reverse/.test(t) ? 'swap' : /clear|reset/.test(t) ? 'clear' : null,
   }
-  if (!destination && !Object.keys(weights).length && !answer.route) answer.intent = answer.emergency ? 'other' : 'unclear'
+  if (/street.?lights?|lighting/.test(t)) answer.layers.lighting = !/turn off|hide|disable/.test(t)
+  if (/businesses|shops|caf/.test(t) && /show|turn|hide|disable|enable/.test(t))
+    answer.layers.businesses = !/turn off|hide|disable/.test(t)
+  if (/heatmap/.test(t)) answer.layers.heatmap = !/turn off|hide|disable/.test(t)
+  if (!destination && !Object.keys(weights).length && !answer.route) {
+    answer.intent = answer.panel || answer.mode || answer.map_type || answer.theme || Object.keys(answer.layers).length || answer.trip_action
+      ? 'control'
+      : answer.emergency
+        ? 'other'
+        : 'unclear'
+  }
   return answer
 }

@@ -11,8 +11,8 @@ import { Dialog } from '../ui/Dialog'
 import { Icon } from '../ui/Icon'
 import { HomeForm } from './Home'
 
-const EXAMPLE = '“Get me home, avoid the bar strip”'
-const OTHER = 'I can only plan a walk in Waterloo Region. Say where you’re going, and when or what matters to you.'
+const EXAMPLE = '“Open Buddy Matching” or “Always prefer well-lit cycling routes”'
+const OTHER = 'I couldn’t match that to a SafePath command. Try asking for a route, a preference change, or one of the app’s panels.'
 const UNCLEAR = 'I couldn’t tell where you want to go. Try naming a place, like “Laurier to Uptown”.'
 const NOTHING = 'I didn’t catch that. Try again a little closer to the microphone.'
 const OFFLINE = 'You’re offline. Spoken requests need a connection.'
@@ -35,9 +35,9 @@ function micMessage(err: unknown): string | null {
 }
 
 /**
- * Spoken requests: listens as soon as it opens, Gemini on the server hears the recording, and the trip
- * is filled in. Apart from what the person said, everything shown is the app's own wording. The
- * recording is never kept.
+ * Spoken requests: listens as soon as it opens, Gemini understands the command, and the planner applies
+ * the requested trip, setting, or app navigation. Apart from what the person said, everything shown is
+ * the app's own wording. The recording is never kept.
  */
 export function AskDialog({
   open,
@@ -78,6 +78,11 @@ export function AskDialog({
 
   const proceed = async (answer: AskResponse, homeNow: LatLng | null, signal: AbortSignal) => {
     const heard = answer.heard || undefined
+    if (answer.intent === 'control') {
+      onApply(answer, { stops: [] })
+      onClose()
+      return
+    }
     if (answer.intent !== 'walk') {
       return setStep({ kind: 'message', heard, message: !heard ? NOTHING : answer.intent === 'other' ? OTHER : UNCLEAR })
     }
@@ -144,7 +149,7 @@ export function AskDialog({
   const heard = step.kind === 'home' || step.kind === 'danger' ? step.answer.heard : 'heard' in step ? step.heard : undefined
 
   return (
-    <Dialog open={open} onClose={onClose} title="Say where you’re going">
+    <Dialog open={open} onClose={onClose} title="Control SafePath by voice">
       <div className="space-y-4">
         {step.kind === 'danger' && (
           <div role="alert" className="space-y-2 rounded-xl border-2 border-danger p-3">
@@ -222,7 +227,7 @@ export function AskDialog({
         )}
 
         <p className="text-[13px] text-muted">
-          Your recording goes to Google Gemini to fill in your trip; SafePath doesn’t keep it. In an emergency, call 911.{' '}
+          Your recording goes to Google Gemini to understand your SafePath request; SafePath doesn’t keep it. In an emergency, call 911.{' '}
           <a href="/privacy.html" target="_blank" rel="noopener" className="underline">
             Privacy
           </a>

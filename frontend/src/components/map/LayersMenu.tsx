@@ -108,6 +108,8 @@ export function LayersMenu({
   placement,
   loading,
   compact = false,
+  open,
+  onOpenChange,
 }: {
   value: LayerVisibility
   onChange: (v: LayerVisibility) => void
@@ -120,6 +122,8 @@ export function LayersMenu({
   loading?: Partial<Record<keyof LayerVisibility, boolean>>
   /** Phone: the layers as a row of icons with their names, no descriptions, so the panel covers little of the map. */
   compact?: boolean
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }) {
   const satellite = onMapTypeChange !== undefined && mapType === 'satellite'
   // Accented while something in it is on, satellite too while its switch is in here. On the icon: the button's own
@@ -130,6 +134,8 @@ export function LayersMenu({
       label="Map layers"
       placement={placement}
       className={compact ? 'w-max' : 'w-72'}
+      open={open}
+      onOpenChange={onOpenChange}
       trigger={({ open, toggle, controls }) => (
         <button
           type="button"

@@ -2,6 +2,9 @@ import { cyclingErrorMessage } from '../lib/cyclingPresentation'
 import type { TransportMode } from '../api/types'
 import {
   CYCLING_DEFAULTS,
+  CYCLING_FACTORS,
+  cyclingLevelValue,
+  cyclingValueLevel,
   storedCyclingPreferences,
   storeCyclingPreferences,
   storedTransportMode,
@@ -203,6 +206,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const mapsAvailable = useMapsAvailable()
   const desktop = useIsDesktop()
   const [buddyOpen, setBuddyOpen] = useState(false)
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false)
   const vh = useViewportHeight()
   const config = useFetch('config', (signal) => api.getConfig({ signal }))
   const cfg = config.data
@@ -327,6 +331,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
 
   // --- UI state ---
   const [layersVis, setLayersVis] = useState<LayerVisibility>({ lighting: false, businesses: false, help: false })
+  const [layersMenuOpen, setLayersMenuOpen] = useState(false)
   const [mapType, setMapType] = useState<MapType>(storedMapType)
   const changeMapType = useCallback((next: MapType) => {
     setMapType(next)
@@ -615,27 +620,142 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     }
   }
 
-  /** Fills in the trip from a spoken request. Its route stays selected (e.g. once "Your location" arrives) until Back. */
+  /** Applies a spoken SafePath command, then uses the normal trip planner for any requested route. */
   const applyAsk = (answer: AskResponse, found: FoundPlaces) => {
-    const next = tripFromAsk(stops, found, uuid)
+    const weightAdjustments = answer.weight_adjustments ?? {}
+    const cyclingPreferencesAsked = answer.cycling_preferences ?? {}
+    const cyclingAdjustments = answer.cycling_adjustments ?? {}
+    const layerChanges = answer.layers ?? {}
+    const next = answer.intent === 'walk' && !answer.trip_action ? tripFromAsk(stops, found, uuid) : null
+    const walkingBase = answer.preference_scope === 'saved' ? weightsOverride ?? defaultWeights(cfg) : weights ?? defaultWeights(cfg)
+    const walkingUpdates: Partial<Weights> = { ...answer.weights }
+    for (const factor of cfg?.factors ?? []) {
+      if (walkingUpdates[factor.key] !== undefined) continue
+      const adjustment = weightAdjustments[factor.key]
+      if (!adjustment) continue
+      const current = walkingBase?.[factor.key] ?? factor.default_weight
+      walkingUpdates[factor.key] = Math.max(
+        factor.min,
+        Math.min(factor.max, current + (adjustment === 'increase' ? 1 : -1)),
+      )
+    }
+    const cyclingUpdates = { ...cyclingPreferencesAsked }
+    for (const { key } of CYCLING_FACTORS) {
+      if (cyclingUpdates[key] !== undefined) continue
+      const adjustment = cyclingAdjustments[key]
+      if (!adjustment) continue
+      const currentLevel = cyclingValueLevel(cyclingPreferences[key])
+      const nextLevel = Math.max(0, Math.min(3, currentLevel + (adjustment === 'increase' ? 1 : -1)))
+      cyclingUpdates[key] = cyclingLevelValue(nextLevel)
+    }
+    if (answer.mode) changeMode(answer.mode)
     const kind = askedRoute(answer)
     if (kind) {
       setAskedKind(kind)
       setSelectedKind(kind)
     }
-    setStops(next.stops)
-    if (answer.departure) setDeparture(answer.departure)
-    setTripChanges((prev) => ({ ...prev, ...answer.weights }))
-    setAskNotice(unfilledNotice(next.missing, next.unclear))
-    setDirectionsOpen(true)
-    setSheetSnap('peek')
+    if (Object.keys(walkingUpdates).length && answer.preference_scope === 'saved') {
+      const base = weightsOverride ?? defaultWeights(cfg)
+      if (base) setWeights({ ...base, ...walkingUpdates })
+      const changedKeys = new Set(Object.keys(walkingUpdates))
+      setTripChanges((prev) => Object.fromEntries(Object.entries(prev).filter(([key]) => !changedKeys.has(key))))
+    }
+    if (Object.keys(cyclingUpdates).length) {
+      changeCyclingPreferences({ ...cyclingPreferences, ...cyclingUpdates, route_directness: 50 })
+    }
+    if (answer.trip_action === 'swap') {
+      swapTrip()
+      setDirectionsOpen(true)
+      setSheetSnap('peek')
+    } else if (answer.trip_action === 'clear') {
+      back()
+    }
+    if (next) {
+      setStops(next.stops)
+      if (answer.departure) setDeparture(answer.departure)
+      if (Object.keys(walkingUpdates).length && answer.preference_scope === 'trip') {
+        setTripChanges((prev) => ({ ...prev, ...walkingUpdates }))
+      }
+      setAskNotice(unfilledNotice(next.missing, next.unclear))
+      setDirectionsOpen(true)
+      setSheetSnap('peek')
+    } else {
+      setAskNotice(null)
+    }
+
+    if (Object.keys(layerChanges).length) {
+      const nextLayers = { ...layersVis }
+      for (const key of ['lighting', 'businesses', 'help'] as const) {
+        if (layerChanges[key] !== undefined) nextLayers[key] = layerChanges[key]
+      }
+      if (layerChanges.heatmap === true) nextLayers.lighting = true
+      changeLayers(nextLayers)
+      if (layerChanges.heatmap !== undefined) changeHeatmap(layerChanges.heatmap)
+    }
+    if (answer.map_type) changeMapType(answer.map_type)
+    if (answer.theme) theme.set(answer.theme)
+
+    switch (answer.panel) {
+      case 'preferences':
+        setPrefsOpen(true)
+        break
+      case 'buddy':
+        setBuddyOpen(true)
+        break
+      case 'avoid_places':
+        setAvoidOpen(true)
+        break
+      case 'home':
+        setHomeOpen(true)
+        break
+      case 'about':
+        setAboutOpen(true)
+        break
+      case 'layers':
+        setLayersMenuOpen(true)
+        break
+      case 'directions':
+        setDirectionsOpen(true)
+        setSheetSnap('peek')
+        break
+      case 'route_details':
+        if (routeData && selectedGroup) setDetailsOpen(true)
+        else {
+          setDirectionsOpen(true)
+          setSheetSnap('peek')
+          setAskNotice('Plan a route first to see its details.')
+        }
+        break
+      case 'account':
+        setAccountMenuOpen(true)
+        break
+      case 'privacy':
+        window.location.assign('/privacy.html')
+        break
+      case 'terms':
+        window.location.assign('/terms.html')
+        break
+      case 'study':
+        window.location.assign('#/study')
+        break
+      case 'planner':
+        window.location.assign('#/')
+        break
+    }
+    if (!answer.panel && Object.keys(walkingUpdates).length && answer.preference_scope === 'saved') setPrefsOpen(true)
+    else if (!answer.panel && Object.keys(cyclingUpdates).length) setPrefsOpen(true)
+    else if (!answer.panel && answer.mode) {
+      setDirectionsOpen(true)
+      setSheetSnap('peek')
+    }
+
     setSearchOpen(false)
     setSearchField(null)
     setPanTarget(null)
     setPickMode(null)
     setFocusStop(null)
-    if (next.locateOrigin) locateAsOrigin()
-    else if (!next.stops[0].place) ensureOrigin()
+    if (next?.locateOrigin) locateAsOrigin()
+    else if (next && !next.stops[0].place) ensureOrigin()
   }
 
   // --- Report while walking (#57) ---
@@ -1235,6 +1355,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       placement={desktop ? 'top-start' : routeView ? 'top-end' : 'bottom-end'}
       loading={{ lighting: lighting.loading, businesses: businessesLayerData.loading, help: helpLayerData.loading }}
       compact={!desktop}
+      open={layersMenuOpen}
+      onOpenChange={setLayersMenuOpen}
     />
   )
 
@@ -1249,6 +1371,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       onHome={askEnabled ? () => setHomeOpen(true) : undefined}
       homeSet={home !== null}
       inBar={inBar}
+      open={accountMenuOpen}
+      onOpenChange={setAccountMenuOpen}
     />
   )
 

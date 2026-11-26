@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useBackClose } from '../../hooks/useBackClose'
 import { onViewportChange, visibleViewport } from '../../lib/sheet'
 
@@ -11,6 +11,9 @@ interface PopoverProps {
   children: (close: () => void) => ReactNode
   placement?: Placement
   className?: string
+  /** Optional controlled state for opening a popover from another app control. */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
   /** Classes for the wrapper around trigger + panel (e.g. margins, min-w-0 for truncation). */
   wrapperClassName?: string
 }
@@ -67,9 +70,17 @@ export function Popover({
   children,
   placement = 'bottom-end',
   className = '',
+  open: controlledOpen,
+  onOpenChange,
   wrapperClassName = '',
 }: PopoverProps) {
-  const [open, setOpen] = useState(false)
+  const [internalOpen, setInternalOpen] = useState(false)
+  const open = controlledOpen ?? internalOpen
+  const setOpen = useCallback((next: boolean | ((previous: boolean) => boolean)) => {
+    const value = typeof next === 'function' ? next(open) : next
+    if (controlledOpen === undefined) setInternalOpen(value)
+    onOpenChange?.(value)
+  }, [controlledOpen, onOpenChange, open])
   // The press on the cover that closed the popover isn't over yet.
   const [closing, setClosing] = useState(false)
   const covered = open || closing
@@ -101,7 +112,7 @@ export function Popover({
       document.removeEventListener('pointerdown', onDown)
       document.removeEventListener('keydown', onKey)
     }
-  }, [open])
+  }, [open, setOpen])
 
   // On a small phone, under a tall From/To card, the panel opens the other way when it doesn't fit and there's more room
   // there (decided as it opens, so it doesn't jump), and scrolls when it's still too tall. It keeps at least 120px.
@@ -150,7 +161,7 @@ export function Popover({
       el.removeEventListener('wheel', wheel)
       el.removeEventListener('click', noop)
     }
-  }, [covered])
+  }, [covered, setOpen])
 
   return (
     <div ref={ref} className={`pointer-events-auto relative ${wrapperClassName}`}>
