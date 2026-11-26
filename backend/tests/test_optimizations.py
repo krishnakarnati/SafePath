@@ -74,14 +74,18 @@ def test_concurrent_searches_never_modify_shared_topology_or_costs():
         np.testing.assert_array_equal(a, b)
 
 
-def test_report_refresh_runs_once_and_preserves_only_unchanged_state(client, monkeypatch):
+@pytest.mark.parametrize('uptime', [0., 5., 100_000.])
+def test_report_refresh_runs_once_and_preserves_only_unchanged_state(client, monkeypatch, uptime):
     calls = []
     def reports():
         calls.append(True)
         sleep(.03)
         return []
     monkeypatch.setattr(api.state.feedback, 'segment_reports', reports)
-    api.state.reports_loaded_at = 0
+    # A fresh CI runner can have less than REPORT_REFRESH_S on its monotonic
+    # clock. Zero is not necessarily expired, and the clock has no fixed epoch.
+    monkeypatch.setattr(api, 'time', SimpleNamespace(monotonic=lambda: uptime))
+    api.state.reports_loaded_at = float('-inf')
     walker = BuddyWalker(api.state.store)
     cached = walker.walk(A, B, WHEN, ZERO, [])
     with ThreadPoolExecutor(max_workers=6) as pool:
