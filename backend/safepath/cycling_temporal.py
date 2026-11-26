@@ -39,6 +39,8 @@ class CyclingTemporal:
         self.fractions = np.asarray(fractions, dtype=float)
         self.edge_rows = np.array([engine.router.node_index[e.u] for e in engine.router.edges])
         self.counts = np.bincount(self.rows, minlength=len(self.lit))
+        self.link_order = np.argsort(self.rows, kind='stable')
+        self.link_offsets = np.r_[0, np.cumsum(self.counts)]
 
     @classmethod
     def from_store(cls, engine, store, cache=CACHE):
@@ -144,10 +146,11 @@ class CyclingTemporal:
                     fractions.append(float(shapely.line_locate_point(lines[row], points[poi], normalized=True)))
         return lit, known, np.asarray(rows, dtype=int), np.asarray(pois, dtype=int), np.asarray(fractions)
 
-    def initial_times(self, baseline):
+    def initial_times(self, baseline, distances=None):
         router = self.engine.router
         start = router.node_index[baseline['snapped_origin']['node_id']]
-        distances = dijkstra(router.csr, directed=True, indices=start)
+        if distances is None:
+            distances = dijkstra(router.csr, directed=True, indices=start)
         eta = distances[self.edge_rows] / (self.engine.policy.cycling_speed_kmh / 3.6)
         eta[~np.isfinite(eta)] = 0  # Endpoint-only paths are corrected by actual-route refinement.
         # Origin connector only: the destination connector happens after all edges.
@@ -185,7 +188,8 @@ class CyclingTemporal:
             links = np.arange(len(self.rows))
             link_rows = self.rows
         else:
-            links = np.array([i for i, row in enumerate(self.rows) if int(row) in positions], dtype=int)
+            chunks = [self.link_order[self.link_offsets[row]:self.link_offsets[row + 1]] for row in positions]
+            links = np.sort(np.concatenate(chunks)) if chunks else np.array([], dtype=int)
             link_rows = np.array([positions[int(self.rows[i])] for i in links], dtype=int)
         poi = self.pois[links]
         encounter = eta[link_rows] + duration[link_rows] * self.fractions[links]

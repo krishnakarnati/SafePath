@@ -18,6 +18,7 @@ from scipy import sparse
 
 from . import cycling_attributes as roads
 from . import cycling_facilities as facilities
+from .computation import checkpoint
 from .cycling_comfort_model import (
     DEFAULT_POLICY,
     CyclingComfortPolicy,
@@ -101,7 +102,7 @@ class WeightedRouterView(CyclingRouter):
 class CyclingComfortRouter:
     """Immutable reusable numeric components; SQLite is closed before routing."""
 
-    def __init__(self, router, attribute_rows, *, policy=DEFAULT_POLICY):
+    def __init__(self, router, attribute_rows, *, policy=DEFAULT_POLICY, _components=None):
         self.temporal = None
         self.router = router
         self.policy = CyclingComfortPolicy.model_validate(policy)
@@ -110,21 +111,27 @@ class CyclingComfortRouter:
                             for zone, (rows, cols, _) in router.endpoint_zone_arcs.items()}
         self.lengths = np.array([e.length for e in router.edges], dtype=float)
         self.times = self.lengths / (self.policy.cycling_speed_kmh / 3.6)
-        self.components = {}
-        for i, (edge, (road, infrastructure)) in enumerate(zip(router.edges, attribute_rows, strict=True)):
-            values = edge_components(edge, road, infrastructure)
-            if not self.components:
-                self.components = {key: np.empty(len(router.edges), dtype=float) for key in values}
-            for key, value in values.items():
-                if not np.isfinite(value):
-                    raise CyclingCacheInvalid(f'Nonfinite cycling component {key} on {edge.identifier}')
-                self.components[key][i] = value
+        if _components is not None:
+            self.components = _components
+        else:
+            self.components = {}
+            for i, (edge, (road, infrastructure)) in enumerate(zip(router.edges, attribute_rows, strict=True)):
+                values = edge_components(edge, road, infrastructure)
+                if not self.components:
+                    self.components = {key: np.empty(len(router.edges), dtype=float) for key in values}
+                for key, value in values.items():
+                    if not np.isfinite(value):
+                        raise CyclingCacheInvalid(f'Nonfinite cycling component {key} on {edge.identifier}')
+                    self.components[key][i] = value
         self.index = {(e.u, e.v, e.key): i for i, e in enumerate(router.edges)}
         for array in (self.lengths, self.times, *self.components.values()):
             array.flags.writeable = False
 
     @classmethod
     def from_caches(cls, router, *, policy=DEFAULT_POLICY):
+        from . import cycling_comfort_model as model
+        from .array_cache import read_arrays, write_arrays
+        from .cycling_runtime import digest
         def stream(road_cache, infrastructure_cache):
             query = 'SELECT u,v,edge_key,attributes FROM edges ORDER BY u,v,edge_key'
             for road, infra in zip(road_cache.connection.execute(query), infrastructure_cache.connection.execute(query), strict=True):
@@ -133,12 +140,33 @@ class CyclingComfortRouter:
                 yield road[:3], (orjson.loads(road[3]), orjson.loads(infra[3]))
 
         with roads.CyclingRoadAttributes(router) as road_cache, facilities.CyclingInfrastructureAttributes(router) as infra_cache:
+            # The authoritative cache constructors above still validate sources and edge counts.
+            # A derivative only skips repeated JSON parsing/component calculation.
+            identity = None
+            path = Path(roads.CACHE).with_name('comfort_components.npz')
+            try:
+                identity = dict(schema=1, graph=router.validation['graph_content_sha256'],
+                                road=digest(roads.CACHE), infrastructure=digest(facilities.CACHE),
+                                code=[digest(__file__), digest(model.__file__), digest(roads.__file__),
+                                      digest(facilities.__file__)])
+            except OSError:
+                pass  # Injected/in-memory caches and read-only environments remain supported.
+            names = tuple(edge_components(router.edges[0], {}, {})) if router.edges else ()
+            if identity is not None:
+                components = read_arrays(path, identity, names, len(router.edges))
+                if components is not None:
+                    return cls(router, (), policy=policy, _components=components)
             def rows():
                 for edge, (key, attributes) in zip(router.edges, stream(road_cache, infra_cache), strict=True):
                     if key != (edge.u, edge.v, edge.key):
                         raise CyclingCacheInvalid('Cycling attribute cache does not match routing edge order')
                     yield attributes
-            return cls(router, rows(), policy=policy)
+            result = cls(router, rows(), policy=policy)
+            if identity is not None:
+                # Do not publish a derivative of files replaced midway through the scan.
+                if digest(roads.CACHE) == identity['road'] and digest(facilities.CACHE) == identity['infrastructure']:
+                    write_arrays(path, identity, result.components)
+            return result
 
     def _metrics(self, route, stress, route_stress=None):
         ids = np.array([self.index[e['u'], e['v'], e['key']] for e in route['edges']], dtype=int)
@@ -208,14 +236,17 @@ class CyclingComfortRouter:
         return route
 
     def alternatives(self, origin, destination, preferences=None, *, max_snap_m=DEFAULT_MAX_SNAP_M, departure_time=None):
+        checkpoint()
         started = perf_counter()
         preferences = CyclingPreferences.model_validate({} if preferences is None else preferences)
         stress = stress_components(self.components, preferences)
-        baseline = self.router.route(origin, destination, max_snap_m=max_snap_m)
+        baseline_path = self.router.find_path(origin, destination, max_snap_m=max_snap_m)
+        baseline = self.router.render_path(baseline_path)
         from .router import local_time
 
         when = local_time(departure_time)
         temporal = self.temporal
+        evaluations = {}
         def measure(result):
             if temporal is None:
                 measured = self._metrics(result, stress)
@@ -224,6 +255,7 @@ class CyclingComfortRouter:
                 return measured
             ids, eta = temporal.route_times(result)
             evaluation = temporal.evaluate(when, eta, ids)
+            evaluations[tuple(e['cycling_edge_id'] for e in result['edges'])] = (ids, evaluation)
             measured = self._metrics(result, stress, temporal.stress(stress[ids], preferences, evaluation))
             measured['time_aware'] = temporal.metrics(measured, evaluation)
             measured['warnings'].extend(measured['time_aware']['limitations'])
@@ -231,7 +263,7 @@ class CyclingComfortRouter:
                 segment.update(dark_fraction=float(dark), streetlight_proximity=float(lit), expected_open_businesses=int(count))
             return measured
         fastest = measure(baseline)
-        initial_eta = temporal.initial_times(baseline) if temporal is not None else None
+        initial_eta = temporal.initial_times(baseline, baseline_path.distances) if temporal is not None else None
         initial_stress = temporal.stress(stress, preferences, temporal.evaluate(when, initial_eta)) if temporal is not None else stress
         searches = 0
         candidates = [fastest]
@@ -248,21 +280,22 @@ class CyclingComfortRouter:
                 # Bounded refinement: estimates generate candidates, but selection
                 # uses actual UTC elapsed times on each candidate, never static ETA claims.
                 for _iteration in range(3 if temporal is not None and (preferences.lighting or preferences.businesses) else 1):
+                    checkpoint()
                     costs = self.times * (1 + scale * estimated_stress)
                     if not np.all(np.isfinite(costs)) or np.any(costs < 0):
                         raise CyclingCacheInvalid('Cycling routing costs must be finite and nonnegative')
                     view = WeightedRouterView(self, costs, baseline)
-                    result = view.route(origin, destination, max_snap_m=max_snap_m)
+                    path = view.find_path(origin, destination, max_snap_m=max_snap_m, candidates=baseline_path.candidates)
                     searches += 1
-                    signature = tuple(e['cycling_edge_id'] for e in result['edges'])
+                    signature = tuple(e.identifier for e in path.edges)
                     if signature not in signatures:
                         signatures.add(signature)
-                        candidates.append(measure(result))
+                        candidates.append(measure(view.render_path(path)))
                     if temporal is None or signature == previous:
                         break
                     previous = signature
-                    ids, eta = temporal.route_times(result)
-                    estimated_stress[ids] = temporal.stress(stress[ids], preferences, temporal.evaluate(when, eta, ids))
+                    ids, evaluation = evaluations[signature]
+                    estimated_stress[ids] = temporal.stress(stress[ids], preferences, evaluation)
         selected = []
         for kind in ('fastest', 'balanced', 'comfort'):
             scale = 0 if kind == 'fastest' else p.balanced_weight if kind == 'balanced' else p.comfort_weight

@@ -10,7 +10,6 @@ import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-import networkx as nx
 import orjson
 from shapely import from_wkb
 
@@ -37,6 +36,27 @@ def fingerprint(graph_path, boundaries_path):
                 code=[digest(module.__file__) for module in modules] + [digest(__file__)])
 
 
+class RuntimeGraph:
+    """Minimal read-only compilation input, retaining all nodes/parallel directed edges."""
+
+    def __init__(self):
+        self.graph, self.nodes, self.records = {}, {}, []
+
+    def __iter__(self):
+        return iter(self.nodes)
+
+    def __len__(self):
+        return len(self.nodes)
+
+    def number_of_edges(self):
+        return len(self.records)
+
+    def edges(self, *, keys=False, data=False):
+        for u, v, key, attributes in self.records:
+            yield ((u, v, key, attributes) if keys and data else
+                   (u, v, attributes) if data else (u, v, key) if keys else (u, v))
+
+
 def read(graph_path, identity):
     """Return None for a missing/stale/corrupt derivative; never mask bad GraphML."""
     payload, manifest_path = paths(graph_path)
@@ -44,7 +64,7 @@ def read(graph_path, identity):
         manifest = orjson.loads(manifest_path.read_bytes())
         if manifest['identity'] != identity or digest(payload) != manifest['payload_sha256']:
             return None
-        graph, tags = nx.MultiDiGraph(), []
+        graph, tags = RuntimeGraph(), []
         with payload.open('rb') as stream:
             graph.graph.update(orjson.loads(next(stream)))
             tags = orjson.loads(next(stream))
@@ -52,12 +72,16 @@ def read(graph_path, identity):
                 record = orjson.loads(line)
                 if len(record) == 2:
                     node, attributes = record
-                    graph.add_node(node, **attributes)
+                    if node in graph.nodes:
+                        return None
+                    graph.nodes[node] = attributes
                 else:
                     u, v, key, attributes = record
                     attributes['geometry'] = from_wkb(attributes['geometry'])
                     attributes['osm_tags'] = tags[attributes['osm_tags']]
-                    graph.add_edge(u, v, key=key, **attributes)
+                    if u not in graph.nodes or v not in graph.nodes:
+                        return None
+                    graph.records.append((u, v, key, attributes))
         validation = manifest['validation']
         for field in ('weak_component_sizes', 'strong_component_sizes'):
             validation[field] = {int(key): count for key, count in validation[field].items()}
