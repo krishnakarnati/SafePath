@@ -86,6 +86,8 @@ class FeatureStore:
     poi_slots: np.ndarray = field(init=False)       # (P, 672) bool
     poi_hours_known: np.ndarray = field(init=False)
     seg_poi: sparse.csr_matrix = field(init=False)  # (S, P) 1 where POI is near segment
+    poi_link_rows: np.ndarray = field(init=False)
+    poi_link_cols: np.ndarray = field(init=False)
     # Shared user-report penalties, refreshed from feedback (0 = no effect).
     report_penalty_night: np.ndarray = field(init=False)
     report_penalty_day: np.ndarray = field(init=False)
@@ -139,6 +141,8 @@ class FeatureStore:
             self.seg_poi = sparse.csr_matrix((np.ones(len(r)), (r, c)), shape=(n_seg, len(self.pois)))
         else:
             self.seg_poi = sparse.csr_matrix((n_seg, len(self.pois)))
+        links = self.seg_poi.tocoo()
+        self.poi_link_rows, self.poi_link_cols = links.row, links.col
         self.report_penalty_night = np.zeros(n_seg)
         self.report_penalty_day = np.zeros(n_seg)
         self.recent = RecentReports.build([], n_seg)
@@ -205,42 +209,64 @@ def load_from_file(arrays_path=FEATURE_ARRAYS_PATH, doc_path=FEATURE_STORE_PATH)
     )
 
 
+def _postgres_batches(conn, query, size=8192):
+    """Bound Python row memory using one server-side cursor at a time."""
+    with conn.cursor(name='safepath_feature_rows') as cur:
+        cur.execute(query)
+        while rows := cur.fetchmany(size):
+            yield rows
+
+
 def load_from_postgres(dsn: str) -> FeatureStore:
     import psycopg
-    import shapely
 
-    with psycopg.connect(dsn) as conn, conn.cursor() as cur:
-        cur.execute("select value from build_meta where key = 'feature_store'")
-        row = cur.fetchone()
-        if row is None:
-            raise RuntimeError("Supabase has no feature store yet; run `python -m pipeline.load_postgis`")
-        doc = row[0]
-        cur.execute("select osm_id, st_x(geom), st_y(geom) from walk_nodes order by idx")
-        nodes = np.array(cur.fetchall(), dtype=float)
-        cur.execute("select u_idx, v_idx, length_m, lit_fraction, help_dist_m, name, highway, "
-                    "st_asbinary(geom) from segments order by idx")
-        segs = cur.fetchall()
-        cur.execute("select id, kind, category, name, st_y(geom), st_x(geom), opening_hours, hours_source, "
-                    "open_slots from pois order by idx")
-        keys = ["id", "kind", "category", "name", "lat", "lng", "opening_hours", "hours_source", "slots"]
-        pois = [dict(zip(keys, r)) for r in cur.fetchall()]
-        cur.execute("select s.idx, p.idx, sp.distance_m from segment_pois sp "
-                    "join segments s on s.id = sp.segment_id join pois p on p.id = sp.poi_id")
-        links = np.array(cur.fetchall(), dtype=float).reshape(-1, 3)
-        cur.execute("select st_x(geom), st_y(geom), source from streetlights")
-        lamps = cur.fetchall()
+    chunks = {key: [] for key in ('osm', 'lng', 'lat', 'u', 'v', 'length', 'lit', 'help',
+                                  'counts', 'coords', 'links', 'lamps')}
+    names, highways, pois, sources = [], [], [], []
+    with psycopg.connect(dsn) as conn:
+        # All streamed tables must belong to the same snapshot, including during an import.
+        conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
+        with conn.cursor() as cur:
+            cur.execute("select value from build_meta where key = 'feature_store'")
+            row = cur.fetchone()
+            if row is None:
+                raise RuntimeError("Supabase has no feature store yet; run `python -m pipeline.load_postgis`")
+            doc = row[0]
+        for rows in _postgres_batches(conn, "select osm_id, st_x(geom), st_y(geom) from walk_nodes order by idx"):
+            chunks['osm'].append(np.array([r[0] for r in rows], dtype=np.int64))
+            chunks['lng'].append(np.array([r[1] for r in rows], dtype=float))
+            chunks['lat'].append(np.array([r[2] for r in rows], dtype=float))
+        for rows in _postgres_batches(conn, "select u_idx, v_idx, length_m, lit_fraction, help_dist_m, name, highway, "
+                                     "st_asbinary(geom) from segments order by idx"):
+            for column, key in enumerate(('u', 'v', 'length', 'lit', 'help')):
+                chunks[key].append(np.array([r[column] for r in rows], dtype=np.int64 if column < 2 else float))
+            names.extend(r[5] for r in rows)
+            highways.extend(r[6] for r in rows)
+            geoms = shapely.from_wkb([r[7] for r in rows])
+            chunks['counts'].append(shapely.get_num_coordinates(geoms))
+            chunks['coords'].append(shapely.get_coordinates(geoms))
+        keys = ['id', 'kind', 'category', 'name', 'lat', 'lng', 'opening_hours', 'hours_source', 'slots']
+        for rows in _postgres_batches(conn, "select id, kind, category, name, st_y(geom), st_x(geom), opening_hours, hours_source, "
+                                     "open_slots from pois order by idx"):
+            pois.extend(dict(zip(keys, r)) for r in rows)
+        for rows in _postgres_batches(conn, "select s.idx, p.idx, sp.distance_m from segment_pois sp "
+                                     "join segments s on s.id = sp.segment_id join pois p on p.id = sp.poi_id"):
+            chunks['links'].append(np.array(rows, dtype=float).reshape(-1, 3))
+        for rows in _postgres_batches(conn, "select st_x(geom), st_y(geom), source from streetlights"):
+            chunks['lamps'].append(np.array([[r[0], r[1]] for r in rows], dtype=float))
+            sources.extend(r[2] for r in rows)
 
-    geoms = shapely.from_wkb([s[7] for s in segs])
-    counts = shapely.get_num_coordinates(geoms)
+    def joined(key, shape=None):
+        parts = chunks.pop(key)
+        return np.concatenate(parts) if parts else np.empty(shape if shape else (0,))
+
     return FeatureStore(
-        meta=doc["meta"], study_area=doc["study_area"], bounds=doc["bounds"],
-        node_osm_id=nodes[:, 0].astype(np.int64), node_lng=nodes[:, 1], node_lat=nodes[:, 2],
-        seg_u=np.array([s[0] for s in segs], dtype=np.int64), seg_v=np.array([s[1] for s in segs], dtype=np.int64),
-        length=np.array([s[2] for s in segs], dtype=float), lit_fraction=np.array([s[3] for s in segs], dtype=float),
-        help_dist=np.array([s[4] for s in segs], dtype=float), name=[s[5] for s in segs],
-        highway=[s[6] for s in segs], coord_offsets=np.concatenate([[0], np.cumsum(counts)]),
-        coords=shapely.get_coordinates(geoms), pois=pois, links=links,
-        lamp_lnglat=np.array([[x, y] for x, y, _ in lamps]).reshape(-1, 2), lamp_source=[s for _, _, s in lamps],
+        meta=doc['meta'], study_area=doc['study_area'], bounds=doc['bounds'],
+        node_osm_id=joined('osm'), node_lng=joined('lng'), node_lat=joined('lat'),
+        seg_u=joined('u'), seg_v=joined('v'), length=joined('length'),
+        lit_fraction=joined('lit'), help_dist=joined('help'), name=names, highway=highways,
+        coord_offsets=np.concatenate([[0], np.cumsum(joined('counts'))]), coords=joined('coords', (0, 2)),
+        pois=pois, links=joined('links', (0, 3)), lamp_lnglat=joined('lamps', (0, 2)), lamp_source=sources,
     )
 
 

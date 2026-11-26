@@ -9,7 +9,7 @@ from threading import RLock
 from time import monotonic
 
 import numpy as np
-from scipy.sparse import csgraph
+from scipy.sparse import csgraph, csr_matrix
 
 from . import router, scoring
 from .config import AVOID_CLEARANCE_M, DEFAULT_WEIGHTS, FACTOR_KEYS, MAX_SNAP_DISTANCE_M, WALK_SPEED_MPS
@@ -26,7 +26,7 @@ class BuddyWalker:
         self.walks = OrderedDict()
         self.trees = OrderedDict()
         self.lock = RLock()
-        self.reports = (store.report_penalty_night, store.report_penalty_day)
+        self.reports = (store.report_penalty_night, store.report_penalty_day, store.recent)
         self.revision = 0
 
     def _tree(self, source):
@@ -34,8 +34,9 @@ class BuddyWalker:
             if source in self.trees:
                 self.trees.move_to_end(source)
                 return self.trees[source]
-        graph = self.store.graph.copy()
-        graph.data = np.maximum(self.store.length[self.store.graph_edge], 1e-6)
+        graph = csr_matrix((np.maximum(self.store.length[self.store.graph_edge], 1e-6),
+                            self.store.graph.indices, self.store.graph.indptr),
+                           shape=self.store.graph.shape, copy=False)
         result = csgraph.dijkstra(graph, directed=True, indices=source, return_predecessors=True)
         with self.lock:
             self.trees[source] = result
@@ -48,7 +49,7 @@ class BuddyWalker:
         when = router.local_time(when)
         normalized = {k: float(weights.get(k, DEFAULT_WEIGHTS[k])) for k in FACTOR_KEYS}
         with self.lock:
-            current = (self.store.report_penalty_night, self.store.report_penalty_day)
+            current = (self.store.report_penalty_night, self.store.report_penalty_day, self.store.recent)
             if any(a is not b for a, b in zip(current, self.reports)):
                 self.reports = current
                 self.walks.clear()

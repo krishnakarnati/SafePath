@@ -9,12 +9,14 @@ from time import perf_counter
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from .computation import run_computation
 from .cycling_comfort import calculate_cycling_alternatives, get_cycling_comfort_router
 from .cycling_comfort_model import CyclingPreferences
 from .cycling_router import CyclingError
+from .responses import JSONBytesResponse
 
 log = logging.getLogger('safepath.cycling')
 
@@ -99,7 +101,10 @@ def create_router(service):
         return service().status()
 
     @routes.post('/route')
-    def route(request: CyclingRequest):
+    async def route(request: CyclingRequest, http_request: Request):
+        return await run_computation(http_request, calculate, request)
+
+    def calculate(request: CyclingRequest):
         if request.waypoints:
             raise HTTPException(422, detail='Cycling currently supports one destination. Remove intermediate stops '
                                 'or switch to Walking; your stop locations are preserved.')
@@ -121,6 +126,6 @@ def create_router(service):
                                      'Streetlights: City of Kitchener Open Data; OSM and existing survey observations.',
                                      'Business locations and opening hours: OpenStreetMap and existing survey snapshot.'])
         response['warnings'] = ['Cycling times use 15 km/h riding estimates; reported traffic observations are not hourly forecasts.']
-        return response
+        return JSONBytesResponse(response)
 
     return routes

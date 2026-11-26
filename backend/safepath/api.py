@@ -11,6 +11,7 @@ import os
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime
+from threading import Lock
 from typing import Literal
 
 import numpy as np
@@ -23,6 +24,7 @@ from pydantic import BaseModel, Field, model_validator
 from . import ask, feedback, router
 from .buddy import BuddyService
 from .buddy import create_router as create_buddy_router
+from .computation import run_computation
 from .config import (
     ASK_MAX_AUDIO_BYTES,
     ASK_MAX_CHARS,
@@ -47,6 +49,7 @@ from .config import (
 )
 from .cycling_api import CyclingService
 from .cycling_api import create_router as create_cycling_router
+from .responses import JSONBytesResponse, StaticJSON
 from .store import FeatureStore, load
 
 log = logging.getLogger("safepath")
@@ -132,27 +135,35 @@ class State:
     segment_id_mappings: dict[str, list[str]] = {}
     cache = router.RouteCache()
     reports_loaded_at = 0.0
-    lighting_payload: dict | None = None
+    lighting_payload: StaticJSON | None = None
+    lighting_lock = Lock()
+    reports_lock = Lock()
 
 
 state = State()
 
 
 def refresh_reports(force: bool = False):
-    if not force and time.monotonic() - state.reports_loaded_at < REPORT_REFRESH_S:
-        return
-    try:
-        reports = state.feedback.segment_reports()
-        night, day = feedback.report_penalties(
-            reports, state.store.seg_index, len(state.store.seg_id),
-            segment_mappings=state.segment_id_mappings)
-        state.store.report_penalty_night, state.store.report_penalty_day = night, day
-        areas = feedback.recent_report_areas(reports, state.store, segment_mappings=state.segment_id_mappings)
-        state.store.recent = feedback.RecentReports.build(areas, len(state.store.seg_id))
-    except Exception:  # noqa: BLE001 — reports are a bonus factor; routing must keep working
-        log.exception("could not refresh segment reports")
-    state.reports_loaded_at = time.monotonic()
-
+    with state.reports_lock:
+        if not force and time.monotonic() - state.reports_loaded_at < REPORT_REFRESH_S:
+            return
+        try:
+            reports = state.feedback.segment_reports()
+            night, day = feedback.report_penalties(
+                reports, state.store.seg_index, len(state.store.seg_id),
+                segment_mappings=state.segment_id_mappings)
+            # Preserve cache identity when the effective penalties have not changed.
+            if not np.array_equal(night, state.store.report_penalty_night):
+                state.store.report_penalty_night = night
+            if not np.array_equal(day, state.store.report_penalty_day):
+                state.store.report_penalty_day = day
+            areas = feedback.recent_report_areas(reports, state.store, segment_mappings=state.segment_id_mappings)
+            recent = feedback.RecentReports.build(areas, len(state.store.seg_id))
+            if not feedback.same_recent_reports(state.store.recent, recent):
+                state.store.recent = recent
+        except Exception:  # noqa: BLE001 — reports are a bonus factor; routing must keep working
+            log.exception("could not refresh segment reports")
+        state.reports_loaded_at = time.monotonic()
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -179,7 +190,7 @@ app.include_router(create_buddy_router(lambda: state.buddies, refresh_reports))
 app.include_router(create_cycling_router(lambda: state.cycling))
 app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_methods=["GET", "POST"],
                    allow_headers=["*"])
-app.add_middleware(GZipMiddleware, minimum_size=2000)
+app.add_middleware(GZipMiddleware, minimum_size=2000, compresslevel=6)
 
 
 @app.get("/health")
@@ -207,7 +218,11 @@ def get_config():
 
 
 @app.post("/route")
-def post_route(req: RouteRequest):
+async def post_route(req: RouteRequest, request: Request):
+    return await run_computation(request, _post_route, req)
+
+
+def _post_route(req: RouteRequest):
     refresh_reports()
     weights = {k: v for k, v in req.weights.model_dump().items() if v is not None}
     try:
@@ -225,7 +240,7 @@ def post_route(req: RouteRequest):
                                                  "lit_share", "bar_area_share", "comfort_score")}
                    for r in result["routes"]},
     })
-    return result
+    return JSONBytesResponse(result)
 
 
 @app.post("/ask")
@@ -238,28 +253,30 @@ def post_ask(body: AskRequest):
 
 
 @app.get("/layers/lighting")
-def lighting_layer():
-    s = state.store
-    if state.lighting_payload is None:
-        counts: dict[str, int] = {}
-        for src in s.lamp_source:
-            counts[src] = counts.get(src, 0) + 1
-        state.lighting_payload = {"points": np.round(s.lamp_lnglat, 6).tolist(),
-                                  "radius_m": THRESHOLDS.lit_radius_m, "counts": counts}
-    return state.lighting_payload
+def lighting_layer(request: Request):
+    with state.lighting_lock:
+        if state.lighting_payload is None:
+            s = state.store
+            counts: dict[str, int] = {}
+            for src in s.lamp_source:
+                counts[src] = counts.get(src, 0) + 1
+            state.lighting_payload = StaticJSON({"points": np.round(s.lamp_lnglat, 6).tolist(),
+                                                "radius_m": THRESHOLDS.lit_radius_m, "counts": counts})
+        payload = state.lighting_payload
+    return payload.response(request)
 
 
 @app.get("/layers/businesses")
 def businesses_layer(time_: datetime | None = Query(None, alias="time")):
     when = router.local_time(time_)
-    return {"time": when.isoformat(timespec="seconds"),
-            "businesses": router.businesses_at(state.store, when)}
+    return JSONBytesResponse({"time": when.isoformat(timespec="seconds"),
+                              "businesses": router.businesses_at(state.store, when)})
 
 
 @app.get("/layers/help")
 def help_layer(time_: datetime | None = Query(None, alias="time")):
     when = router.local_time(time_)
-    return {"time": when.isoformat(timespec="seconds"), "places": router.help_places(state.store, when)}
+    return JSONBytesResponse({"time": when.isoformat(timespec="seconds"), "places": router.help_places(state.store, when)})
 
 
 @app.post("/feedback/route", status_code=201)

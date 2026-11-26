@@ -142,6 +142,20 @@ class Edge:
     endpoint_only: bool
 
 
+@dataclass(slots=True)
+class RoutePath:
+    origin: Coordinate
+    destination: Coordinate
+    start: dict
+    end: dict
+    nodes: list
+    edges: list
+    candidates: tuple
+    same_location: bool
+    start_row: int
+    distances: np.ndarray | None
+
+
 @dataclass(frozen=True)
 class SearchGraph:
     csr: object
@@ -451,15 +465,19 @@ class CyclingRouter:
         _, start, end, source, target = best
         return start, end, search, source, target
 
-    def route(self, origin, destination, *, max_snap_m=DEFAULT_MAX_SNAP_M):
+    def find_path(self, origin, destination, *, max_snap_m=DEFAULT_MAX_SNAP_M, candidates=None):
         validate_snap_limit(max_snap_m)
         origin, destination = Coordinate.parse(origin), Coordinate.parse(destination)
-        starts = self._snap_candidates(origin, endpoint='Origin', max_snap_m=max_snap_m)
-        ends = self._snap_candidates(destination, endpoint='Destination', max_snap_m=max_snap_m)
+        if candidates is None:
+            starts = self._snap_candidates(origin, endpoint='Origin', max_snap_m=max_snap_m)
+            ends = self._snap_candidates(destination, endpoint='Destination', max_snap_m=max_snap_m)
+        else:
+            starts, ends = candidates
         paths = {}
         selected_start, selected_end, search, source, target = self._select_snaps(starts, ends, paths=paths)
         start, end = self._snap_record(selected_start, starts), self._snap_record(selected_end, ends)
         n = len(self.node_ids)
+        distances = None
         if selected_start[0] == selected_end[0]:
             nodes, traversed = [selected_start[0]], []
         else:
@@ -486,6 +504,17 @@ class CyclingRouter:
                 lookup = self.edge_for_pair if a // n == 0 else self.endpoint_best
                 traversed.append(self.edges[lookup[a % n, b % n]])
                 nodes.append(b % n)
+        return RoutePath(origin, destination, start, end, nodes, traversed, (starts, ends),
+                         selected_start[0] == selected_end[0], selected_start[0],
+                         distances if search.csr is self.csr else None)
+
+    def route(self, origin, destination, *, max_snap_m=DEFAULT_MAX_SNAP_M):
+        return self.render_path(self.find_path(origin, destination, max_snap_m=max_snap_m))
+
+    def render_path(self, path):
+        """Build the unchanged public response only for distinct candidate paths."""
+        origin, destination, start, end = path.origin, path.destination, path.start, path.end
+        nodes, traversed = path.nodes, path.edges
         coordinates, segments = [], []
         classifications = Counter()
         for edge in traversed:
@@ -514,11 +543,11 @@ class CyclingRouter:
         # snap to one node still report both unverified off-network distances.
         connectors = 0.0 if origin == destination else start['distance_m'] + end['distance_m']
         geometry = (dict(type='LineString', coordinates=coordinates) if traversed else
-                    dict(type='Point', coordinates=self.lnglat[selected_start[0]].tolist()))
+                    dict(type='Point', coordinates=self.lnglat[path.start_row].tolist()))
         return dict(schema_version=1, mode='cycling', objective='minimum_network_distance',
                     origin=origin.as_dict(), destination=destination.as_dict(), snapped_origin=start, snapped_destination=end,
                     network_distance_m=network_distance, connector_distance_m=connectors,
-                    distance_m=network_distance + connectors, same_snapped_location=selected_start[0] == selected_end[0],
+                    distance_m=network_distance + connectors, same_snapped_location=path.same_location,
                     snapping_fallback_used=start['fallback_used'] or end['fallback_used'],
                     endpoint_access_used=any(edge.endpoint_only for edge in traversed),
                     node_ids=[self.node_ids[i] for i in nodes], edges=segments, edge_count=len(segments),
