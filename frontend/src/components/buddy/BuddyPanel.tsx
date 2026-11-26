@@ -18,6 +18,8 @@ interface Props {
   bounds: Bounds | null
   onClose: () => void
   gateway?: BuddyGateway
+  /** Phone, opened over a trip's routes: from the top of the screen (on the plain map it leaves the search pill showing). */
+  overTrip?: boolean
 }
 const FIELD_INPUT = 'h-11 w-full bg-transparent px-2 text-base text-fg placeholder:text-muted focus:outline-hidden'
 const metres = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)} km` : `${Math.round(n)} m`)
@@ -44,6 +46,7 @@ export function BuddyPanel({
   bounds,
   onClose,
   gateway = buddyGateway,
+  overTrip = false,
 }: Props) {
   const [start, setStart] = useState<PlaceValue | null>(origin)
   const [end, setEnd] = useState<PlaceValue | null>(destination)
@@ -182,7 +185,7 @@ export function BuddyPanel({
       aria-label="Buddy Matching"
       // Desktop: below the account button and level at the bottom with the directions panel (PlannerPage's
       // PANEL_BOTTOM_CLEARANCE), clear of an iPad's status bar and home indicator.
-      className="pointer-events-auto fixed inset-x-3 top-[calc(max(0.75rem,env(safe-area-inset-top))+4rem)] bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-30 flex min-h-0 flex-col rounded-2xl bg-surface text-fg shadow-float md:inset-x-auto md:top-[calc(4.75rem+env(safe-area-inset-top))] md:right-4 md:bottom-[calc(92px+env(safe-area-inset-bottom))] md:w-[min(400px,calc(100vw-448px))]"
+      className={`pointer-events-auto fixed inset-x-3 ${overTrip ? 'top-[max(0.75rem,env(safe-area-inset-top))]' : 'top-[calc(max(0.75rem,env(safe-area-inset-top))+4rem)]'} bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-30 flex min-h-0 flex-col rounded-2xl bg-surface text-fg shadow-float md:inset-x-auto md:top-[calc(4.75rem+env(safe-area-inset-top))] md:right-4 md:bottom-[calc(92px+env(safe-area-inset-bottom))] md:w-[min(400px,calc(100vw-448px))]`}
     >
       <header className="flex items-center justify-between border-b border-line px-4 py-3">
         <h2 className="font-semibold">Buddy Matching</h2>

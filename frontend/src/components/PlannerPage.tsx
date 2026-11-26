@@ -94,7 +94,7 @@ import { InstallInvite } from './menu/InstallInvite'
 import { QuickPicks } from './search/QuickPicks'
 import { SearchPill } from './search/SearchPill'
 import { SearchScreen } from './search/SearchScreen'
-import { btnPrimary, btnSecondary, btnText } from './ui/buttons'
+import { btnPrimary, btnSecondary, btnText, mapButton } from './ui/buttons'
 import { Icon } from './ui/Icon'
 
 const FALLBACK_CENTER: LatLng = { lat: 43.4643, lng: -80.5204 }
@@ -470,42 +470,51 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   }, [])
 
   // --- Places & location ---
+  // The fields "Your location" is on its way for. Choosing something else for one of them meanwhile wins: the late fix
+  // is dropped, so it can't replace that choice.
+  const locatingFor = useRef(new Set<Field>())
   const setField = useCallback((field: Field, value: PlaceValue | null) => {
+    if (locatingFor.current.delete(field)) setLocating(locatingFor.current.size > 0)
     setStops((prev) => prev.map((s) => (s.id === field ? { ...s, place: value } : s)))
     setPanTarget(value ? { key: uuid(), position: value.position } : null)
     setPickMode(null)
   }, [])
 
-  /** Fills the start with where you are, or `field` (the search screen's "Your location" for another place). */
-  const locateInto = useCallback(
-    (field: Field | null) => {
-      setFocusStop(null)
-      setLocating(true)
-      setLocateError(null)
-      void getPosition().then(
-        (p) => {
-          setLocating(false)
-          setUserPosition(p)
-          const place: PlaceValue = { position: p, label: 'Your location', source: 'gps' }
-          if (field) setField(field, place)
-          else setOrigin(place)
-          setFocusStart(false)
-          setFocusStop(null)
-        },
-        (err: LocationError) => {
-          setLocating(false)
-          setFocusStart(true)
-          setLocateError(
-            err.denied
-              ? 'Location is off for SafePath. Turn it on in your settings, or type a start address.'
-              : "Couldn't get your location.",
-          )
-        },
-      )
-    },
-    [setOrigin, setField],
-  )
-  const locateAsOrigin = useCallback(() => locateInto(null), [locateInto])
+  /** Fills `field` (`start`: the trip's start) with where you are, unless something else is chosen for it first. */
+  const locateInto = useCallback((field: Field, start: boolean) => {
+    setFocusStop(null)
+    locatingFor.current.add(field)
+    setLocating(true)
+    setLocateError(null)
+    void getPosition().then(
+      (p) => {
+        setUserPosition(p)
+        if (!locatingFor.current.delete(field)) return
+        setLocating(locatingFor.current.size > 0)
+        // Not setField: a place being picked on the map meanwhile stays in pick mode.
+        setStops((prev) =>
+          prev.map((s) => (s.id === field ? { ...s, place: { position: p, label: 'Your location', source: 'gps' } } : s)),
+        )
+        setPanTarget({ key: uuid(), position: p })
+        setFocusStart(false)
+        setFocusStop(null)
+      },
+      (err: LocationError) => {
+        if (!locatingFor.current.delete(field)) return
+        setLocating(locatingFor.current.size > 0)
+        // Nothing was chosen, so the search screen stays open, with the reason.
+        setLocateFromSearch(false)
+        if (start) setFocusStart(true)
+        setLocateError(
+          err.denied
+            ? `Location is off for SafePath. Turn it on in your settings, or ${start ? 'type a start address' : 'search for a place'}.`
+            : "Couldn't get your location.",
+        )
+      },
+    )
+  }, [])
+  const startId = stops[0].id
+  const locateAsOrigin = useCallback(() => locateInto(startId, true), [locateInto, startId])
 
   /** Start defaults to "Your location" when permission is already granted; otherwise ask for a start. */
   const ensureOrigin = useCallback(() => {
@@ -574,9 +583,10 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   }
   const locateInSearch = () => {
     setLocateFromSearch(true)
-    locateInto(activeField)
+    locateInto(activeField, activeField === startId)
   }
-  // "Your location" is in (or couldn't be found): carry on as after any other pick.
+  // "Your location" is in (or another place was chosen while it was on its way): carry on as after any other pick. When
+  // it couldn't be found, the search screen stays open with the reason.
   if (locateFromSearch && !locating) {
     setLocateFromSearch(false)
     finishPick(stops)
@@ -685,6 +695,9 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     setSearchOpen(false)
     setSearchField(null)
     setLocateFromSearch(false)
+    // Your location still on its way is for the trip being closed.
+    locatingFor.current.clear()
+    setLocating(false)
     setTripChanges({})
     setAskedKind(null)
     setAskNotice(null)
@@ -1388,6 +1401,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           onClose={() => {
             setBuddyOpen(false)
           }}
+          overTrip={routeView}
         />
       )}
       <AvoidPlacesDialog
@@ -1652,6 +1666,19 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
             {helpNotice}
           </div>
           {!directionsOpen && mapsAvailable && <div className="flex flex-col items-end gap-2">{layersMenu}</div>}
+          {/* With the routes there's no account menu, so Buddy Matching has a button of its own, under Preferences (lined
+              up with it), and it starts from this trip's places. */}
+          {routeView && (
+            <button
+              type="button"
+              className={`${mapButton} mr-2.5 shrink-0`}
+              onClick={() => setBuddyOpen(true)}
+              aria-label="Buddy Matching"
+              title="Buddy Matching"
+            >
+              <Icon name="users" size={20} />
+            </button>
+          )}
         </div>
         {!directionsOpen && config.error && (
           <PanelCard className="pointer-events-auto p-4">

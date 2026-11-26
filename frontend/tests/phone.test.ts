@@ -1342,3 +1342,85 @@ test('cycling cards and Details stay compact on phone and desktop without hiding
     Object.defineProperty(dom.window, 'innerWidth', { configurable: true, value: originalWidth })
   }
 })
+
+test('on a phone, "Your location" for a place gives way to another choice, and a failed one keeps the editor open', async () => {
+  // Fixes answered by hand, so each can come late.
+  const asked: { found: (pos: unknown) => void; failed: (err: unknown) => void }[] = []
+  Object.defineProperty(dom.window.navigator, 'geolocation', {
+    configurable: true,
+    value: {
+      getCurrentPosition: (found: (pos: unknown) => void, failed: (err: unknown) => void) => asked.push({ found, failed }),
+    },
+  })
+  const fix = { coords: { latitude: 43.47, longitude: -80.54, accuracy: 10 } }
+  const denied = { code: 1, PERMISSION_DENIED: 1 }
+  const destination = () =>
+    [...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label')?.startsWith('Destination: '))!
+  const yourLocation = () =>
+    [...searchScreen()!.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.startsWith('Your location'))!
+  try {
+    await phonePlanner()
+    await planTrip()
+    assert.equal(destination().getAttribute('aria-label'), 'Destination: Uptown Waterloo Public Square')
+
+    // Another place chosen while your location is on its way: the late fix doesn't replace it.
+    await act(async () => destination().click())
+    await settle()
+    await act(async () => yourLocation().click())
+    await settle()
+    assert.equal(asked.length, 1)
+    await pickPlace('Wilfrid Laurier University')
+    assert.ok(onRoutes())
+    await act(async () => asked[0].found(fix))
+    await settle()
+    assert.equal(destination().getAttribute('aria-label'), 'Destination: Wilfrid Laurier University')
+    assert.ok(onRoutes())
+
+    // Location off: the search screen stays, saying why, and the destination is as it was.
+    await act(async () => destination().click())
+    await settle()
+    await act(async () => yourLocation().click())
+    await settle()
+    await act(async () => asked[1].failed(denied))
+    await settle()
+    assert.ok(searchScreen(), 'still choosing')
+    assert.match(text(), /Location is off for SafePath\. Turn it on in your settings, or search for a place\./)
+    await click('Back')
+    assert.equal(destination().getAttribute('aria-label'), 'Destination: Wilfrid Laurier University')
+
+    // Found: it fills the destination, and the routes come back.
+    await act(async () => destination().click())
+    await settle()
+    await act(async () => yourLocation().click())
+    await settle()
+    await act(async () => asked[2].found(fix))
+    await settle()
+    assert.ok(onRoutes())
+    assert.equal(destination().getAttribute('aria-label'), 'Destination: Your location')
+  } finally {
+    await render(null)
+    Reflect.deleteProperty(dom.window.navigator, 'geolocation')
+  }
+})
+
+test('on a phone, Buddy Matching opens from the routes, under Preferences, with the trip’s places', async () => {
+  const { buddyGateway } = await server.ssrLoadModule('/src/buddy/client.ts')
+  const gateway = { ...buddyGateway }
+  buddyGateway.profiles = async () => ({ profiles: [] })
+  try {
+    await phonePlanner()
+    await planTrip()
+    await click('Buddy Matching')
+    const panel = document.querySelector('[role="dialog"][aria-label="Buddy Matching"]')!
+    assert.ok(panel)
+    assert.deepEqual(
+      [...panel.querySelectorAll('input')].slice(0, 2).map((i) => i.value),
+      ['UW Davis Centre', 'Uptown Waterloo Public Square'],
+    )
+    await click('Close Buddy Matching')
+    assert.ok(onRoutes(), 'the trip is still there')
+  } finally {
+    Object.assign(buddyGateway, gateway)
+    await render(null)
+  }
+})
