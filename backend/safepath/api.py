@@ -232,7 +232,7 @@ def _post_route(req: RouteRequest):
                              [(p.lat, p.lng) for p in req.avoid_places],
                              [(p.lat, p.lng) for p in req.avoid_areas])
     except router.OutsideStudyArea as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return JSONResponse(status_code=422, content=exc.body())
     state.cache.put(result["request_id"], {
         "departure_time": result["departure_time"], "is_night": result["is_night"],
         "weights": {k: weights.get(k) for k in FACTOR_KEYS},

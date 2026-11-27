@@ -32,6 +32,18 @@ export interface MultiPolygonGeometry {
 
 export type AreaGeometry = PolygonGeometry | MultiPolygonGeometry
 
+/** Why a route request was refused (422 body, docs/API.md "Route errors"). */
+export type RouteErrorCode = 'outside_area' | 'no_street_nearby' | 'same_place' | 'no_route'
+/** The place a route error is about; `stop` comes with its 1-based number. */
+export type RoutePoint = 'origin' | 'destination' | 'stop'
+
+export interface RouteErrorBody {
+  detail: string
+  code?: RouteErrorCode
+  point?: RoutePoint
+  stop?: number
+}
+
 export interface AreaFeature {
   type: 'Feature'
   geometry: AreaGeometry

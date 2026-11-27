@@ -65,9 +65,6 @@ def test_route_and_feedback_flow(client, tmp_path):
 
 def test_validation(client):
     assert client.post("/route", json=route_body(weights={"lighting": 9})).status_code == 422
-    far = route_body(origin={"lat": 43.7, "lng": -80.3})
-    res = client.post("/route", json=far)
-    assert res.status_code == 422 and "Waterloo Region" in res.json()["detail"]
     assert client.post("/feedback/segment", json={"segment_id": "nope", "category": "poor_lighting",
                                                   "session_id": "s"}).status_code == 404
     assert client.post("/feedback/segment", json={"segment_id": "1-2", "category": "homeless",
@@ -102,3 +99,24 @@ def test_segment_mappings_are_cached_after_startup(client, monkeypatch):
     api.refresh_reports(force=True)
 
     assert api.state.segment_id_mappings == {}
+
+
+def test_route_errors_say_which_case_and_place(client):
+    """Each 422 names what SafePath covers, and which place to change (docs/API.md, Route errors)."""
+    def error(**kw):
+        res = client.post("/route", json=route_body(**kw))
+        assert res.status_code == 422
+        return res.json()
+
+    far = error(origin={"lat": 43.7, "lng": -80.3})
+    assert far == {"detail": "Your start isn't in Kitchener, Waterloo or Cambridge.", "code": "outside_area",
+                   "point": "origin"}
+    # Inside the service area but nowhere near a mapped street: not "outside Waterloo Region".
+    field = error(destination={"lat": A[0] - 0.008, "lng": A[1] - 0.008})
+    assert field["code"] == "no_street_nearby" and field["point"] == "destination"
+    assert field["detail"].startswith("Your destination is too far from a mapped street")
+    same = error(destination={"lat": A[0], "lng": A[1]})
+    assert same == {"detail": "Your start and destination are the same place.", "code": "same_place"}
+    stop = error(waypoints=[{"lat": 43.7, "lng": -80.3}])
+    assert (stop["code"], stop["point"], stop["stop"]) == ("outside_area", "stop", 1)
+    assert stop["detail"] == "Stop 1 isn't in Kitchener, Waterloo or Cambridge."

@@ -35,7 +35,7 @@ from .config import (
     RECENT_REPORT_AREA_M,
     RECENT_REPORT_PENALTY,
     REPORT_WEIGHT,
-    SERVICE_AREA_NAME,
+    SERVICE_AREA_CITIES,
     TZ,
     WALK_SPEED_MPS,
 )
@@ -49,7 +49,35 @@ _LOCATION = LocationInfo("Waterloo", "Canada", "America/Toronto", CITY_LAT, CITY
 
 
 class OutsideStudyArea(ValueError):
-    pass
+    """No route for these places (422). ``code`` tells the app which case it is (docs/API.md, "Route
+    errors"): ``outside_area``, ``no_street_nearby``, ``same_place`` or ``no_route``. ``point`` is the
+    place it's about (``origin``, ``destination`` or ``stop``, with ``stop`` its 1-based number)."""
+
+    def __init__(self, message: str, code: str = "no_route", point: str | None = None, stop: int | None = None):
+        super().__init__(message)
+        self.code, self.point, self.stop = code, point, stop
+
+    def body(self) -> dict:
+        """The 422 response: ``detail`` stays a plain sentence for clients that only read that."""
+        extra = {"point": self.point, "stop": self.stop}
+        return {"detail": str(self), "code": self.code, **{k: v for k, v in extra.items() if v is not None}}
+
+
+def place_error(code: str, which: str, stop: int | None = None) -> OutsideStudyArea:
+    """``outside_area`` or ``no_street_nearby`` for one place, worded as what SafePath covers (walking
+    and cycling share it)."""
+    name = {"origin": "Your start", "destination": "Your destination"}.get(which, f"Stop {stop}")
+    if code == "no_street_nearby":
+        return OutsideStudyArea(f"{name} is too far from a mapped street or path. Pick a spot closer to a street.",
+                                code, which, stop)
+    return OutsideStudyArea(f"{name} isn't in {SERVICE_AREA_CITIES}.", code, which, stop)
+
+
+def unreachable_point(store: FeatureStore, point: tuple[float, float], index: int, count: int) -> OutsideStudyArea:
+    """Why a place more than MAX_SNAP_DISTANCE_M from the walk network can't be used: outside the
+    service area, or inside it but away from any mapped street (a park, a field)."""
+    which, stop = ("origin", None) if index == 0 else ("destination", None) if index == count - 1 else ("stop", index)
+    return place_error("no_street_nearby" if store.in_service_area(*point) else "outside_area", which, stop)
 
 
 @dataclass
@@ -534,12 +562,11 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
     for index, point in enumerate(points):
         node, distance = store.snap(*point)
         if distance > MAX_SNAP_DISTANCE_M:
-            which = "origin" if index == 0 else "destination" if index == len(points) - 1 else f"stop {index}"
-            raise OutsideStudyArea(f"The {which} is outside {SERVICE_AREA_NAME}.")
+            raise unreachable_point(store, point, index, len(points))
         snapped.append(node)
     src, dst = snapped[0], snapped[-1]
     if len(set(snapped)) == 1:
-        raise OutsideStudyArea("Origin and destination are the same place.")
+        raise OutsideStudyArea("Your start and destination are the same place.", "same_place")
 
     dep = departure_info(when)
     user_w = {k: float(weights.get(k, DEFAULT_WEIGHTS[k])) for k in FACTOR_KEYS}
