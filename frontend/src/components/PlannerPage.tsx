@@ -63,8 +63,6 @@ import { PreferencesDialog } from './directions/PreferencesDialog'
 import { RouteCards } from './directions/RouteCards'
 import { RouteDetailsView } from './directions/RouteDetailsView'
 import { RouteList } from './directions/RouteList'
-import { TripChanges } from './directions/TripChanges'
-import { TripCyclingChanges } from './directions/TripCyclingChanges'
 import { RouteTripOptions, TripOptions, DepartureOptions } from './directions/TripOptions'
 import { TripSummary } from './directions/TripSummary'
 import { RateRouteDialog } from './feedback/RateRouteDialog'
@@ -1182,30 +1180,6 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       departure={<DepartureOptions departure={departure} onDeparture={setDeparture} night={night} look="bar" />}
     />
   )
-  const tripChangeChips = (
-    <TripChanges
-      changes={tripChanges}
-      onRemove={(key: FactorKey) =>
-        setTripChanges((prev) => {
-          const next = { ...prev }
-          delete next[key]
-          return next
-        })
-      }
-    />
-  )
-  const tripCyclingChangeChips = (
-    <TripCyclingChanges
-      changes={tripCyclingChanges}
-      onRemove={(key) =>
-        setTripCyclingChanges((prev) => {
-          const next = { ...prev }
-          delete next[key]
-          return next
-        })
-      }
-    />
-  )
   const askNoticeLine = askNotice && (
     <p role="status" className="flex items-start gap-2 pt-3 text-sm text-muted">
       <Icon name="info" size={16} className="mt-0.5 shrink-0" />
@@ -1776,7 +1750,6 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
                 {fields}
                 {missingPicks}
                 <div className="mt-1">{tripOptions}</div>
-                {mode === 'walking' ? tripChangeChips : tripCyclingChangeChips}
               </div>
               <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 [@media(max-height:500px)]:flex-none [@media(max-height:500px)]:overflow-visible">
                 {askNoticeLine}
@@ -1845,12 +1818,6 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
                   />
                 }
               />
-              {mode === 'walking' && Object.keys(tripChanges).length > 0 && (
-                <PanelCard className="px-3 pb-2">{tripChangeChips}</PanelCard>
-              )}
-              {mode === 'cycling' && Object.keys(tripCyclingChanges).length > 0 && (
-                <PanelCard className="px-3 pb-2">{tripCyclingChangeChips}</PanelCard>
-              )}
               {askNotice && <PanelCard className="px-4 pb-3">{askNoticeLine}</PanelCard>}
             </>
           ) : (
