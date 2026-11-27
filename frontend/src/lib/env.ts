@@ -7,7 +7,6 @@ export const env = {
   supabaseUrl: (import.meta.env.VITE_SUPABASE_URL ?? '').trim().replace(/\/+$/, ''),
   supabaseKey: (import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? '').trim(),
   analyticsUrl: (import.meta.env.VITE_ANALYTICS_URL ?? '').trim(),
-  analyticsScript: (import.meta.env.VITE_ANALYTICS_SCRIPT ?? '').trim(),
 } as const
 
 export const hasMapsKey = env.googleMapsApiKey.length > 0

@@ -3,7 +3,6 @@ import type { Bounds, LatLng, Weights } from '../../api/types'
 import { FACTOR_KEYS } from '../../api/types'
 import { buddyGateway, type BuddyGateway, type BuddyProfile, type BuddySession } from '../../buddy/client'
 import { useBackClose } from '../../hooks/useBackClose'
-import { track } from '../../lib/analytics'
 import type { PlaceValue } from '../../lib/places'
 import { formatClock, torontoInputValues, torontoWallTimeToDate } from '../../lib/time'
 import { PlaceSearch } from '../search/PlaceSearch'
@@ -62,7 +61,6 @@ export function BuddyPanel({
   const generation = useRef(0)
   const closeButton = useRef<HTMLButtonElement>(null)
   const closePanel = useEffectEvent(onClose)
-  useEffect(() => track('buddy-open'), [])
   useEffect(() => {
     closeButton.current?.focus()
     const escape = (event: KeyboardEvent) => {

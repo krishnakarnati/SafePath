@@ -207,6 +207,9 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const mapsAvailable = useMapsAvailable()
   const desktop = useIsDesktop()
   const [buddyOpen, setBuddyOpen] = useState(false)
+  useEffect(() => {
+    if (buddyOpen) track('buddy-open')
+  }, [buddyOpen])
   const [accountMenuOpen, setAccountMenuOpen] = useState(false)
   const vh = useViewportHeight()
   const config = useFetch('config', (signal) => api.getConfig({ signal }))
