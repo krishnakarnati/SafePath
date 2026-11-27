@@ -25,6 +25,9 @@ interface PreferencesDialogProps {
   weights: Weights
   /** `chosen`: the factors the person set, even to the value they already had (all of them on Reset). */
   onChange: (w: Weights, chosen: FactorKey[]) => void
+  /** A spoken request changed these walking factors for this trip only. Shown under each setting; Reset clears them too. */
+  tripChanges?: Partial<Weights>
+  onRemoveTripChange?: (key: FactorKey) => void
   onAvoidPlaces?: () => void
   avoidCount?: number
   isNight?: boolean
@@ -44,16 +47,20 @@ export function PreferencesDialog({
   factors,
   weights,
   onChange,
+  tripChanges = {},
+  onRemoveTripChange,
   isNight,
   onAvoidPlaces,
   avoidCount = 0,
 }: PreferencesDialogProps) {
   const cycling = mode === 'cycling'
+  // Reset is for the saved settings and for anything a spoken request changed for this trip.
   const canReset = cycling
-    ? Object.keys(CYCLING_DEFAULTS).some(
+    ? Object.keys(cyclingTripChanges).length > 0 ||
+      Object.keys(CYCLING_DEFAULTS).some(
         (k) => savedCyclingPreferences[k as keyof CyclingPreferences] !== CYCLING_DEFAULTS[k as keyof CyclingPreferences],
       )
-    : factors.some((f) => weights[f.key] !== f.default_weight)
+    : Object.keys(tripChanges).length > 0 || factors.some((f) => weights[f.key] !== f.default_weight)
   return (
     <Dialog
       open={open}
@@ -76,24 +83,11 @@ export function PreferencesDialog({
                 }
               />
               {cyclingTripChanges[key] !== undefined && (
-                <div
-                  className="mt-2 flex flex-wrap items-center gap-1.5"
-                  role="group"
-                  aria-label={`${label} changed for this trip`}
-                >
-                  <span className="text-[13px] text-muted">This trip:</span>
-                  <button
-                    type="button"
-                    className="inline-flex min-h-9 items-center gap-1 rounded-full bg-accent-soft pr-2 pl-3 text-[13px] font-medium text-fg transition-colors duration-150 hover:bg-surface-2"
-                    aria-label={`Undo for this trip: ${label}`}
-                    onClick={() => onRemoveCyclingTripChange?.(key)}
-                  >
-                    {LEVELS[cyclingValueLevel(cyclingTripChanges[key]!)]}
-                    <span className="text-muted" aria-hidden="true">
-                      ×
-                    </span>
-                  </button>
-                </div>
+                <TripChangeChip
+                  label={label}
+                  level={LEVELS[cyclingValueLevel(cyclingTripChanges[key]!)]}
+                  onUndo={() => onRemoveCyclingTripChange?.(key)}
+                />
               )}
             </fieldset>
           ))
@@ -112,12 +106,20 @@ export function PreferencesDialog({
                     {friendly.hint}
                     {f.key === 'lighting' && isNight === false && ' It’s daylight at your time, so this has no effect.'}
                   </p>
+                  {/* Shows what this trip uses; choosing a level saves it and replaces the trip's change. */}
                   <PreferenceLevels
                     label={friendly.label}
                     steps={steps}
-                    value={weights[f.key]}
+                    value={tripChanges[f.key] ?? weights[f.key]}
                     onChange={(v) => onChange({ ...weights, [f.key]: v }, [f.key])}
                   />
+                  {tripChanges[f.key] !== undefined && (
+                    <TripChangeChip
+                      label={friendly.label}
+                      level={LEVELS[tripChanges[f.key]!] ?? String(tripChanges[f.key])}
+                      onUndo={() => onRemoveTripChange?.(f.key)}
+                    />
+                  )}
                 </fieldset>
               )
             })}
@@ -155,6 +157,26 @@ export function PreferencesDialog({
         </div>
       </div>
     </Dialog>
+  )
+}
+
+/** A setting a spoken request changed for this trip only; tapping it goes back to the saved value. */
+function TripChangeChip({ label, level, onUndo }: { label: string; level: string; onUndo: () => void }) {
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-label={`${label} changed for this trip`}>
+      <span className="text-[13px] text-muted">This trip:</span>
+      <button
+        type="button"
+        className="inline-flex min-h-9 items-center gap-1 rounded-full bg-accent-soft pr-2 pl-3 text-[13px] font-medium text-fg transition-colors duration-150 hover:bg-surface-2"
+        aria-label={`Undo for this trip: ${label}`}
+        onClick={onUndo}
+      >
+        {level}
+        <span className="text-muted" aria-hidden="true">
+          ×
+        </span>
+      </button>
+    </div>
   )
 }
 

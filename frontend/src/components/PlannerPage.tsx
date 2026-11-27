@@ -1663,11 +1663,15 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
               return next
             })
           }
+          // Reset clears the active mode's saved settings and its spoken changes for this trip.
           onReset={() => {
-            if (mode === 'cycling') changeCyclingPreferences({ ...CYCLING_DEFAULTS })
-            else {
+            if (mode === 'cycling') {
+              changeCyclingPreferences({ ...CYCLING_DEFAULTS })
+              setTripCyclingChanges({})
+            } else {
               const defaults = defaultWeights(cfg)
               if (defaults) setWeights(defaults)
+              setTripChanges({})
             }
           }}
           open={prefsOpen}
@@ -1679,6 +1683,14 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
             // A setting chosen here replaces the spoken one for this trip, even when it's the saved value.
             setTripChanges((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => !chosen.includes(k as FactorKey))))
           }}
+          tripChanges={tripChanges}
+          onRemoveTripChange={(key) =>
+            setTripChanges((prev) => {
+              const next = { ...prev }
+              delete next[key]
+              return next
+            })
+          }
           onAvoidPlaces={() => {
             setPrefsOpen(false)
             setAvoidOpen(true)
