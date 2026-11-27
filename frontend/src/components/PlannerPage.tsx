@@ -439,10 +439,10 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           origin: origin.position,
           destination: destination.position,
           waypoints: places.slice(1, -1).map((p) => p.position),
+          avoid_places: avoidPlaces.map((p) => p.position),
           ...(mode === 'cycling'
             ? { mode, cycling_preferences: cyclingPreferencesForTrip }
             : {
-                avoid_places: avoidPlaces.map((p) => p.position),
                 ...(tripAvoidAreas.length ? { avoid_areas: tripAvoidAreas } : {}),
                 weights,
               }),
@@ -456,7 +456,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       ? (() => {
           const request = JSON.parse(debouncedRouteKey) as RouteRequest
           return request.mode === 'cycling'
-            ? api.postCyclingRoute(request, { signal })
+            ? api.postCyclingRoute(request, avoidPolicy, { signal })
             : api.postRoute(request, avoidPolicy, { signal })
         })()
       : Promise.reject(new Error('no request')),
@@ -974,7 +974,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const overlayTheme = mapType === 'satellite' ? 'dark' : resolvedTheme
   const layers = useMemo(() => {
     const out: (Layer | null)[] = [studyAreaLayer(cfg?.study_area, resolvedTheme)]
-    if (mode === 'walking' && avoidPlaces.length) out.push(avoidPlacesLayer(avoidPlaces, avoidPolicy.radius_m))
+    if (avoidPlaces.length) out.push(avoidPlacesLayer(avoidPlaces, avoidPolicy.radius_m))
     if (layersVis.lighting && lighting.data) {
       out.push(...lightingLayers(lighting.data.points, lighting.data.radius_m, overlayTheme, mapZoom, heatmap))
     }
@@ -1106,7 +1106,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       theme={theme.preference}
       onTheme={theme.set}
       onAbout={() => setAboutOpen(true)}
-      onAvoidPlaces={mode === 'walking' ? () => setAvoidOpen(true) : undefined}
+      onAvoidPlaces={() => setAvoidOpen(true)}
     />
   )
 
@@ -1156,7 +1156,9 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     setPanTarget(null)
   }
   const modePreferencesChanged =
-    mode === 'walking' ? preferencesChanged : JSON.stringify(cyclingPreferencesForTrip) !== JSON.stringify(CYCLING_DEFAULTS)
+    mode === 'walking'
+      ? preferencesChanged
+      : avoidPlaces.length > 0 || JSON.stringify(cyclingPreferencesForTrip) !== JSON.stringify(CYCLING_DEFAULTS)
 
   const fields = (
     <DirectionsFields

@@ -55,6 +55,36 @@ test('wrong mode, malformed metrics and silently dropped stops fail clearly', ()
   assert.notEqual(routeTripKey(request), routeTripKey({ ...request, mode: 'walking' }))
 })
 
+test('cycling options that can’t keep clear of places to avoid are left out, but only with the reason', () => {
+  const reason = 'No cycling route can keep 200 m from all your avoided places.'
+  const onlyFastest = () => {
+    const raw = cyclingFixture()
+    raw.routes = raw.routes.filter((r) => r.kind === 'fastest')
+    return raw
+  }
+  const raw = onlyFastest()
+  raw.unavailable_routes = (['balanced', 'comfort'] as const).map((kind) => ({ kind, reason }))
+  raw.avoidance = { radius_m: 200, clearance_m: 201, places: [request.origin] }
+  const response = cyclingResponse(request, raw)
+  assert.deepEqual(
+    response.routes.map((r) => r.kind),
+    ['fastest'],
+  )
+  assert.deepEqual(response.unavailable_routes, raw.unavailable_routes)
+  assert.deepEqual(response.avoidance, raw.avoidance)
+  assert.deepEqual(
+    groupRoutes(response.routes).map((g) => g.primary),
+    ['fastest'],
+  )
+  assert.deepEqual(cyclingResponse(request, cyclingFixture()).unavailable_routes, [])
+  // Missing without a reason, or Fastest said to be unavailable: not a response to show.
+  assert.throws(() => cyclingResponse(request, onlyFastest()), /valid cycling alternatives/)
+  const noFastest = cyclingFixture()
+  noFastest.routes = noFastest.routes.filter((r) => r.kind !== 'fastest')
+  noFastest.unavailable_routes = [{ kind: 'fastest', reason }]
+  assert.throws(() => cyclingResponse(request, noFastest), /valid cycling alternatives/)
+})
+
 test('cycling map layers use actual segment geometry, with the other routes muted', () => {
   const routes = cyclingResponse(request, cyclingFixture()).routes
   const layers = plannerRouteLayers({

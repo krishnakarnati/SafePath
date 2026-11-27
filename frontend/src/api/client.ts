@@ -26,7 +26,7 @@ import type {
 } from './types'
 
 import { ApiError } from './errors'
-import { validateRouteResponse } from './routeValidation'
+import { PLACES_TO_AVOID_UPDATE, validateRouteResponse } from './routeValidation'
 
 export { ApiError }
 
@@ -123,7 +123,7 @@ export function isAbortError(err: unknown): boolean {
 }
 
 export const api = {
-  postCyclingRoute: (req: RouteRequest, opts?: RequestOptions) =>
+  postCyclingRoute: (req: RouteRequest, policy: AvoidancePolicy, opts?: RequestOptions) =>
     http<CyclingApiResponse>(
       'POST',
       '/cycling/route',
@@ -133,9 +133,19 @@ export const api = {
         waypoints: req.waypoints ?? [],
         preferences: req.cycling_preferences,
         departure_time: req.departure_time,
+        // Only when there are some, so trips without any still work with a backend from before cycling took them.
+        ...(req.avoid_places?.length ? { avoid_places: req.avoid_places } : {}),
       },
       opts,
-    ).then((response) => cyclingResponse(req, response)),
+    ).then(
+      (response) => validateRouteResponse(req, cyclingResponse(req, response), policy),
+      (err: unknown) => {
+        // That older backend refuses the field outright.
+        if (req.avoid_places?.length && err instanceof ApiError && err.status === 422 && /Extra inputs/.test(err.message))
+          throw new ApiError(503, PLACES_TO_AVOID_UPDATE)
+        throw err
+      },
+    ),
   retryCycling: () => http('POST', '/cycling/retry'),
 
   getConfig: (opts?: RequestOptions) =>
