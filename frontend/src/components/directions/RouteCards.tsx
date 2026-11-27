@@ -15,6 +15,10 @@ interface RouteCardsProps {
   selectedExtra?: ReactNode
 }
 
+/** A swiped card this near where it comes to rest (px), moving in no faster than this a frame, is the one chosen. */
+const NEARLY_IN_PLACE = 16
+const EASING_IN = 8
+
 /** Three numbers to compare routes by, from the route's Details: one short line on a card. */
 function facts(route: Route): { icon: IconName; text: string; title: string; tone: string }[] {
   const comfort = {
@@ -76,22 +80,31 @@ export function RouteCards({ groups, selected, onSelect, onDetails, updating, se
     onSelect(g)
   })
 
-  // Once a swipe comes to rest, the card in place is the selected route.
+  // A swiped card is the selected route as soon as it's all but in place: a phone eases a swipe's last few pixels in
+  // for up to a second, too slowly to see. Failing that (a drag held between two cards), once the scrolling stops.
   useEffect(() => {
     const el = scroller.current
     if (!el) return
+    /** The card coming to rest nearest `left`, and how far it is from there. */
+    const nearest = (left: number) => {
+      let best = { i: 0, off: Infinity }
+      for (const [i, card] of [...el.children].entries()) {
+        const off = Math.abs(restingLeft(el, card as HTMLElement) - left)
+        if (off < best.off) best = { i, off }
+      }
+      return best
+    }
     let timer = 0
+    let last = el.scrollLeft
     const onScroll = () => {
+      const left = el.scrollLeft
+      const { i, off } = nearest(left)
+      const before = Math.abs(restingLeft(el, el.children[i] as HTMLElement) - last)
+      // Easing in, a frame at a time: not passing on the way to another card, nor setting off from this one.
+      if (off <= NEARLY_IN_PLACE && off < before && before - off <= EASING_IN) settle(i)
+      last = left
       window.clearTimeout(timer)
-      timer = window.setTimeout(() => {
-        const cards = [...el.children] as HTMLElement[]
-        const distance = (card: HTMLElement) => Math.abs(restingLeft(el, card) - el.scrollLeft)
-        let nearest = 0
-        cards.forEach((card, i) => {
-          if (distance(card) < distance(cards[nearest])) nearest = i
-        })
-        settle(nearest)
-      }, 100)
+      timer = window.setTimeout(() => settle(nearest(el.scrollLeft).i), 100)
     }
     el.addEventListener('scroll', onScroll, { passive: true })
     return () => {

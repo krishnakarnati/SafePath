@@ -1478,3 +1478,50 @@ test('on a phone, only the latest "Your location" for a place can fill it: an ea
     Reflect.deleteProperty(dom.window.navigator, 'geolocation')
   }
 })
+
+test('on a phone, a swiped route card is the selected route as it eases into place, not only once it has stopped', async () => {
+  try {
+    await phonePlanner()
+    await planTrip()
+    const options = document.querySelector('[role="radiogroup"][aria-label="Route options"]')!
+    const list = options.firstElementChild as HTMLElement
+    // jsdom has no layout: cards 300px wide and 12px apart after 16px of padding, in a list 390px wide. The last card,
+    // Balanced, comes to rest at the end of the list (566).
+    for (const [i, card] of [...list.children].entries())
+      Object.defineProperty(card, 'offsetLeft', { configurable: true, value: 16 + i * 312 })
+    Object.defineProperty(list, 'clientWidth', { configurable: true, value: 390 })
+    Object.defineProperty(list, 'scrollWidth', { configurable: true, value: 956 })
+    let left = 0
+    Object.defineProperty(list, 'scrollLeft', {
+      configurable: true,
+      get: () => left,
+      set: (x: number) => {
+        left = x
+      },
+    })
+    const scrollThrough = async (...xs: number[]) => {
+      for (const x of xs) {
+        left = x
+        await act(async () => list.dispatchEvent(new dom.window.Event('scroll')))
+      }
+    }
+    const selected = () => options.querySelector('[role="radio"][aria-checked="true"]')!.getAttribute('aria-label')!.split(',')[0]
+    assert.equal(selected(), 'Most comfortable')
+    // A fling past Fastest on its way to Balanced doesn't stop to choose it.
+    await scrollThrough(120, 240, 305, 330, 450, 540)
+    assert.equal(selected(), 'Most comfortable')
+    // Balanced easing its last pixels in is chosen there and then, before the swipe has stopped.
+    await scrollThrough(556, 560, 563)
+    assert.equal(selected(), 'Balanced')
+    // And back to Fastest, slowing as it comes.
+    await scrollThrough(450, 340, 320, 316)
+    assert.equal(selected(), 'Fastest')
+    // A drag held between two cards: the nearer is chosen once the scrolling stops.
+    await scrollThrough(120)
+    assert.equal(selected(), 'Fastest')
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 150)))
+    assert.equal(selected(), 'Most comfortable')
+  } finally {
+    await render(null)
+  }
+})
