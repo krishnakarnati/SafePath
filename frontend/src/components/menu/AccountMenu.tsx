@@ -77,6 +77,8 @@ export function AccountMenu({
   onHome,
   homeSet = false,
   inBar = false,
+  open,
+  onOpenChange,
 }: {
   account: Account
   syncStatus: SyncStatus
@@ -86,6 +88,8 @@ export function AccountMenu({
   homeSet?: boolean
   /** In the phone's search pill, beside the microphone (as in map apps): no floating disc of its own. */
   inBar?: boolean
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }) {
   const errorId = useId()
   if (!account.available && !onBuddy && !onHome) return null
@@ -97,6 +101,8 @@ export function AccountMenu({
       label="Account"
       placement="bottom-end"
       className={user ? 'w-72' : 'w-56 max-w-[calc(100vw-1.5rem)]'}
+      open={open}
+      onOpenChange={onOpenChange}
       trigger={({ open, toggle, controls }) => (
         <button
           type="button"

@@ -276,8 +276,8 @@ export type AskPlace = { kind: 'current_location' } | { kind: 'home' } | { kind:
 export interface AskResponse {
   /** What the person said, as Gemini heard it ("" if nothing). */
   heard: string
-  /** `unclear`: about a walk, but nothing the planner can use. */
-  intent: 'walk' | 'other' | 'unclear'
+  /** A trip request, an app-control command, an unsupported request, or an unclear request. */
+  intent: 'walk' | 'control' | 'other' | 'unclear'
   /** The person says they are in danger right now. */
   emergency: boolean
   origin: AskPlace | null
@@ -287,7 +287,32 @@ export interface AskResponse {
   departure: { mode: 'now' } | { mode: 'at'; date: string; time: string } | null
   /** Only the factors the request asks about, 0–3. */
   weights: Partial<Weights>
+  weight_adjustments: Partial<Record<FactorKey, 'increase' | 'decrease'>>
   route: RouteKind | null
+  /** A SafePath panel or page to open. */
+  panel:
+    | 'preferences'
+    | 'buddy'
+    | 'avoid_places'
+    | 'home'
+    | 'about'
+    | 'layers'
+    | 'directions'
+    | 'route_details'
+    | 'account'
+    | 'study'
+    | 'planner'
+    | 'privacy'
+    | 'terms'
+    | null
+  mode: TransportMode | null
+  preference_scope: 'trip' | 'saved'
+  cycling_preferences: Partial<Omit<CyclingPreferences, 'route_directness'>>
+  cycling_adjustments: Partial<Record<Exclude<keyof CyclingPreferences, 'route_directness'>, 'increase' | 'decrease'>>
+  layers: Partial<{ lighting: boolean; businesses: boolean; help: boolean; heatmap: boolean }>
+  map_type: 'roadmap' | 'satellite' | null
+  theme: 'system' | 'light' | 'dark' | null
+  trip_action: 'swap' | 'clear' | null
 }
 
 // ---------------------------------------------------------------------------

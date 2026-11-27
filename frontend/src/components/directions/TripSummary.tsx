@@ -8,6 +8,7 @@ interface TripSummaryProps {
   stops: TripStop[]
   onBack: () => void
   onSwap: () => void
+  onAsk?: () => void
   /** Opens the search screen on this stop's field. */
   onEdit: (id: string) => void
   /** Under the places, across the card: Walk / Cycle, when to leave and Preferences. */
@@ -15,7 +16,7 @@ interface TripSummaryProps {
 }
 
 /** Phone, over the map with the routes: just where the trip starts and ends. Tapping a place changes the trip. */
-export function TripSummary({ stops, onBack, onSwap, onEdit, footer }: TripSummaryProps) {
+export function TripSummary({ stops, onBack, onSwap, onAsk, onEdit, footer }: TripSummaryProps) {
   const start = stops[0]
   const end = stops[stops.length - 1]
   const between = stops.length - 2
@@ -56,6 +57,17 @@ export function TripSummary({ stops, onBack, onSwap, onEdit, footer }: TripSumma
         <button type="button" className={iconButton} onClick={onSwap} aria-label="Reverse trip" title="Reverse trip">
           <Icon name="swap" size={20} />
         </button>
+        {onAsk && (
+          <button
+            type="button"
+            className={iconButton}
+            onClick={onAsk}
+            aria-label="Control SafePath by voice"
+            title="Control SafePath by voice"
+          >
+            <Icon name="mic" size={20} />
+          </button>
+        )}
       </div>
       {footer && <div className="border-t border-line px-3 py-2">{footer}</div>}
     </PanelCard>

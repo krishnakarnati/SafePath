@@ -21,7 +21,13 @@ AUDIO = base64.b64encode(b"\x1aE\xdf\xa3 a short webm recording").decode()
 def fields(**kw):
     base = {"heard": TEXT, "intent": "walk", "emergency": False, "origin": {"kind": "none", "query": ""},
             "destination": {"kind": "none", "query": ""}, "stops": [], "departure": "",
-            "weights": dict.fromkeys(config.FACTOR_KEYS, "unchanged"), "route": "unspecified"}
+            "weights": dict.fromkeys(config.FACTOR_KEYS, "unchanged"), "route": "unspecified",
+            "weight_adjustments": dict.fromkeys(config.FACTOR_KEYS, "unchanged"),
+            "panel": "none", "mode": "unchanged", "preference_scope": "trip",
+            "cycling_preferences": dict.fromkeys(ask.CYCLING_KEYS, "unchanged"),
+            "cycling_adjustments": dict.fromkeys(ask.CYCLING_KEYS, "unchanged"),
+            "layers": dict.fromkeys(("lighting", "businesses", "help", "heatmap"), "unchanged"),
+            "map_type": "unchanged", "theme": "unchanged", "trip_action": "none"}
     return {**base, **kw}
 
 
@@ -72,7 +78,11 @@ def test_a_walk_request_becomes_planner_fields():
         "stops": [{"kind": "place", "query": "Davis Centre, University of Waterloo"}, {"kind": "home"}],
         "departure": {"mode": "at", "date": "2026-11-13", "time": "23:00"},
         "weights": {"lighting": 3, "police": 0, "bars": 3},
+        "weight_adjustments": {},
         "route": "comfort",
+        "panel": None, "mode": None, "preference_scope": "trip", "cycling_preferences": {},
+        "cycling_adjustments": {}, "layers": {},
+        "map_type": None, "theme": None, "trip_action": None,
     }
 
 
@@ -94,10 +104,43 @@ def test_anything_the_planner_cant_use_is_dropped():
     assert ask.checked(fields(departure="now"), NOW)["departure"] == {"mode": "now"}
 
 
+def test_cycling_preferences_are_trip_scoped_when_a_trip_is_requested():
+    preferences = dict.fromkeys(ask.CYCLING_KEYS, "unchanged")
+    preferences["traffic_avoidance"] = "a_lot"
+    out = ask.checked(fields(
+        mode="cycling",
+        destination={"kind": "place", "query": "Uptown"},
+        cycling_preferences=preferences,
+        preference_scope="trip",
+    ), NOW)
+    assert out["intent"] == "walk"
+    assert out["mode"] == "cycling"
+    assert out["preference_scope"] == "trip"
+    assert out["cycling_preferences"] == {"traffic_avoidance": 100}
+
+
+def test_cycling_preferences_without_a_trip_are_controls_and_bars_can_be_exact():
+    cycling = dict.fromkeys(ask.CYCLING_KEYS, "unchanged")
+    cycling["traffic_avoidance"] = "some"
+    out = ask.checked(fields(intent="control", cycling_preferences=cycling), NOW)
+    assert out["intent"] == "control"
+    assert out["cycling_preferences"] == {"traffic_avoidance": 60}
+
+    walking = dict.fromkeys(config.FACTOR_KEYS, "unchanged")
+    walking["bars"] = "a_lot"
+    out = ask.checked(fields(weights=walking), NOW)
+    assert out["weights"] == {"bars": 3}
+    assert "asking to avoid what that" in ask.INSTRUCTIONS
+    assert "avoid the bar strip” => bars a_lot" in ask.INSTRUCTIONS
+
+
 def test_other_requests_and_empty_walks_fill_nothing():
     other = ask.checked(fields(intent="other", destination={"kind": "place", "query": "Uptown"}), NOW)
     assert other == {"heard": TEXT, "intent": "other", "emergency": False, "origin": None, "destination": None,
-                     "stops": [], "departure": None, "weights": {}, "route": None}
+                     "stops": [], "departure": None, "weights": {}, "weight_adjustments": {}, "route": None,
+                     "panel": None, "mode": None, "preference_scope": "trip", "cycling_preferences": {},
+                     "cycling_adjustments": {}, "layers": {}, "map_type": None, "theme": None,
+                     "trip_action": None}
     assert ask.checked(fields(), NOW)["intent"] == "unclear"
     assert ask.checked("not an object", NOW) | {"heard": "x"} == ask.checked(fields(intent="other"), NOW) | {"heard": "x"}
     assert ask.checked(fields(heard="  a  " + "b" * 300), NOW)["heard"] == "a " + "b" * (config.ASK_MAX_CHARS - 2)
