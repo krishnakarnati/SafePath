@@ -16,6 +16,7 @@ import type {
   HelpLayerResponse,
   LightingLayerResponse,
   RouteFeedbackRequest,
+  RouteErrorCode,
   RouteRequest,
   RouteResponse,
   SegmentFeedbackRequest,
@@ -48,6 +49,17 @@ function errorMessage(status: number, body: unknown): string {
   return `Request failed (${status})`
 }
 
+/** The case and place a route 422 is about, when the body says (docs/API.md, Route errors). */
+function errorExtra(body: unknown): ConstructorParameters<typeof ApiError>[2] {
+  if (!body || typeof body !== 'object') return {}
+  const { code, point, stop } = body as Record<string, unknown>
+  return {
+    code: typeof code === 'string' ? (code as RouteErrorCode) : undefined,
+    point: point === 'origin' || point === 'destination' || point === 'stop' ? point : undefined,
+    stop: typeof stop === 'number' ? stop : undefined,
+  }
+}
+
 async function http<T>(method: 'GET' | 'POST', path: string, body?: unknown, opts: RequestOptions = {}): Promise<T> {
   let res: Response
   try {
@@ -72,7 +84,7 @@ async function http<T>(method: 'GET' | 'POST', path: string, body?: unknown, opt
       parsed = null
     }
   }
-  if (!res.ok) throw new ApiError(res.status, errorMessage(res.status, parsed))
+  if (!res.ok) throw new ApiError(res.status, errorMessage(res.status, parsed), errorExtra(parsed))
   return parsed as T
 }
 

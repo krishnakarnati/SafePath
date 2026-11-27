@@ -43,6 +43,7 @@ import { useMapsAvailable } from '../lib/mapsAvailable'
 import { askUiEffects, askedRoute, tripFromAsk, unfilledNotice, type FoundPlaces } from '../lib/ask'
 import { storedHome, storeHome } from '../lib/home'
 import { getPosition, permissionState, type LocationError } from '../lib/location'
+import { AREA_MESSAGES, inServiceArea, routeLimitNotice } from '../lib/serviceArea'
 import { voiceAvailable } from '../lib/recorder'
 import { MAX_TRIP_STOPS, type PlaceValue, type Preset, type TripStop } from '../lib/places'
 import { avoidancePolicy } from '../lib/avoidancePolicy'
@@ -209,6 +210,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const vh = useViewportHeight()
   const config = useFetch('config', (signal) => api.getConfig({ signal }))
   const cfg = config.data
+  const studyArea = cfg?.study_area
   const online = useOnline()
   const avoidPolicy = avoidancePolicy(cfg?.avoidance)
   const [panTarget, setPanTarget] = useState<{ key: string; position: LatLng } | null>(null)
@@ -327,6 +329,20 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     const timer = window.setTimeout(() => setMapLocateError(null), 6000)
     return () => window.clearTimeout(timer)
   }, [mapLocateError])
+  // A tap on the map, or where you are, outside SafePath's area: a note that it isn't covered, gone after a few seconds.
+  const [areaNote, setAreaNote] = useState<string | null>(null)
+  useEffect(() => {
+    if (!areaNote) return
+    const timer = window.setTimeout(() => setAreaNote(null), 6000)
+    return () => window.clearTimeout(timer)
+  }, [areaNote])
+  const onMapLocated = useCallback(
+    (p: LatLng) => {
+      setUserPosition(p)
+      setAreaNote(inServiceArea(studyArea, p) ? null : AREA_MESSAGES.location)
+    },
+    [studyArea],
+  )
   // The map's data credit takes room a phone's map needs. OpenStreetMap's attribution guidelines let it fold away after
   // five seconds, as long as the licences stay easy to find: About & data sources lists them.
   const [creditShown, setCreditShown] = useState(true)
@@ -494,41 +510,51 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   }, [])
 
   /** Fills `field` (`start`: the trip's start) with where you are, unless something else is chosen for it first. */
-  const locateInto = useCallback((field: Field, start: boolean) => {
-    setFocusStop(null)
-    const lookup = ++lastLookup.current
-    locatingFor.current.set(field, lookup)
-    setLocating(true)
-    setLocateError(null)
-    void getPosition().then(
-      (p) => {
-        setUserPosition(p)
-        if (locatingFor.current.get(field) !== lookup) return
-        locatingFor.current.delete(field)
-        setLocating(locatingFor.current.size > 0)
-        // Not setField: a place being picked on the map meanwhile stays in pick mode.
-        setStops((prev) =>
-          prev.map((s) => (s.id === field ? { ...s, place: { position: p, label: 'Your location', source: 'gps' } } : s)),
-        )
-        setPanTarget({ key: uuid(), position: p })
-        setFocusStart(false)
-        setFocusStop(null)
-      },
-      (err: LocationError) => {
-        if (locatingFor.current.get(field) !== lookup) return
-        locatingFor.current.delete(field)
-        setLocating(locatingFor.current.size > 0)
-        // Nothing was chosen, so the search screen stays open, with the reason.
-        setLocateFromSearch(false)
-        if (start) setFocusStart(true)
-        setLocateError(
-          err.denied
-            ? `Location is off for SafePath. Turn it on in your settings, or ${start ? 'type a start address' : 'search for a place'}.`
-            : "Couldn't get your location.",
-        )
-      },
-    )
-  }, [])
+  const locateInto = useCallback(
+    (field: Field, start: boolean) => {
+      setFocusStop(null)
+      const lookup = ++lastLookup.current
+      locatingFor.current.set(field, lookup)
+      setLocating(true)
+      setLocateError(null)
+      void getPosition().then(
+        (p) => {
+          setUserPosition(p)
+          if (locatingFor.current.get(field) !== lookup) return
+          locatingFor.current.delete(field)
+          setLocating(locatingFor.current.size > 0)
+          // Somewhere SafePath doesn't cover: say so now, rather than fail when the routes load.
+          if (!inServiceArea(studyArea, p)) {
+            setLocateFromSearch(false)
+            if (start) setFocusStart(true)
+            setLocateError(AREA_MESSAGES.location)
+            return
+          }
+          // Not setField: a place being picked on the map meanwhile stays in pick mode.
+          setStops((prev) =>
+            prev.map((s) => (s.id === field ? { ...s, place: { position: p, label: 'Your location', source: 'gps' } } : s)),
+          )
+          setPanTarget({ key: uuid(), position: p })
+          setFocusStart(false)
+          setFocusStop(null)
+        },
+        (err: LocationError) => {
+          if (locatingFor.current.get(field) !== lookup) return
+          locatingFor.current.delete(field)
+          setLocating(locatingFor.current.size > 0)
+          // Nothing was chosen, so the search screen stays open, with the reason.
+          setLocateFromSearch(false)
+          if (start) setFocusStart(true)
+          setLocateError(
+            err.denied
+              ? `Location is off for SafePath. Turn it on in your settings, or ${start ? 'type a start address' : 'search for a place'}.`
+              : "Couldn't get your location.",
+          )
+        },
+      )
+    },
+    [studyArea],
+  )
   const startId = stops[0].id
   const locateAsOrigin = useCallback(() => locateInto(startId, true), [locateInto, startId])
 
@@ -895,6 +921,12 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
 
   const handleMapClick = useCallback(
     (p: LatLng) => {
+      // Outside the outline nothing is dropped: there'd be no route to it.
+      if ((pickMode || !directionsOpen || stops.some((s) => !s.place)) && !inServiceArea(studyArea, p)) {
+        setAreaNote(AREA_MESSAGES.mapTap)
+        return
+      }
+      setAreaNote(null)
       const pin: PlaceValue = { position: p, label: `Dropped pin ${formatLatLng(p)}`, source: 'map' }
       if (pickMode) {
         setField(pickMode, pin)
@@ -904,7 +936,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       else if (stops.some((s) => !s.place)) setField(stops.find((s) => !s.place)!.id, pin)
       else setBusiness(null)
     },
-    [pickMode, desktop, directionsOpen, stops, setField, finishPick, openDirectionsTo],
+    [pickMode, desktop, directionsOpen, stops, studyArea, setField, finishPick, openDirectionsTo],
   )
 
   const onSelectRoute = useCallback((kind: RouteKind) => setSelectedKind(kind), [])
@@ -1265,6 +1297,15 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
         Preparing cycling routes… Walking remains available while cycling loads.
       </p>
     )
+  } else if (routes.error && !routesPending && routeLimitNotice(routes.error)) {
+    // A place SafePath doesn't cover: not a failure, so no "Couldn't" and no Try again (it would fail the same way).
+    const notice = routeLimitNotice(routes.error)!
+    routeStatus = (
+      <div className="py-4" role="status">
+        <p className="text-[15px] font-medium text-fg">{notice.title}</p>
+        <p className="mt-1 text-[14px] text-muted">{notice.message}</p>
+      </div>
+    )
   } else if (routes.error && !routesPending) {
     routeStatus = (
       <ErrorBox
@@ -1375,6 +1416,11 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       <Icon name="alert" size={16} /> {mapLocateError}
     </MapNotice>
   )
+  const areaNotice = areaNote && (
+    <MapNotice>
+      <Icon name="info" size={16} /> {areaNote}
+    </MapNotice>
+  )
 
   const layersMenu = (
     <LayersMenu
@@ -1458,7 +1504,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
               style={{ bottom: cardsShown ? aboveCards(24) : 24 }}
             >
               {layersMenu}
-              <MapControls onLocated={setUserPosition} onError={setMapLocateError} showZoom={false} />
+              <MapControls onLocated={onMapLocated} onError={setMapLocateError} showZoom={false} />
             </div>
           )
         : mapButtons.location &&
@@ -1468,7 +1514,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
               style={{ bottom: desktop ? 28 : 24 }}
             >
               <MapControls
-                onLocated={setUserPosition}
+                onLocated={onMapLocated}
                 onError={setMapLocateError}
                 showZoom={mapButtons.zoom}
                 onReport={desktop && canReport ? startReportHere : undefined}
@@ -1476,19 +1522,22 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
               />
             </div>
           )}
-      {desktop && (offlineNotice || mapLocateNotice || pickNotice || reportNotice || lightingNotice || helpNotice) && (
-        <div
-          className="pointer-events-none absolute top-[calc(1rem+env(safe-area-inset-top))] flex flex-col items-center gap-2"
-          style={{ left: leftInset, right: 72 }}
-        >
-          {offlineNotice}
-          {mapLocateNotice}
-          {pickNotice}
-          {reportNotice}
-          {lightingNotice}
-          {helpNotice}
-        </div>
-      )}
+      {desktop &&
+        (offlineNotice || mapLocateNotice || areaNotice || pickNotice || reportNotice || lightingNotice || helpNotice) && (
+          <div
+            className="pointer-events-none absolute flex flex-col items-center gap-2"
+            // Below the quick-pick chips while they show (no trip open), so a notice is never hidden behind them.
+            style={{ left: leftInset, right: 72, top: belowTopInset(directionsOpen ? 16 : PANEL_GAP + 48 + 8) }}
+          >
+            {offlineNotice}
+            {mapLocateNotice}
+            {areaNotice}
+            {pickNotice}
+            {reportNotice}
+            {lightingNotice}
+            {helpNotice}
+          </div>
+        )}
       {desktop && business && (
         <div
           className="pointer-events-none absolute"
@@ -1845,6 +1894,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           <div className="flex min-w-0 flex-col items-start gap-2">
             {!offlineInSheet && offlineNotice}
             {mapLocateNotice}
+            {areaNotice}
             {pickNotice}
             {reportNotice}
             {lightingNotice}

@@ -100,8 +100,9 @@ def test_each_kind_uses_its_own_arrival_time(store):
 
 
 def test_invalid_waypoint_names_the_stop(store):
-    with pytest.raises(router.OutsideStudyArea, match="stop 1"):
+    with pytest.raises(router.OutsideStudyArea, match="Stop 1") as err:
         router.plan(store, A, B, WHEN, ZERO, [(43.7, -80.3)])
+    assert (err.value.code, err.value.point, err.value.stop) == ("outside_area", "stop", 1)
     with pytest.raises(ValueError, match="at most 5"):
         router.plan(store, A, B, WHEN, ZERO, [C] * 6)
 

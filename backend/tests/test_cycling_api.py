@@ -72,6 +72,15 @@ def test_multi_stop_is_explicitly_rejected_not_silently_dropped(cycling_client):
     assert 'Remove intermediate stops or switch to Walking' in response.json()['detail']
 
 
+def test_outside_area_uses_the_walking_codes_and_wording(cycling_client):
+    client, e, _, _ = cycling_client
+    request = {**body(e), 'destination': {'lat': 44.0, 'lng': -81.0}}
+    response = client.post('/cycling/route', json=request)
+    assert response.status_code == 422
+    assert response.json() == {'detail': "Your destination isn't in Kitchener, Waterloo or Cambridge.",
+                               'code': 'outside_area', 'point': 'destination'}
+
+
 def test_concurrent_requests_initialize_only_once_and_report_loading():
     waiting, release = Event(), Event()
     calls = []

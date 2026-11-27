@@ -25,7 +25,8 @@ import { REPORTED_LINE } from '../lib/reportHere'
 import { uuid } from '../lib/session'
 import { toTorontoIso, torontoWeekdayMinutes } from '../lib/time'
 import { ApiError } from '../api/errors'
-import { ATTRIBUTION, DISCLAIMER, SERVICE_BOUNDS, businessesAt, helpPlacesAt, mockConfig } from './data'
+import { AREA_CITIES, inServiceArea } from '../lib/serviceArea'
+import { ATTRIBUTION, DISCLAIMER, businessesAt, helpPlacesAt, mockConfig } from './data'
 import { DC_TO_UPTOWN, type Leg } from './geodata'
 import { sunTimes } from './sun'
 import { journeyMetrics } from './metrics'
@@ -316,17 +317,28 @@ function reasonFor(kind: RouteKind, route: Route, fastest: Route, sameAs: RouteK
   return `Adds ${extraMin} min to ${parts.join(' and ')}.`
 }
 
-const inServiceArea = (p: LatLng) =>
-  p.lat >= SERVICE_BOUNDS.south && p.lat <= SERVICE_BOUNDS.north && p.lng >= SERVICE_BOUNDS.west && p.lng <= SERVICE_BOUNDS.east
+/** The server's route errors for places it can't use (docs/API.md, Route errors). The mock has no street data, so it
+ * never says no_street_nearby. */
+function checkPlaces(points: LatLng[]) {
+  points.forEach((p, i) => {
+    if (inServiceArea(mockConfig.study_area, p)) return
+    const point = i === 0 ? 'origin' : i === points.length - 1 ? 'destination' : 'stop'
+    const name = point === 'origin' ? 'Your start' : point === 'destination' ? 'Your destination' : `Stop ${i}`
+    throw new ApiError(422, `${name} isn't in ${AREA_CITIES}.`, {
+      code: 'outside_area',
+      point,
+      stop: point === 'stop' ? i : undefined,
+    })
+  })
+  if (points.every((p) => haversineM(points[0], p) < 0.01))
+    throw new ApiError(422, 'Your start and destination are the same place.', { code: 'same_place' })
+}
 
 function mockSingleRoute(
   req: RouteRequest,
   exactEndpoints = false,
   rawParts?: Map<RouteKind, Scored>,
 ): Omit<RouteResponse, 'routes'> & { routes: Route[] } {
-  if (!inServiceArea(req.origin) || !inServiceArea(req.destination)) {
-    throw new ApiError(422, 'Start or destination is outside Waterloo Region (Kitchener, Waterloo, Cambridge).')
-  }
   const defaults = Object.fromEntries(mockConfig.factors.map((f) => [f.key, f.default_weight])) as Weights
   const weights: Weights = { ...defaults, ...req.weights }
   const at = req.departure_time ? new Date(req.departure_time) : new Date()
@@ -424,8 +436,7 @@ export function mockRoute(req: RouteRequest): RouteResponse {
   const waypoints = req.waypoints ?? []
   if (waypoints.length > 5) throw new ApiError(422, 'A trip supports at most 5 intermediate stops.')
   const points = [req.origin, ...waypoints, req.destination]
-  if (points.some((p) => !inServiceArea(p))) throw new ApiError(422, 'A stop is outside Waterloo Region.')
-  if (points.every((p) => haversineM(points[0], p) < 0.01)) throw new ApiError(422, 'Choose different walking locations.')
+  checkPlaces(points)
   if (!waypoints.length) return mockSingleRoute(req)
   const start = req.departure_time ? new Date(req.departure_time) : new Date()
   const kinds: RouteKind[] = ['fastest', 'balanced', 'comfort']

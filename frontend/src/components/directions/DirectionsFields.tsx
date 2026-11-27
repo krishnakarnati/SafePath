@@ -5,6 +5,7 @@ import { MAX_TRIP_STOPS, type PlaceValue, type TripStop } from '../../lib/places
 import { PlaceSearch, PlaceSearchUnavailable } from '../search/PlaceSearch'
 import { btnText, iconButton } from '../ui/buttons'
 import { Icon } from '../ui/Icon'
+import { AREA_MESSAGES } from '../../lib/serviceArea'
 
 /** Stable stop ID, shared by autocomplete, map picking and reorder controls. */
 export type Field = string
@@ -195,7 +196,11 @@ export function DirectionsFields(props: DirectionsFieldsProps) {
       <p className="sr-only" aria-live="polite">
         {announcement}
       </p>
-      {props.locateError && <p className="mt-1 pl-7 text-[13px] text-danger">{props.locateError}</p>}
+      {props.locateError && (
+        <p className={`mt-1 pl-7 text-[13px] ${props.locateError === AREA_MESSAGES.location ? 'text-muted' : 'text-danger'}`}>
+          {props.locateError}
+        </p>
+      )}
     </div>
   )
 }

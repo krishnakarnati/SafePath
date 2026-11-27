@@ -309,7 +309,8 @@ class CyclingRouter:
         validate_snap_limit(max_snap_m)
         place = Coordinate.parse(value)
         if not self.coverage.covers(Point(place.lng, place.lat)):
-            raise OutsideCyclingArea(f'{endpoint} is outside the buffered KWC cycling study area.')
+            raise OutsideCyclingArea(f'{endpoint} is outside the buffered KWC cycling study area.',
+                                     details=dict(endpoint=endpoint))
         xy = network.TO_METRES.transform(place.lng, place.lat)
         # UTM is only a spatial prefilter; the final radius/ranking is geodesic.
         _, nearest = self.tree.query(xy)
