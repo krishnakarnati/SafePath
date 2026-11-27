@@ -58,6 +58,7 @@ still lets you use the planner panel (route cards, sliders, feedback) with quick
 | `VITE_GOOGLE_MAP_ID`       | `DEMO_MAP_ID`           | Vector map ID (needed for AdvancedMarker and interleaved deck.gl).                                        |
 | `VITE_API_URL`             | `http://localhost:8000` | SafePath FastAPI backend.                                                                                 |
 | `VITE_USE_MOCK`            | `false`                 | `true` serves every API call from `src/mocks/` — no backend needed.                                       |
+| `VITE_ANALYTICS_URL`       | —                       | Optional anonymous usage counts (the counter's `/count` address). Blank turns them off; never on localhost. |
 
 Production builds run on Render (see Deployment in [`../README.md`](../README.md)). There,
 [`deployEnv.ts`](deployEnv.ts) stops the build if the Maps key, a real Map ID or an `https://` API URL is

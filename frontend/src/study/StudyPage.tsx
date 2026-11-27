@@ -17,6 +17,7 @@ import { useIsDesktop } from '../hooks/useMediaQuery'
 import type { ThemeState } from '../hooks/useTheme'
 import { useMapsAvailable } from '../lib/mapsAvailable'
 import { avoidancePolicy } from '../lib/avoidancePolicy'
+import { track } from '../lib/analytics'
 import { readStorage, removeStorage, writeStorage } from '../lib/storage'
 import { formatClock, formatDay, formatDistance, formatDuration } from '../lib/time'
 
@@ -103,6 +104,7 @@ export function StudyPage({ theme }: StudyPageProps) {
     else removeStorage(PROGRESS_KEY)
   }, [saved, savedAsStored, participant, started, index, finished])
   useEffect(() => () => removeStorage(PROGRESS_KEY), [])
+  useEffect(() => track('study-open'), [])
 
   const [aboutOpen, setAboutOpen] = useState(false)
   const header = (
