@@ -51,24 +51,22 @@ export function PreferencesDialog({
       description="The most comfortable route follows these (Balanced too, more gently). The fastest route stays the same."
     >
       <div className="space-y-5">
-        {cycling ? (
-          CYCLING_FACTORS.map(({ key, label, hint }) => (
-            <fieldset key={key}>
-              <legend className="text-[15px] font-medium text-fg">{label}</legend>
-              <p className="mb-2 text-[13px] text-muted">{hint}</p>
-              <PreferenceLevels
-                label={label}
-                steps={[0, 1, 2, 3]}
-                value={cyclingValueLevel(cyclingPreferences[key])}
-                onChange={(level) =>
-                  onCyclingChange?.({ ...cyclingPreferences, route_directness: 50, [key]: cyclingLevelValue(level) })
-                }
-              />
-            </fieldset>
-          ))
-        ) : (
-          <>
-            {factors.map((f) => {
+        {cycling
+          ? CYCLING_FACTORS.map(({ key, label, hint }) => (
+              <fieldset key={key}>
+                <legend className="text-[15px] font-medium text-fg">{label}</legend>
+                <p className="mb-2 text-[13px] text-muted">{hint}</p>
+                <PreferenceLevels
+                  label={label}
+                  steps={[0, 1, 2, 3]}
+                  value={cyclingValueLevel(cyclingPreferences[key])}
+                  onChange={(level) =>
+                    onCyclingChange?.({ ...cyclingPreferences, route_directness: 50, [key]: cyclingLevelValue(level) })
+                  }
+                />
+              </fieldset>
+            ))
+          : factors.map((f) => {
               const friendly = FACTOR_TEXT[f.key] ?? { label: f.label, hint: f.description }
               const steps = Array.from({ length: f.max - f.min + 1 }, (_, i) => f.min + i)
               return (
@@ -90,12 +88,10 @@ export function PreferencesDialog({
                 </fieldset>
               )
             })}
-            {onAvoidPlaces && (
-              <button type="button" className={btnText} onClick={onAvoidPlaces}>
-                Places to avoid ({avoidCount})
-              </button>
-            )}
-          </>
+        {onAvoidPlaces && (
+          <button type="button" className={btnText} onClick={onAvoidPlaces}>
+            Places to avoid ({avoidCount})
+          </button>
         )}
         <p className="text-[13px] text-muted">Your choices stay on this device.</p>
         <div className="flex items-center justify-between">

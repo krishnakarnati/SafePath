@@ -6,6 +6,7 @@ import { validateRouteResponse } from '../src/api/routeValidation.ts'
 import { routeTripKey } from '../src/lib/tripStops.ts'
 import { DEFAULT_AVOIDANCE } from '../src/lib/avoidancePolicy.ts'
 import { mockRoute } from '../src/mocks/routes.ts'
+import { cyclingFixture } from './cyclingFixture.ts'
 
 const a = { lat: 43.4728, lng: -80.5421 }
 const b = { lat: 43.4643, lng: -80.5204 }
@@ -173,9 +174,10 @@ test('storage follows server limits above and below 20 without erasing entries o
   }
 })
 
-test('concurrent route calls validate their caller policy independently of configuration fetches', async () => {
+/** The API client against a test origin, with fetch left to each test. */
+async function clientServer() {
   const { createServer } = await import('vite')
-  const server = await createServer({
+  return createServer({
     // A cache of its own (test files run side by side) and no dependency scan, so the dev server's cache is left alone.
     cacheDir: 'node_modules/.vite-test/avoidance',
     optimizeDeps: { noDiscovery: true, include: [] },
@@ -194,6 +196,10 @@ test('concurrent route calls validate their caller policy independently of confi
       },
     ],
   })
+}
+
+test('concurrent route calls validate their caller policy independently of configuration fetches', async () => {
+  const server = await clientServer()
   const originalFetch = globalThis.fetch
   const pending: ((response: Response) => void)[] = []
   const req = { ...request, avoid_places: [a] }
@@ -216,6 +222,37 @@ test('concurrent route calls validate their caller policy independently of confi
     const result = await Promise.all([first, second])
     assert.equal(result[0].avoidance.radius_m, policy1.radius_m)
     assert.equal(result[1].avoidance.radius_m, policy2.radius_m)
+  } finally {
+    globalThis.fetch = originalFetch
+    await server.close()
+  }
+})
+
+test('cycling sends places to avoid only when there are some, and checks the backend applied them', async () => {
+  const server = await clientServer()
+  const originalFetch = globalThis.fetch
+  const sent: Record<string, unknown>[] = []
+  let reply = (): Response => new Response(JSON.stringify(cyclingFixture()))
+  const cycling = { ...request, mode: 'cycling' as const }
+  try {
+    globalThis.fetch = async (_url, init) => {
+      sent.push(JSON.parse(String(init?.body)))
+      return reply()
+    }
+    const { api } = await server.ssrLoadModule('/src/api/client.ts')
+    await api.postCyclingRoute({ ...cycling, avoid_places: [] }, DEFAULT_AVOIDANCE)
+    assert.equal('avoid_places' in sent[0], false, 'nothing new for a backend from before cycling took them')
+
+    const req = { ...cycling, avoid_places: [a] }
+    await assert.rejects(api.postCyclingRoute(req, DEFAULT_AVOIDANCE), /needs an update to support places to avoid/)
+    assert.deepEqual(sent[1].avoid_places, [a])
+    reply = () =>
+      new Response(JSON.stringify({ ...cyclingFixture(), avoidance: { radius_m: 200, clearance_m: 201, places: [a] } }))
+    assert.deepEqual((await api.postCyclingRoute(req, DEFAULT_AVOIDANCE)).avoidance.places, [a])
+    // A backend from before refuses the field: say what's wrong rather than pass on the validation message.
+    reply = () => new Response(JSON.stringify({ detail: [{ msg: 'Extra inputs are not permitted' }] }), { status: 422 })
+    await assert.rejects(api.postCyclingRoute(req, DEFAULT_AVOIDANCE), /needs an update to support places to avoid/)
+    await assert.rejects(api.postCyclingRoute(cycling, DEFAULT_AVOIDANCE), /Extra inputs are not permitted/)
   } finally {
     globalThis.fetch = originalFetch
     await server.close()

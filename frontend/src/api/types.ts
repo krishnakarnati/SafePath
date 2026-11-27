@@ -113,7 +113,7 @@ export interface RouteRequest {
   origin: LatLng
   destination: LatLng
   waypoints?: LatLng[]
-  /** Personal places excluded by 200 m from balanced and comfort; fastest ignores them. */
+  /** Personal places excluded by 200 m from balanced and comfort, walking or cycling; fastest ignores them. */
   avoid_places?: LatLng[]
   /**
    * Spots to keep away from on this trip only ("Reroute around it", or right after a report).
@@ -428,4 +428,7 @@ export interface CyclingApiResponse {
   compute_ms: number
   warnings: string[]
   attribution?: string[]
+  /** As for walking: options left out because they can't keep clear of the places to avoid. Missing from older backends. */
+  unavailable_routes?: { kind: RouteKind; reason: string }[]
+  avoidance?: { radius_m: number; clearance_m?: number; places: LatLng[] }
 }

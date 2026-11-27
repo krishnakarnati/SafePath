@@ -1482,6 +1482,10 @@ test('on a phone, only the latest "Your location" for a place can fill it: an ea
 test('on a phone, a swiped route card is the selected route as it eases into place, not only once it has stopped', async () => {
   try {
     await phonePlanner()
+    // An evening, when the mock's three routes all differ, whatever the time now (by day or late at night some are the same).
+    const { api } = await server.ssrLoadModule('/src/api/client.ts')
+    const { mockRoute } = await server.ssrLoadModule('/src/mocks/routes.ts')
+    api.postRoute = async (request: RouteRequest) => mockRoute({ ...request, departure_time: '2026-11-24T19:30:00-05:00' })
     await planTrip()
     const options = document.querySelector('[role="radiogroup"][aria-label="Route options"]')!
     const list = options.firstElementChild as HTMLElement
@@ -1523,5 +1527,66 @@ test('on a phone, a swiped route card is the selected route as it eases into pla
     assert.equal(selected(), 'Most comfortable')
   } finally {
     await render(null)
+  }
+})
+
+test('on a phone, cycling keeps clear of places to avoid too, and a trip that can’t offers Fastest and says why', async () => {
+  const { api } = await server.ssrLoadModule('/src/api/client.ts')
+  const savedCycling = api.postCyclingRoute
+  const requests: RouteRequest[] = []
+  const avoided = { lat: 43.4516, lng: -80.4925 }
+  const reason = 'No cycling route can keep 200 m from all your avoided places.'
+  const waitRoutes = async () => {
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 450)))
+    await settle()
+  }
+  const cards = () =>
+    [...document.querySelectorAll('[role="radiogroup"][aria-label="Route options"] [role="radio"]')].map(
+      (r) => r.getAttribute('aria-label')!.split(',')[0],
+    )
+  try {
+    dom.window.localStorage.setItem('safepath.transportMode', 'cycling')
+    dom.window.localStorage.setItem(
+      'safepath.avoidPlaces',
+      JSON.stringify([{ id: 'office', label: 'Old office', labelSource: 'user', position: avoided }]),
+    )
+    await phonePlanner()
+    api.postCyclingRoute = async (req: RouteRequest) => {
+      requests.push(req)
+      const raw = cyclingFixture()
+      if (req.avoid_places?.length) {
+        raw.routes = raw.routes.filter((r) => r.kind === 'fastest')
+        raw.unavailable_routes = (['balanced', 'comfort'] as const).map((kind) => ({ kind, reason }))
+        raw.avoidance = { radius_m: 200, clearance_m: 201, places: req.avoid_places }
+      }
+      return cyclingResponse(req, raw)
+    }
+    // The menu has the list while cycling, as while walking.
+    await click('Menu')
+    await click('Places to avoid')
+    assert.match(document.querySelector('[aria-label="Avoided places"]')!.textContent!, /Old office/)
+    await click('Done')
+
+    await planTrip()
+    assert.equal(mode(), 'Cycle')
+    assert.deepEqual(requests.at(-1)?.avoid_places, [avoided])
+    assert.deepEqual(cards(), ['Fastest'])
+    assert.match(text(), new RegExp(`Only the fastest route is available\\. ${reason}`))
+
+    // Preferences shows the list is in use, and it can be changed from there.
+    await click('Preferences (customised)')
+    await click('Places to avoid (1)')
+    await click('Remove Old office from places to avoid')
+    await click('Done')
+    await waitRoutes()
+    assert.deepEqual(requests.at(-1)?.avoid_places, [])
+    assert.deepEqual(cards(), ['Most comfortable', 'Fastest', 'Balanced'])
+    assert.doesNotMatch(text(), /Only the fastest route is available/)
+    assert.ok(named('Preferences'), 'no longer customised')
+  } finally {
+    await render(null)
+    api.postCyclingRoute = savedCycling
+    dom.window.localStorage.removeItem('safepath.avoidPlaces')
+    dom.window.localStorage.removeItem('safepath.transportMode')
   }
 })

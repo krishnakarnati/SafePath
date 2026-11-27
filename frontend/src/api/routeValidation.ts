@@ -2,6 +2,9 @@ import { ApiError } from './errors'
 import { DEFAULT_AVOIDANCE } from '../lib/avoidancePolicy'
 import type { AvoidancePolicy, RouteRequest, RouteResponse } from './types'
 
+export const PLACES_TO_AVOID_UPDATE =
+  'The SafePath server needs an update to support places to avoid. Please update the backend and try again.'
+
 /** Protect multi-stop clients during independent frontend/backend deployments. */
 export function validateRouteResponse(
   request: RouteRequest,
@@ -32,10 +35,7 @@ export function validateRouteResponse(
       response.avoidance.clearance_m !== policy.clearance_m ||
       JSON.stringify(response.avoidance.places) !== JSON.stringify(request.avoid_places))
   )
-    throw new ApiError(
-      503,
-      'The SafePath server needs an update to support places to avoid. Please update the backend and try again.',
-    )
+    throw new ApiError(503, PLACES_TO_AVOID_UPDATE)
   // An older backend would ignore avoid_areas and quietly return the same routes.
   if (request.avoid_areas?.length && response.routes?.some((r) => !Array.isArray(r.reported_areas)))
     throw new ApiError(503, 'The SafePath server needs an update to reroute around reported places. Please try again later.')

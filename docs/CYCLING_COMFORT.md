@@ -104,7 +104,7 @@ Each route includes walking-compatible common names (`kind`, `same_as`, `geometr
 
 Coverage metrics use **network distance**, excluding unverified connectors. They distinguish combined OSM/confirmed-municipal infrastructure, confirmed municipal coverage, protected lanes/bicycle-permitted paths, major roads, unconfirmed municipal coverage, known road class/AADT/speed shares and proxy shares. Reported AADT means are distance-weighted over known observations only; no repeated road totals are summed into fictitious corridor traffic counts. Unknown means are `None`. Warnings preserve observation-method uncertainty, unknown infrastructure, source gaps, access/turn-restriction limitations and connector disclosure.
 
-Reasons compare actual differences against Fastest, mentioning only meaningful extra time, additional supported protected lanes/paths or avoided major-road length. Identical routes say no better modeled option was found within the cap. Scores describe modeled comfort **for these preferences**, not objective safety.
+Reasons compare actual differences against Fastest, mentioning only meaningful extra time, additional supported protected lanes/paths or avoided major-road length, and keeping clear of places to avoid when Fastest doesn't. Identical routes say no better modeled option was found within the cap. Scores describe modeled comfort **for these preferences**, not objective safety.
 
 Run from the repository root using bash (Steps 4/5 local caches must already exist):
 

@@ -428,6 +428,14 @@ searches use bounded temporal refinement; final comparisons evaluate actual cand
 traversal times. This is an approximate candidate search, not guaranteed globally optimal
 time-dependent routing. See [cycling comfort](CYCLING_COMFORT.md#time-aware-cycling-integration).
 
+`avoid_places: [{lat, lng}, ...]` (maximum 20) works as for walking (see
+[Personal places to avoid](#personal-places-to-avoid)): balanced and comfort leave out every cycling edge
+whose geometry comes within 201 m of a place, and Fastest ignores the list. Their detour limits count
+from the quickest route that keeps clear. The start and destination, as requested and as snapped, and
+the unverified connectors between them must keep clear too; when they don't, or no route does, the
+response has Fastest only, with `unavailable_routes` saying why. Every response echoes `avoidance`.
+The frontend sends the field only when the list isn't empty.
+
 Nonempty `waypoints` return 422 with a clear single-destination limitation; stops
 are never silently dropped. Invalid input and unreachable trips also return 422.
 Initializing or unavailable cycling data returns 503. `GET /cycling/status` reports

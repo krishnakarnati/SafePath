@@ -28,10 +28,16 @@ export function cyclingResponse(request: RouteRequest, response: CyclingApiRespo
       Number.isFinite(Date.parse(value.departure_time)) &&
       Number.isFinite(Date.parse(value.arrival_time)) &&
       Array.isArray(value.limitations))
+  // Balanced and Most comfortable may be left out, saying why (no route keeps clear of the places to avoid); Fastest never.
+  const unavailable = response?.unavailable_routes ?? []
+  const given = (kind: string) =>
+    response.routes.some((r) => r?.kind === kind) || (kind !== 'fastest' && unavailable.some((u) => u.kind === kind))
   if (
     response?.mode !== 'cycling' ||
     !response.routes?.length ||
-    !['fastest', 'balanced', 'comfort'].every((kind) => response.routes.some((r) => r?.kind === kind)) ||
+    !Array.isArray(unavailable) ||
+    !unavailable.every((u) => u && (u.kind === 'balanced' || u.kind === 'comfort') && typeof u.reason === 'string') ||
+    !['fastest', 'balanced', 'comfort'].every(given) ||
     response.routes.some(
       (r) =>
         !r ||
@@ -87,6 +93,8 @@ export function cyclingResponse(request: RouteRequest, response: CyclingApiRespo
     sun: response.sun,
     snapped: response.snapped,
     routes,
+    unavailable_routes: unavailable,
+    ...(response.avoidance ? { avoidance: response.avoidance } : {}),
     compute_ms: response.compute_ms,
     disclaimer: 'Cycling times and comfort are estimates, not a guarantee of safety.',
     attribution: response.attribution ?? ['© OpenStreetMap contributors'],

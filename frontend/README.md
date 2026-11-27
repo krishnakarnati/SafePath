@@ -28,9 +28,11 @@ shows cycling metrics, time-aware lighting evidence, expected open-business prox
 and uncertainty. Main cycling cards use one concise comparison; full reasons stay in Details.
 
 Cycling currently accepts one destination. Intermediate stops remain in the form
-but produce an explicit error until removed or Walking is selected. Cycling does
-not apply the walking places-to-avoid list. Cycling always calls the real backend,
-even if walking mock mode is enabled; no synthetic cycling routes are substituted.
+but produce an explicit error until removed or Walking is selected. Places to avoid
+apply to cycling as to walking: Most comfortable and Balanced keep 200 m from them,
+Fastest ignores them, and a trip that can't keep clear offers Fastest and says why.
+Cycling always calls the real backend, even if walking mock mode is enabled; no
+synthetic cycling routes are substituted.
 
 For the complete local application, set `VITE_USE_MOCK=false` and
 `VITE_API_URL=http://localhost:8000` in `.env.local`, retain your Google Maps settings,
