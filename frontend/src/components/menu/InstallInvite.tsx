@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { inAppBrowser, installPlatform, useInstall } from '../../hooks/useInstall'
+import { track } from '../../lib/analytics'
 import { INVITE_AGAIN_AFTER, inviteDue, notePlanned, noteInvited, storedInvite } from '../../lib/installInvite'
 import { btnText, iconButton } from '../ui/buttons'
 import { Icon } from '../ui/Icon'
@@ -69,6 +70,7 @@ export function InstallInvite({ planned, hidden }: { planned: boolean; hidden: b
             className={btnText}
             onClick={() => {
               setRecord(noteInvited(record, Date.now()))
+              track('install-open')
               // Chrome's own prompt when it has offered one; otherwise the steps for this browser.
               if (canPrompt) void install().catch(() => setSteps(true))
               else setSteps(true)

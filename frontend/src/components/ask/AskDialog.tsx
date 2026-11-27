@@ -2,6 +2,7 @@ import { useMapsLibrary } from '@vis.gl/react-google-maps'
 import { useEffect, useRef, useState } from 'react'
 import { api, isAbortError } from '../../api/client'
 import type { AskResponse, Bounds, LatLng } from '../../api/types'
+import { track } from '../../lib/analytics'
 import { findPlace, findPlaces, needsHome, searchCentre, type FoundPlaces } from '../../lib/ask'
 import { getPosition, permissionState } from '../../lib/location'
 import { startRecording, toBase64, type Recording } from '../../lib/recorder'
@@ -126,6 +127,7 @@ export function AskDialog({
       const audio = await toBase64(blob)
       const answer = await api.postAsk({ audio, audio_type: blob.type, session_id: getSessionId() }, { signal })
       if (signal.aborted) return
+      track('voice')
       if (answer.emergency) setStep({ kind: 'danger', answer })
       else await proceed(answer, home, signal)
     })

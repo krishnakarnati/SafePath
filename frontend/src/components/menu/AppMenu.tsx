@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useInstall } from '../../hooks/useInstall'
 import type { ThemePreference } from '../../hooks/useTheme'
+import { track } from '../../lib/analytics'
 import { env } from '../../lib/env'
 import { iconButton, menuItem } from '../ui/buttons'
 import { Icon } from '../ui/Icon'
@@ -99,6 +100,7 @@ export function AppMenu({ theme, onTheme, onAbout, onAvoidPlaces, showStudyLink 
                   className={menuItem}
                   onClick={() => {
                     close()
+                    track('install-open')
                     // Chrome's own prompt when it has offered one; otherwise the steps for this browser.
                     if (canPrompt) void install().catch(() => setInstallSteps(true))
                     else setInstallSteps(true)

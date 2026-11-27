@@ -37,6 +37,7 @@ import { useMapBars, type ThemeState } from '../hooks/useTheme'
 import { BUSINESS_BADGE_ZOOM, splitBadges } from '../lib/businessMarkers'
 import { departureIso, type Departure } from '../lib/departure'
 import { formatLatLng } from '../lib/geo'
+import { track } from '../lib/analytics'
 import { businessName } from '../lib/business'
 import { locateForReport, nearestHelp, REPORTED_LINE, sameArea, unavoidedAreas } from '../lib/reportHere'
 import { useMapsAvailable } from '../lib/mapsAvailable'
@@ -481,6 +482,15 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       ? routes.data
       : null
   const routesPending = routeKey !== null && (routes.loading || routeKey !== debouncedRouteKey)
+  const countedTrip = useRef<string | null>(null)
+  useEffect(() => {
+    if (!routes.data || !routes.dataKey) return
+    const request = JSON.parse(routes.dataKey) as RouteRequest
+    const trip = routeTripKey(request)
+    if (trip === countedTrip.current) return
+    countedTrip.current = trip
+    track(request.mode === 'cycling' ? 'route-cycling' : 'route-walking')
+  }, [routes.data, routes.dataKey])
   const groups = useMemo(() => (routeData ? groupRoutes(routeData.routes, routeData.is_night) : []), [routeData])
   const selectedGroup: RouteGroup | null = groupOf(groups, selectedKind) ?? groups[0] ?? null
   const selectedRoute = selectedGroup?.route ?? null
