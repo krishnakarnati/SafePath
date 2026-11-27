@@ -14,11 +14,15 @@ from types import SimpleNamespace
 
 import numpy as np
 import orjson
+import shapely
 from scipy import sparse
+
+from pipeline import cycling_network as network
 
 from . import cycling_attributes as roads
 from . import cycling_facilities as facilities
 from .computation import checkpoint
+from .config import AVOID_CLEARANCE_M, AVOID_RADIUS_M, MAX_AVOID_PLACES
 from .cycling_comfort_model import (
     DEFAULT_POLICY,
     CyclingComfortPolicy,
@@ -28,13 +32,19 @@ from .cycling_comfort_model import (
 )
 from .cycling_router import (
     DEFAULT_MAX_SNAP_M,
+    Coordinate,
     CyclingCacheInvalid,
     CyclingDataUnavailable,
+    CyclingError,
     CyclingRouter,
+    NoDirectedCyclingRoute,
     get_cycling_router,
 )
 
 LABELS = dict(fastest='Fastest', balanced='Balanced', comfort='Most comfortable')
+AVOIDANCE_UNAVAILABLE = (f'No cycling route can keep {AVOID_RADIUS_M:g} m from all your avoided places. The start or '
+                         'destination may be inside an avoided area. Edit your places to avoid or choose a different '
+                         'start or destination.')
 
 
 class PairChoices:
@@ -80,12 +90,17 @@ class WeightedRouterView(CyclingRouter):
         self.__dict__.update(engine.router.__dict__)
         values, self.edge_for_pair = engine.through.choose(costs)
         endpoint_values, self.endpoint_best = engine.endpoint.choose(costs)
-        self.base_arcs = (engine.through.rows, engine.through.cols, values)
-        self.csr = sparse.csr_matrix((values, (engine.through.rows, engine.through.cols)),
-                                     shape=engine.router.csr.shape)
+        # An infinite cost (a street near a place to avoid) leaves that arc out of the search.
+        through = np.isfinite(values)
+        rows, cols, values = engine.through.rows[through], engine.through.cols[through], values[through]
+        self.base_arcs = (rows, cols, values)
+        self.csr = sparse.csr_matrix((values, (rows, cols)), shape=engine.router.csr.shape)
         self.search = SimpleNamespace(csr=self.csr)
-        self.endpoint_zone_arcs = {zone: (u, v, endpoint_values[engine.zone_groups[zone]])
-                                   for zone, (u, v, _) in engine.router.endpoint_zone_arcs.items()}
+        self.endpoint_zone_arcs = {}
+        for zone, (u, v, _) in engine.router.endpoint_zone_arcs.items():
+            zone_values = endpoint_values[engine.zone_groups[zone]]
+            kept = np.isfinite(zone_values)
+            self.endpoint_zone_arcs[zone] = (u[kept], v[kept], zone_values[kept])
         self.fixed_start = self.node_index[baseline['snapped_origin']['node_id']]
         self.fixed_end = self.node_index[baseline['snapped_destination']['node_id']]
 
@@ -126,6 +141,31 @@ class CyclingComfortRouter:
         self.index = {(e.u, e.v, e.key): i for i, e in enumerate(router.edges)}
         for array in (self.lengths, self.times, *self.components.values()):
             array.flags.writeable = False
+        # Whole edge shapes in metres, indexed once before any request, for places to avoid.
+        lnglat, rows = shapely.get_coordinates(np.array([e.geometry for e in router.edges], dtype=object),
+                                               return_index=True)
+        xy = np.column_stack(network.TO_METRES.transform(lnglat[:, 0], lnglat[:, 1])) if len(lnglat) else lnglat
+        self.edge_tree = shapely.STRtree(shapely.linestrings(xy, indices=rows) if len(xy) else [])
+
+    def avoided_edges(self, places):
+        """Every edge that comes within the avoidance clearance of a place anywhere along it, and the places in metres."""
+        blocked = np.zeros(len(self.lengths), dtype=bool)
+        xy = np.column_stack(network.TO_METRES.transform([p.lng for p in places], [p.lat for p in places]))
+        if len(places):
+            _, edges = self.edge_tree.query(shapely.points(xy), predicate='dwithin', distance=AVOID_CLEARANCE_M)
+            blocked[edges] = True
+        return blocked, xy.reshape(-1, 2)
+
+    def _ends_clear(self, route, origin, destination, places_xy):
+        """The trip's ends, as asked for and as snapped, and the unverified connectors between them, keep the clearance."""
+        for point, snapped in ((origin, route['snapped_origin']), (destination, route['snapped_destination'])):
+            a = np.array(network.TO_METRES.transform(point.lng, point.lat))
+            b = self.router.xy[self.router.node_index[snapped['node_id']]]
+            ab = b - a
+            t = np.clip((places_xy - a) @ ab / ab.dot(ab), 0, 1) if ab.any() else np.zeros(len(places_xy))
+            if np.any(np.linalg.norm(a + t[:, None] * ab - places_xy, axis=1) <= AVOID_CLEARANCE_M):
+                return False
+        return True
 
     @classmethod
     def from_caches(cls, router, *, policy=DEFAULT_POLICY):
@@ -168,8 +208,11 @@ class CyclingComfortRouter:
                     write_arrays(path, identity, result.components)
             return result
 
+    def _edge_ids(self, route):
+        return np.array([self.index[e['u'], e['v'], e['key']] for e in route['edges']], dtype=int)
+
     def _metrics(self, route, stress, route_stress=None):
-        ids = np.array([self.index[e['u'], e['v'], e['key']] for e in route['edges']], dtype=int)
+        ids = self._edge_ids(route)
         lengths, c = self.lengths[ids], self.components
         network = float(lengths.sum())
 
@@ -235,10 +278,13 @@ class CyclingComfortRouter:
         route['warnings'] = warnings
         return route
 
-    def alternatives(self, origin, destination, preferences=None, *, max_snap_m=DEFAULT_MAX_SNAP_M, departure_time=None):
+    def alternatives(self, origin, destination, preferences=None, *, max_snap_m=DEFAULT_MAX_SNAP_M, departure_time=None,
+                     avoid_places=()):
         checkpoint()
         started = perf_counter()
         preferences = CyclingPreferences.model_validate({} if preferences is None else preferences)
+        places = avoided_places(avoid_places)
+        origin, destination = Coordinate.parse(origin), Coordinate.parse(destination)
         stress = stress_components(self.components, preferences)
         baseline_path = self.router.find_path(origin, destination, max_snap_m=max_snap_m)
         baseline = self.router.render_path(baseline_path)
@@ -263,15 +309,30 @@ class CyclingComfortRouter:
                 segment.update(dark_fraction=float(dark), streetlight_proximity=float(lit), expected_open_businesses=int(count))
             return measured
         fastest = measure(baseline)
+        # Balanced and Most comfortable keep clear of the places to avoid (Fastest ignores them), with detour limits
+        # counted from the quickest route that does: `base`, None when there's no such route.
+        base, blocked = fastest, None
+        if places:
+            blocked, places_xy = self.avoided_edges(places)
+            if not self._ends_clear(baseline, origin, destination, places_xy):
+                base = None
+            elif blocked[self._edge_ids(baseline)].any():
+                checkpoint()
+                try:
+                    view = WeightedRouterView(self, np.where(blocked, np.inf, self.times), baseline)
+                    path = view.find_path(origin, destination, max_snap_m=max_snap_m, candidates=baseline_path.candidates)
+                    base = measure(view.render_path(path))
+                except NoDirectedCyclingRoute:
+                    base = None
         initial_eta = temporal.initial_times(baseline, baseline_path.distances) if temporal is not None else None
         initial_stress = temporal.stress(stress, preferences, temporal.evaluate(when, initial_eta)) if temporal is not None else stress
         searches = 0
-        candidates = [fastest]
+        candidates = [] if base is None else [base]
         p = self.policy
         scales = sorted({p.balanced_weight / 4, p.balanced_weight / 2, p.balanced_weight,
                          p.comfort_weight / 2, p.comfort_weight})
-        if np.any(initial_stress) and fastest['network_distance_m']:
-            signatures = {tuple(e['cycling_edge_id'] for e in fastest['edges'])}
+        if base is not None and np.any(initial_stress) and fastest['network_distance_m']:
+            signatures = {tuple(e['cycling_edge_id'] for e in r['edges']) for r in (fastest, base)}
             for scale in scales:
                 if scale == 0:
                     continue
@@ -284,6 +345,8 @@ class CyclingComfortRouter:
                     costs = self.times * (1 + scale * estimated_stress)
                     if not np.all(np.isfinite(costs)) or np.any(costs < 0):
                         raise CyclingCacheInvalid('Cycling routing costs must be finite and nonnegative')
+                    if blocked is not None:
+                        costs = np.where(blocked, np.inf, costs)
                     view = WeightedRouterView(self, costs, baseline)
                     path = view.find_path(origin, destination, max_snap_m=max_snap_m, candidates=baseline_path.candidates)
                     searches += 1
@@ -296,28 +359,35 @@ class CyclingComfortRouter:
                     previous = signature
                     ids, evaluation = evaluations[signature]
                     estimated_stress[ids] = temporal.stress(stress[ids], preferences, evaluation)
-        selected = []
+        selected, unavailable = [], []
         for kind in ('fastest', 'balanced', 'comfort'):
+            if kind != 'fastest' and base is None:
+                unavailable.append(dict(kind=kind, reason=AVOIDANCE_UNAVAILABLE))
+                continue
+            reference = fastest if kind == 'fastest' else base
             scale = 0 if kind == 'fastest' else p.balanced_weight if kind == 'balanced' else p.comfort_weight
             ratio = p.balanced_max_detour_ratio if kind == 'balanced' else p.comfort_max_detour_ratio
             cap = p.balanced_max_extra_s if kind == 'balanced' else p.comfort_max_extra_s
-            extra = (min(fastest['duration_s'] * ratio, cap) * preferences.route_directness / 100
+            extra = (min(reference['duration_s'] * ratio, cap) * preferences.route_directness / 100
                      if kind != 'fastest' else 0.)
-            valid = [r for r in candidates if r['duration_s'] <= fastest['duration_s'] + extra + 1e-8]
+            valid = [r for r in candidates if r['duration_s'] <= reference['duration_s'] + extra + 1e-8]
             best = fastest if kind == 'fastest' else min(valid, key=lambda r: (r['network_duration_s'] + scale * r['stress_exposure_s'],
                                             r['duration_s'], tuple(e['cycling_edge_id'] for e in r['edges'])))
             route = dict(best, kind=kind, label=LABELS[kind], objective='estimated_time' if kind == 'fastest' else 'time_and_modeled_comfort',
                          extra_duration_s=max(0., best['duration_s'] - fastest['duration_s']),
                          extra_distance_m=max(0., best['distance_m'] - fastest['distance_m']),
-                         max_extra_duration_s=extra, detour_limit_respected=best['duration_s'] <= fastest['duration_s'] + extra + 1e-8,
+                         max_extra_duration_s=extra, detour_limit_respected=best['duration_s'] <= reference['duration_s'] + extra + 1e-8,
                          objective_cost_s=best['network_duration_s'] + scale * best['stress_exposure_s'])
-            route['reason'] = comparison(route, fastest)
+            route['reason'] = comparison(route, fastest, avoided=base is not fastest)
             selected.append(route)
         for route in selected:
             signature = [e['cycling_edge_id'] for e in route['edges']]
             route['same_as'] = [other['kind'] for other in selected if other['kind'] != route['kind'] and
                                 [e['cycling_edge_id'] for e in other['edges']] == signature]
-        return dict(schema_version=1, mode='cycling', routes=selected, preferences=preferences.model_dump(),
+        return dict(schema_version=1, mode='cycling', routes=selected, unavailable_routes=unavailable,
+                    avoidance=dict(radius_m=AVOID_RADIUS_M, clearance_m=AVOID_CLEARANCE_M,
+                                   places=[p.as_dict() for p in places]),
+                    preferences=preferences.model_dump(),
                     default_route_kinds=['fastest', 'comfort'], optional_route_kinds=['balanced'],
                     snapped=dict(origin=baseline['snapped_origin'], destination=baseline['snapped_destination']),
                     model=dict(policy=p.model_dump(), time_basis='Estimated fixed cycling speed; unverified connectors estimated at walking speed.',
@@ -327,12 +397,13 @@ class CyclingComfortRouter:
                     distinct_candidates=len(candidates), compute_ms=(perf_counter() - started) * 1000)
 
 
-def comparison(route, fastest):
+def comparison(route, fastest, avoided=False):
+    """``avoided``: the route goes round places to avoid that Fastest passes."""
     if route.get('kind') == 'fastest':
         return 'Lowest estimated cycling time at the modeled cycling speed.'
     if [e['cycling_edge_id'] for e in route['edges']] == [e['cycling_edge_id'] for e in fastest['edges']]:
         return 'Same route as Fastest; no better modeled option was found within your detour limit.'
-    changes = []
+    changes = [f'keeps {AVOID_RADIUS_M:g} m from your places to avoid'] if avoided else []
     dedicated = route['protected_dedicated_distance_m'] - fastest['protected_dedicated_distance_m']
     major = fastest['major_road_distance_m'] - route['major_road_distance_m']
     if dedicated >= 50:
@@ -395,11 +466,22 @@ def get_cycling_comfort_router(*, policy=DEFAULT_POLICY, store=None):
         return engine
 
 
-def calculate_cycling_alternatives(origin, destination, preferences=None, *, engine=None, max_snap_m=DEFAULT_MAX_SNAP_M, departure_time=None):
+def avoided_places(values):
+    """The places to avoid as coordinates, within the shared limit."""
+    places = [Coordinate.parse(value) for value in values]
+    if len(places) > MAX_AVOID_PLACES:
+        raise CyclingError(f'A maximum of {MAX_AVOID_PLACES} places can be avoided.')
+    return places
+
+
+def calculate_cycling_alternatives(origin, destination, preferences=None, *, engine=None, max_snap_m=DEFAULT_MAX_SNAP_M,
+                                   departure_time=None, avoid_places=()):
     # Reject preferences/coordinates before potentially expensive cache loading.
-    from .cycling_router import Coordinate, validate_snap_limit
+    from .cycling_router import validate_snap_limit
 
     validate_snap_limit(max_snap_m)
     preferences = CyclingPreferences.model_validate({} if preferences is None else preferences)
     origin, destination = Coordinate.parse(origin), Coordinate.parse(destination)
-    return (engine or get_cycling_comfort_router()).alternatives(origin, destination, preferences, max_snap_m=max_snap_m, departure_time=departure_time)
+    places = avoided_places(avoid_places)
+    return (engine or get_cycling_comfort_router()).alternatives(origin, destination, preferences, max_snap_m=max_snap_m,
+                                                                 departure_time=departure_time, avoid_places=places)

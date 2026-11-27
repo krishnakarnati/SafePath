@@ -23,9 +23,9 @@ from safepath.cycling_router import CyclingRouter, DisconnectedCyclingNetwork, N
 from .test_cycling_router import document, location, router
 
 
-def trip_graph(height=10, *, direct=None, side=None):
+def trip_graph(height=10, *, width=100, direct=None, side=None):
     origin = network.TO_METRES.transform(-80.54, 43.45)
-    xy = {1: (0, 0), 2: (100, 0), 3: (0, height), 4: (100, height)}
+    xy = {1: (0, 0), 2: (width, 0), 3: (0, height), 4: (width, height)}
     g = nx.MultiDiGraph(crs='EPSG:4326')
     for node, (x, y) in xy.items():
         lng, lat = network.TO_WGS84.transform(origin[0] + x, origin[1] + y)

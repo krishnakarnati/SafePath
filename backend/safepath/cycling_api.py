@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .computation import run_computation
+from .config import MAX_AVOID_PLACES
 from .cycling_comfort import calculate_cycling_alternatives, get_cycling_comfort_router
 from .cycling_comfort_model import CyclingPreferences
 from .cycling_router import CyclingError
@@ -35,6 +36,8 @@ class CyclingRequest(BaseModel):
     preferences: CyclingPreferences = Field(default_factory=CyclingPreferences)
     departure_time: datetime | None = None
     waypoints: list[CyclingPoint] = Field(default_factory=list, max_length=5)
+    # Kept clear of by Balanced and Most comfortable, as when walking; Fastest ignores them.
+    avoid_places: list[CyclingPoint] = Field(default_factory=list, max_length=MAX_AVOID_PLACES)
 
     @field_validator('departure_time')
     @classmethod
@@ -115,7 +118,8 @@ def create_router(service):
         engine = service().require()
         try:
             response = calculate_cycling_alternatives(request.origin.model_dump(), request.destination.model_dump(),
-                                                     request.preferences, engine=engine, departure_time=when)
+                                                     request.preferences, engine=engine, departure_time=when,
+                                                     avoid_places=[(p.lat, p.lng) for p in request.avoid_places])
         except CyclingError as exc:
             # Same codes and wording as walking, so the app explains both the same way.
             shared = {'outside_cycling_area': 'outside_area', 'snap_too_far': 'no_street_nearby'}.get(exc.code)
