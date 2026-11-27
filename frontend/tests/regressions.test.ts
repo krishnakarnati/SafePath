@@ -614,9 +614,10 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
         await flush(450)
         assert.equal(pending.at(-1)!.request.weights!.bars, 3)
         await settle()
-        assert.match(
-          document.querySelector('[aria-label="Changed for this trip"]')!.textContent!,
-          /Avoid late-night bar areas: A lot/,
+        assert.equal(
+          document.querySelector('[aria-label="Changed for this trip"]'),
+          null,
+          'trip changes show only in Preferences, not over the map',
         )
         await openPreferences()
         const bars = document.querySelector('[role="radiogroup"][aria-label="Avoid late-night bar areas"]')!
@@ -624,7 +625,7 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
         assert.ok(button('Undo for this trip: Avoid late-night bar areas'), 'walking shows the trip change, as cycling does')
         assert.equal(button('Reset').disabled, false, 'saved preferences are the defaults, but the trip has spoken changes')
         await click('Reset')
-        assert.equal(document.querySelector('[aria-label="Changed for this trip"]'), null)
+        assert.equal(document.querySelector('[aria-label="Avoid late-night bar areas changed for this trip"]'), null)
         await flush(450)
         assert.equal(pending.at(-1)!.request.weights!.bars, mockConfig.factors.find((f) => f.key === 'bars')!.default_weight)
         await settle()
@@ -751,7 +752,9 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
         await click('Done')
         await flush(450)
         assert.equal(cyclingRequests.at(-1)?.cycling_preferences?.traffic_avoidance, 100, 'the trip override remains active')
-        await click('Undo for this trip: Avoid heavy traffic, A lot')
+        await openPreferences()
+        await click('Undo for this trip: Avoid heavy traffic')
+        await click('Done')
         await flush(450)
         assert.equal(cyclingRequests.at(-1)?.cycling_preferences?.traffic_avoidance, 60, 'undo restores the saved cycling value')
 
