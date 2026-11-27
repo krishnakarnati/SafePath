@@ -8,6 +8,7 @@ import { DepartureOptions } from '../directions/TripOptions'
 import { iconButton } from '../ui/buttons'
 import { Icon } from '../ui/Icon'
 import { PlaceSearch, PlaceSearchUnavailable } from './PlaceSearch'
+import { AREA_MESSAGES } from '../../lib/serviceArea'
 
 interface SearchScreenProps {
   stops: TripStop[]
@@ -224,7 +225,11 @@ export function SearchScreen(props: SearchScreenProps) {
           </button>
         </div>
       </div>
-      {props.locateError && <p className="px-4 pb-3 text-[13px] text-danger">{props.locateError}</p>}
+      {props.locateError && (
+        <p className={`px-4 pb-3 text-[13px] ${props.locateError === AREA_MESSAGES.location ? 'text-muted' : 'text-danger'}`}>
+          {props.locateError}
+        </p>
+      )}
       {/* While typing, Google's suggestions drop down under the field being typed in, over this list. */}
       <div
         className={`no-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-line ${

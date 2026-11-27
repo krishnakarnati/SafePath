@@ -14,7 +14,8 @@ PROCESSED_DIR = DATA_DIR / "processed"
 FEATURE_STORE_PATH = PROCESSED_DIR / "feature_store.json.gz"     # metadata, names, POIs
 FEATURE_ARRAYS_PATH = PROCESSED_DIR / "feature_store.npz"        # numeric arrays
 STUDY_AREA_PATH = DATA_DIR / "study_area.geojson"   # service area: Kitchener, Waterloo, Cambridge
-SERVICE_AREA_NAME = "Waterloo Region (Kitchener, Waterloo, Cambridge)"
+# Named in messages about places SafePath doesn't cover ("…isn't in Kitchener, Waterloo or Cambridge").
+SERVICE_AREA_CITIES = "Kitchener, Waterloo or Cambridge"
 STUDY_TRIPS_PATH = DATA_DIR / "study_trips.json"
 
 DATABASE_URL = os.environ.get("DATABASE_URL")  # Supabase Postgres connection string

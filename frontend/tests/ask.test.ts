@@ -5,6 +5,7 @@ import React, { act } from 'react'
 import { createServer } from 'vite'
 import type { AskResponse, FactorKey, Weights } from '../src/api/types.ts'
 import {
+  askUiEffects,
   askedRoute,
   findPlaces,
   findPlace,
@@ -37,7 +38,17 @@ const answer = (over: Partial<AskResponse> = {}): AskResponse => ({
   stops: [],
   departure: null,
   weights: {},
+  weight_adjustments: {},
   route: null,
+  panel: null,
+  mode: null,
+  preference_scope: 'trip',
+  cycling_preferences: {},
+  cycling_adjustments: {},
+  layers: {},
+  map_type: null,
+  theme: null,
+  trip_action: null,
   ...over,
 })
 const trip = (...places: (PlaceValue | null)[]): TripStop[] =>
@@ -312,6 +323,94 @@ test('preferences alone select the most comfortable route, since the fastest ign
   assert.equal(askedRoute(answer({ weights: { bars: 3 } })), 'comfort')
   assert.equal(askedRoute(answer({ weights: { bars: 3 }, route: 'balanced' })), 'balanced')
   assert.equal(askedRoute(answer({ destination: { kind: 'home' } })), null)
+})
+
+test('voice UI effects keep trip changes in the trip and open details for an existing route', () => {
+  const plan = answer({
+    intent: 'walk',
+    destination: { kind: 'place', query: 'Uptown' },
+    cycling_preferences: { traffic_avoidance: 100 },
+  })
+  assert.deepEqual(
+    askUiEffects(plan, { hasTripRequest: true, routeAvailable: false, startAvailable: false, destinationAvailable: false }),
+    { opensPreferences: false, opensRouteDetails: false, needsOrigin: false, saveCyclingPreferences: false },
+    'trip preferences do not cover the new routes and a named trip handles its own origin lookup',
+  )
+  assert.deepEqual(
+    askUiEffects(answer({ panel: 'route_details' }), {
+      hasTripRequest: false,
+      routeAvailable: true,
+      startAvailable: true,
+      destinationAvailable: true,
+    }),
+    { opensPreferences: false, opensRouteDetails: true, needsOrigin: false, saveCyclingPreferences: true },
+  )
+  assert.deepEqual(
+    askUiEffects(answer({ panel: 'route_details' }), {
+      hasTripRequest: false,
+      routeAvailable: false,
+      startAvailable: false,
+      destinationAvailable: false,
+    }),
+    { opensPreferences: false, opensRouteDetails: false, needsOrigin: true, saveCyclingPreferences: true },
+    'asking for details without a route opens directions and requests the start',
+  )
+})
+
+test('voice direction, mode and swap commands request a missing start; clear does not', () => {
+  const options = { hasTripRequest: false, routeAvailable: false, startAvailable: false, destinationAvailable: false }
+  assert.equal(askUiEffects(answer({ panel: 'directions' }), options).needsOrigin, true)
+  assert.equal(askUiEffects(answer({ mode: 'cycling' }), options).needsOrigin, true)
+  assert.equal(askUiEffects(answer({ trip_action: 'swap' }), options).needsOrigin, true)
+  assert.equal(
+    askUiEffects(answer({ trip_action: 'swap' }), { ...options, destinationAvailable: true }).needsOrigin,
+    false,
+    'after reversing, an existing destination is already the start',
+  )
+  assert.equal(askUiEffects(answer({ trip_action: 'clear' }), options).needsOrigin, false)
+  assert.equal(
+    askUiEffects(answer({ panel: 'preferences', mode: 'cycling' }), options).needsOrigin,
+    false,
+    'showing cycling preferences changes the selected mode without opening directions or looking up a start',
+  )
+  assert.equal(
+    askUiEffects(answer({ mode: 'walking' }), { ...options, startAvailable: true }).needsOrigin,
+    false,
+    'a trip start already supplied by the request is retained when the mode changes',
+  )
+})
+
+test('saved preferences open their panel only when the command is not also planning a trip', () => {
+  const saved = answer({ preference_scope: 'saved', weights: { lighting: 3 } })
+  const options = { routeAvailable: false, startAvailable: true, destinationAvailable: false }
+  assert.equal(askUiEffects(saved, { ...options, hasTripRequest: false }).opensPreferences, true)
+  assert.equal(askUiEffects(saved, { ...options, hasTripRequest: true }).opensPreferences, false)
+  assert.equal(
+    askUiEffects(answer({ preference_scope: 'saved', weight_adjustments: { lighting: 'increase' } }), {
+      ...options,
+      hasTripRequest: false,
+    }).opensPreferences,
+    true,
+    'a saved relative walking preference opens Preferences too',
+  )
+  const tripCycling = answer({ intent: 'walk', cycling_preferences: { traffic_avoidance: 100 } })
+  assert.equal(
+    askUiEffects(tripCycling, { ...options, hasTripRequest: true }).saveCyclingPreferences,
+    false,
+    'cycling settings attached to a trip are transient',
+  )
+  assert.equal(
+    askUiEffects(tripCycling, { ...options, hasTripRequest: false }).saveCyclingPreferences,
+    true,
+    'a cycling preference-only command updates saved settings',
+  )
+  assert.equal(
+    askUiEffects(answer({ ...tripCycling, preference_scope: 'saved' }), { ...options, hasTripRequest: true })
+      .saveCyclingPreferences,
+    true,
+    'an explicit saved setting stays saved even when a trip is also requested',
+  )
+  assert.equal(askUiEffects(answer({ panel: 'preferences' }), { ...options, hasTripRequest: false }).opensPreferences, true)
 })
 
 test('home is stored as coordinates only, and bad stored values are ignored', () => {

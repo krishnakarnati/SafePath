@@ -2,6 +2,9 @@ import { cyclingErrorMessage } from '../lib/cyclingPresentation'
 import type { TransportMode } from '../api/types'
 import {
   CYCLING_DEFAULTS,
+  CYCLING_FACTORS,
+  cyclingLevelValue,
+  cyclingValueLevel,
   storedCyclingPreferences,
   storeCyclingPreferences,
   storedTransportMode,
@@ -37,9 +40,10 @@ import { formatLatLng } from '../lib/geo'
 import { businessName } from '../lib/business'
 import { locateForReport, nearestHelp, REPORTED_LINE, sameArea, unavoidedAreas } from '../lib/reportHere'
 import { useMapsAvailable } from '../lib/mapsAvailable'
-import { askedRoute, tripFromAsk, unfilledNotice, type FoundPlaces } from '../lib/ask'
+import { askUiEffects, askedRoute, tripFromAsk, unfilledNotice, type FoundPlaces } from '../lib/ask'
 import { storedHome, storeHome } from '../lib/home'
 import { getPosition, permissionState, type LocationError } from '../lib/location'
+import { AREA_MESSAGES, inServiceArea, routeLimitNotice } from '../lib/serviceArea'
 import { voiceAvailable } from '../lib/recorder'
 import { MAX_TRIP_STOPS, type PlaceValue, type Preset, type TripStop } from '../lib/places'
 import { avoidancePolicy } from '../lib/avoidancePolicy'
@@ -60,7 +64,6 @@ import { PreferencesDialog } from './directions/PreferencesDialog'
 import { RouteCards } from './directions/RouteCards'
 import { RouteDetailsView } from './directions/RouteDetailsView'
 import { RouteList } from './directions/RouteList'
-import { TripChanges } from './directions/TripChanges'
 import { RouteTripOptions, TripOptions, DepartureOptions } from './directions/TripOptions'
 import { TripSummary } from './directions/TripSummary'
 import { RateRouteDialog } from './feedback/RateRouteDialog'
@@ -203,9 +206,11 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const mapsAvailable = useMapsAvailable()
   const desktop = useIsDesktop()
   const [buddyOpen, setBuddyOpen] = useState(false)
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false)
   const vh = useViewportHeight()
   const config = useFetch('config', (signal) => api.getConfig({ signal }))
   const cfg = config.data
+  const studyArea = cfg?.study_area
   const online = useOnline()
   const avoidPolicy = avoidancePolicy(cfg?.avoidance)
   const [panTarget, setPanTarget] = useState<{ key: string; position: LatLng } | null>(null)
@@ -284,6 +289,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const [avoidOpen, setAvoidOpen] = useState(false)
   // A spoken request changes preferences for this trip only, on top of the saved ones, and can ask for a route.
   const [tripChanges, setTripChanges] = useState<Partial<Weights>>({})
+  const [tripCyclingChanges, setTripCyclingChanges] = useState<Partial<Omit<typeof cyclingPreferences, 'route_directness'>>>({})
   const [askedKind, setAskedKind] = useState<RouteKind | null>(null)
   const [askOpen, setAskOpen] = useState(false)
   const [askNotice, setAskNotice] = useState<string | null>(null)
@@ -298,9 +304,16 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [mode, setMode] = useState<TransportMode>(storedTransportMode)
   const [cyclingPreferences, setCyclingPreferences] = useState(storedCyclingPreferences)
-  const changeCyclingPreferences = (next: typeof cyclingPreferences) => {
+  const cyclingPreferencesForTrip = { ...cyclingPreferences, ...tripCyclingChanges }
+  const changeCyclingPreferences = (next: typeof cyclingPreferences, chosen: (keyof typeof cyclingPreferences)[] = []) => {
     setCyclingPreferences(next)
     storeCyclingPreferences(next)
+    if (chosen.length) {
+      const changed = new Set(chosen)
+      setTripCyclingChanges((prev) =>
+        Object.fromEntries(Object.entries(prev).filter(([key]) => !changed.has(key as keyof typeof cyclingPreferences))),
+      )
+    }
   }
   const [departure, setDeparture] = useState<Departure>({ mode: 'now' })
   // The most comfortable route is selected by default; fastest/balanced are options.
@@ -316,6 +329,20 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     const timer = window.setTimeout(() => setMapLocateError(null), 6000)
     return () => window.clearTimeout(timer)
   }, [mapLocateError])
+  // A tap on the map, or where you are, outside SafePath's area: a note that it isn't covered, gone after a few seconds.
+  const [areaNote, setAreaNote] = useState<string | null>(null)
+  useEffect(() => {
+    if (!areaNote) return
+    const timer = window.setTimeout(() => setAreaNote(null), 6000)
+    return () => window.clearTimeout(timer)
+  }, [areaNote])
+  const onMapLocated = useCallback(
+    (p: LatLng) => {
+      setUserPosition(p)
+      setAreaNote(inServiceArea(studyArea, p) ? null : AREA_MESSAGES.location)
+    },
+    [studyArea],
+  )
   // The map's data credit takes room a phone's map needs. OpenStreetMap's attribution guidelines let it fold away after
   // five seconds, as long as the licences stay easy to find: About & data sources lists them.
   const [creditShown, setCreditShown] = useState(true)
@@ -327,6 +354,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
 
   // --- UI state ---
   const [layersVis, setLayersVis] = useState<LayerVisibility>({ lighting: false, businesses: false, help: false })
+  const [layersMenuOpen, setLayersMenuOpen] = useState(false)
   const [mapType, setMapType] = useState<MapType>(storedMapType)
   const changeMapType = useCallback((next: MapType) => {
     setMapType(next)
@@ -413,7 +441,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           waypoints: places.slice(1, -1).map((p) => p.position),
           avoid_places: avoidPlaces.map((p) => p.position),
           ...(mode === 'cycling'
-            ? { mode, cycling_preferences: cyclingPreferences }
+            ? { mode, cycling_preferences: cyclingPreferencesForTrip }
             : {
                 ...(tripAvoidAreas.length ? { avoid_areas: tripAvoidAreas } : {}),
                 weights,
@@ -482,53 +510,66 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   }, [])
 
   /** Fills `field` (`start`: the trip's start) with where you are, unless something else is chosen for it first. */
-  const locateInto = useCallback((field: Field, start: boolean) => {
-    setFocusStop(null)
-    const lookup = ++lastLookup.current
-    locatingFor.current.set(field, lookup)
-    setLocating(true)
-    setLocateError(null)
-    void getPosition().then(
-      (p) => {
-        setUserPosition(p)
-        if (locatingFor.current.get(field) !== lookup) return
-        locatingFor.current.delete(field)
-        setLocating(locatingFor.current.size > 0)
-        // Not setField: a place being picked on the map meanwhile stays in pick mode.
-        setStops((prev) =>
-          prev.map((s) => (s.id === field ? { ...s, place: { position: p, label: 'Your location', source: 'gps' } } : s)),
-        )
-        setPanTarget({ key: uuid(), position: p })
-        setFocusStart(false)
-        setFocusStop(null)
-      },
-      (err: LocationError) => {
-        if (locatingFor.current.get(field) !== lookup) return
-        locatingFor.current.delete(field)
-        setLocating(locatingFor.current.size > 0)
-        // Nothing was chosen, so the search screen stays open, with the reason.
-        setLocateFromSearch(false)
-        if (start) setFocusStart(true)
-        setLocateError(
-          err.denied
-            ? `Location is off for SafePath. Turn it on in your settings, or ${start ? 'type a start address' : 'search for a place'}.`
-            : "Couldn't get your location.",
-        )
-      },
-    )
-  }, [])
+  const locateInto = useCallback(
+    (field: Field, start: boolean) => {
+      setFocusStop(null)
+      const lookup = ++lastLookup.current
+      locatingFor.current.set(field, lookup)
+      setLocating(true)
+      setLocateError(null)
+      void getPosition().then(
+        (p) => {
+          setUserPosition(p)
+          if (locatingFor.current.get(field) !== lookup) return
+          locatingFor.current.delete(field)
+          setLocating(locatingFor.current.size > 0)
+          // Somewhere SafePath doesn't cover: say so now, rather than fail when the routes load.
+          if (!inServiceArea(studyArea, p)) {
+            setLocateFromSearch(false)
+            if (start) setFocusStart(true)
+            setLocateError(AREA_MESSAGES.location)
+            return
+          }
+          // Not setField: a place being picked on the map meanwhile stays in pick mode.
+          setStops((prev) =>
+            prev.map((s) => (s.id === field ? { ...s, place: { position: p, label: 'Your location', source: 'gps' } } : s)),
+          )
+          setPanTarget({ key: uuid(), position: p })
+          setFocusStart(false)
+          setFocusStop(null)
+        },
+        (err: LocationError) => {
+          if (locatingFor.current.get(field) !== lookup) return
+          locatingFor.current.delete(field)
+          setLocating(locatingFor.current.size > 0)
+          // Nothing was chosen, so the search screen stays open, with the reason.
+          setLocateFromSearch(false)
+          if (start) setFocusStart(true)
+          setLocateError(
+            err.denied
+              ? `Location is off for SafePath. Turn it on in your settings, or ${start ? 'type a start address' : 'search for a place'}.`
+              : "Couldn't get your location.",
+          )
+        },
+      )
+    },
+    [studyArea],
+  )
   const startId = stops[0].id
   const locateAsOrigin = useCallback(() => locateInto(startId, true), [locateInto, startId])
 
   /** Start defaults to "Your location" when permission is already granted; otherwise ask for a start. */
-  const ensureOrigin = useCallback(() => {
-    setOriginPending(true)
-    void permissionState().then((state) => {
-      setOriginPending(false)
-      if (state === 'granted') locateAsOrigin()
-      else setFocusStart(true)
-    })
-  }, [locateAsOrigin])
+  const ensureOrigin = useCallback(
+    (targetId = startId) => {
+      setOriginPending(true)
+      void permissionState().then((state) => {
+        setOriginPending(false)
+        if (state === 'granted') locateInto(targetId, true)
+        else setFocusStart(true)
+      })
+    },
+    [locateInto, startId],
+  )
 
   const openDirectionsTo = useCallback(
     (dest: PlaceValue) => {
@@ -615,27 +656,175 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     }
   }
 
-  /** Fills in the trip from a spoken request. Its route stays selected (e.g. once "Your location" arrives) until Back. */
+  /** Applies a spoken SafePath command, then uses the normal trip planner for any requested route. */
   const applyAsk = (answer: AskResponse, found: FoundPlaces) => {
-    const next = tripFromAsk(stops, found, uuid)
+    const weightAdjustments = answer.weight_adjustments ?? {}
+    const cyclingPreferencesAsked = answer.cycling_preferences ?? {}
+    const cyclingAdjustments = answer.cycling_adjustments ?? {}
+    const layerChanges = answer.layers ?? {}
+    const next = answer.intent === 'walk' && !answer.trip_action ? tripFromAsk(stops, found, uuid) : null
+    const hasTripAction = Boolean(next || answer.trip_action)
+    const uiEffects = askUiEffects(answer, {
+      hasTripRequest: hasTripAction,
+      routeAvailable: Boolean(routeData && selectedGroup),
+      startAvailable: next
+        ? Boolean(next.stops[0].place)
+        : answer.trip_action === 'swap'
+          ? Boolean(destination)
+          : Boolean(origin),
+      destinationAvailable: Boolean(destination),
+    })
+    const walkingBase =
+      answer.preference_scope === 'saved' ? (weightsOverride ?? defaultWeights(cfg)) : (weights ?? defaultWeights(cfg))
+    const walkingUpdates: Partial<Weights> = { ...answer.weights }
+    for (const factor of cfg?.factors ?? []) {
+      if (walkingUpdates[factor.key] !== undefined) continue
+      const adjustment = weightAdjustments[factor.key]
+      if (!adjustment) continue
+      const current = walkingBase?.[factor.key] ?? factor.default_weight
+      walkingUpdates[factor.key] = Math.max(factor.min, Math.min(factor.max, current + (adjustment === 'increase' ? 1 : -1)))
+    }
+    const cyclingUpdates = { ...cyclingPreferencesAsked }
+    for (const { key } of CYCLING_FACTORS) {
+      if (cyclingUpdates[key] !== undefined) continue
+      const adjustment = cyclingAdjustments[key]
+      if (!adjustment) continue
+      const currentLevel = cyclingValueLevel(cyclingPreferencesForTrip[key])
+      const nextLevel = Math.max(0, Math.min(3, currentLevel + (adjustment === 'increase' ? 1 : -1)))
+      cyclingUpdates[key] = cyclingLevelValue(nextLevel)
+    }
+    if (answer.mode) changeMode(answer.mode)
     const kind = askedRoute(answer)
     if (kind) {
       setAskedKind(kind)
       setSelectedKind(kind)
     }
-    setStops(next.stops)
-    if (answer.departure) setDeparture(answer.departure)
-    setTripChanges((prev) => ({ ...prev, ...answer.weights }))
-    setAskNotice(unfilledNotice(next.missing, next.unclear))
-    setDirectionsOpen(true)
-    setSheetSnap('peek')
+    if (Object.keys(walkingUpdates).length && answer.preference_scope === 'saved') {
+      const base = weightsOverride ?? defaultWeights(cfg)
+      if (base) setWeights({ ...base, ...walkingUpdates })
+      const changedKeys = new Set(Object.keys(walkingUpdates))
+      setTripChanges((prev) => Object.fromEntries(Object.entries(prev).filter(([key]) => !changedKeys.has(key))))
+    }
+    if (Object.keys(cyclingUpdates).length) {
+      if (uiEffects.saveCyclingPreferences) {
+        changeCyclingPreferences(
+          { ...cyclingPreferences, ...cyclingUpdates, route_directness: 50 },
+          Object.keys(cyclingUpdates) as (keyof typeof cyclingPreferences)[],
+        )
+      } else {
+        setTripCyclingChanges((prev) => ({ ...prev, ...cyclingUpdates }))
+      }
+    }
+    if (answer.trip_action === 'swap') {
+      swapTrip()
+      setDirectionsOpen(true)
+      setSheetSnap('peek')
+      if (answer.departure) setDeparture(answer.departure)
+      if (Object.keys(walkingUpdates).length && answer.preference_scope === 'trip') {
+        setTripChanges((prev) => ({ ...prev, ...walkingUpdates }))
+      }
+    } else if (answer.trip_action === 'clear') {
+      const firstId = stops[0].id
+      const lastId = stops[stops.length - 1].id
+      setStops([
+        { id: firstId, place: null },
+        { id: lastId, place: null },
+      ])
+      setTripChanges({})
+      setTripCyclingChanges({})
+      setTripAvoid({ key: '', areas: [] })
+      setAskedKind(null)
+      setAskNotice(null)
+      setDetailsOpen(false)
+      setDirectionsOpen(true)
+      setSheetSnap('peek')
+    }
+    if (next) {
+      setStops(next.stops)
+      if (answer.departure) setDeparture(answer.departure)
+      if (Object.keys(walkingUpdates).length && answer.preference_scope === 'trip') {
+        setTripChanges((prev) => ({ ...prev, ...walkingUpdates }))
+      }
+      setAskNotice(unfilledNotice(next.missing, next.unclear))
+      setDirectionsOpen(true)
+      setSheetSnap('peek')
+    } else {
+      setAskNotice(null)
+    }
+
+    if (Object.keys(layerChanges).length) {
+      const nextLayers = { ...layersVis }
+      for (const key of ['lighting', 'businesses', 'help'] as const) {
+        if (layerChanges[key] !== undefined) nextLayers[key] = layerChanges[key]
+      }
+      if (layerChanges.heatmap === true) nextLayers.lighting = true
+      changeLayers(nextLayers)
+      if (layerChanges.heatmap !== undefined) changeHeatmap(layerChanges.heatmap)
+    }
+    if (answer.map_type) changeMapType(answer.map_type)
+    if (answer.theme) theme.set(answer.theme)
+
+    switch (answer.panel) {
+      case 'preferences':
+        if (uiEffects.opensPreferences) setPrefsOpen(true)
+        break
+      case 'buddy':
+        setBuddyOpen(true)
+        break
+      case 'avoid_places':
+        setAvoidOpen(true)
+        break
+      case 'home':
+        setHomeOpen(true)
+        break
+      case 'about':
+        setAboutOpen(true)
+        break
+      case 'layers':
+        setLayersMenuOpen(true)
+        break
+      case 'directions':
+        setDirectionsOpen(true)
+        setSheetSnap('peek')
+        break
+      case 'route_details':
+        if (uiEffects.opensRouteDetails) setDetailsOpen(true)
+        else {
+          setDirectionsOpen(true)
+          setSheetSnap('peek')
+          setAskNotice('Plan a route first to see its details.')
+        }
+        break
+      case 'account':
+        setAccountMenuOpen(true)
+        break
+      case 'privacy':
+        window.location.assign('/privacy.html')
+        break
+      case 'terms':
+        window.location.assign('/terms.html')
+        break
+      case 'study':
+        window.location.assign('#/study')
+        break
+      case 'planner':
+        window.location.assign('#/')
+        break
+    }
+    if (!answer.panel && uiEffects.opensPreferences) setPrefsOpen(true)
+    else if (!answer.panel && answer.mode) {
+      setDirectionsOpen(true)
+      setSheetSnap('peek')
+    }
+
     setSearchOpen(false)
     setSearchField(null)
     setPanTarget(null)
     setPickMode(null)
     setFocusStop(null)
-    if (next.locateOrigin) locateAsOrigin()
-    else if (!next.stops[0].place) ensureOrigin()
+    if (next?.locateOrigin) locateAsOrigin()
+    else if (next && !next.stops[0].place) ensureOrigin(next.stops[0].id)
+    else if (uiEffects.needsOrigin) ensureOrigin(answer.trip_action === 'swap' ? stops[stops.length - 1].id : startId)
   }
 
   // --- Report while walking (#57) ---
@@ -703,6 +892,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     locatingFor.current.clear()
     setLocating(false)
     setTripChanges({})
+    setTripCyclingChanges({})
     setAskedKind(null)
     setAskNotice(null)
     setDetailsOpen(false)
@@ -731,6 +921,12 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
 
   const handleMapClick = useCallback(
     (p: LatLng) => {
+      // Outside the outline nothing is dropped: there'd be no route to it.
+      if ((pickMode || !directionsOpen || stops.some((s) => !s.place)) && !inServiceArea(studyArea, p)) {
+        setAreaNote(AREA_MESSAGES.mapTap)
+        return
+      }
+      setAreaNote(null)
       const pin: PlaceValue = { position: p, label: `Dropped pin ${formatLatLng(p)}`, source: 'map' }
       if (pickMode) {
         setField(pickMode, pin)
@@ -740,7 +936,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       else if (stops.some((s) => !s.place)) setField(stops.find((s) => !s.place)!.id, pin)
       else setBusiness(null)
     },
-    [pickMode, desktop, directionsOpen, stops, setField, finishPick, openDirectionsTo],
+    [pickMode, desktop, directionsOpen, stops, studyArea, setField, finishPick, openDirectionsTo],
   )
 
   const onSelectRoute = useCallback((kind: RouteKind) => setSelectedKind(kind), [])
@@ -962,7 +1158,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const modePreferencesChanged =
     mode === 'walking'
       ? preferencesChanged
-      : avoidPlaces.length > 0 || JSON.stringify(cyclingPreferences) !== JSON.stringify(CYCLING_DEFAULTS)
+      : avoidPlaces.length > 0 || JSON.stringify(cyclingPreferencesForTrip) !== JSON.stringify(CYCLING_DEFAULTS)
 
   const fields = (
     <DirectionsFields
@@ -976,6 +1172,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       onReorder={reorderTrip}
       onChange={setField}
       onSwap={swapTrip}
+      onAsk={openAsk}
       onBack={back}
       pickMode={pickMode}
       onPickMode={setPickMode}
@@ -1015,18 +1212,6 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       onPreferences={() => setPrefsOpen(true)}
       preferencesChanged={modePreferencesChanged}
       departure={<DepartureOptions departure={departure} onDeparture={setDeparture} night={night} look="bar" />}
-    />
-  )
-  const tripChangeChips = (
-    <TripChanges
-      changes={tripChanges}
-      onRemove={(key: FactorKey) =>
-        setTripChanges((prev) => {
-          const next = { ...prev }
-          delete next[key]
-          return next
-        })
-      }
     />
   )
   const askNoticeLine = askNotice && (
@@ -1113,6 +1298,15 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       <p role="status" aria-busy="true" className="py-4 text-[15px] text-muted">
         Preparing cycling routes… Walking remains available while cycling loads.
       </p>
+    )
+  } else if (routes.error && !routesPending && routeLimitNotice(routes.error)) {
+    // A place SafePath doesn't cover: not a failure, so no "Couldn't" and no Try again (it would fail the same way).
+    const notice = routeLimitNotice(routes.error)!
+    routeStatus = (
+      <div className="py-4" role="status">
+        <p className="text-[15px] font-medium text-fg">{notice.title}</p>
+        <p className="mt-1 text-[14px] text-muted">{notice.message}</p>
+      </div>
     )
   } else if (routes.error && !routesPending) {
     routeStatus = (
@@ -1224,6 +1418,11 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       <Icon name="alert" size={16} /> {mapLocateError}
     </MapNotice>
   )
+  const areaNotice = areaNote && (
+    <MapNotice>
+      <Icon name="info" size={16} /> {areaNote}
+    </MapNotice>
+  )
 
   const layersMenu = (
     <LayersMenu
@@ -1237,6 +1436,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       placement={desktop ? 'top-start' : routeView ? 'top-end' : 'bottom-end'}
       loading={{ lighting: lighting.loading, businesses: businessesLayerData.loading, help: helpLayerData.loading }}
       compact={!desktop}
+      open={layersMenuOpen}
+      onOpenChange={setLayersMenuOpen}
     />
   )
 
@@ -1251,6 +1452,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       onHome={askEnabled ? () => setHomeOpen(true) : undefined}
       homeSet={home !== null}
       inBar={inBar}
+      open={accountMenuOpen}
+      onOpenChange={setAccountMenuOpen}
     />
   )
 
@@ -1303,7 +1506,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
               style={{ bottom: cardsShown ? aboveCards(24) : 24 }}
             >
               {layersMenu}
-              <MapControls onLocated={setUserPosition} onError={setMapLocateError} showZoom={false} />
+              <MapControls onLocated={onMapLocated} onError={setMapLocateError} showZoom={false} />
             </div>
           )
         : mapButtons.location &&
@@ -1313,7 +1516,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
               style={{ bottom: desktop ? 28 : 24 }}
             >
               <MapControls
-                onLocated={setUserPosition}
+                onLocated={onMapLocated}
                 onError={setMapLocateError}
                 showZoom={mapButtons.zoom}
                 onReport={desktop && canReport ? startReportHere : undefined}
@@ -1321,19 +1524,22 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
               />
             </div>
           )}
-      {desktop && (offlineNotice || mapLocateNotice || pickNotice || reportNotice || lightingNotice || helpNotice) && (
-        <div
-          className="pointer-events-none absolute top-[calc(1rem+env(safe-area-inset-top))] flex flex-col items-center gap-2"
-          style={{ left: leftInset, right: 72 }}
-        >
-          {offlineNotice}
-          {mapLocateNotice}
-          {pickNotice}
-          {reportNotice}
-          {lightingNotice}
-          {helpNotice}
-        </div>
-      )}
+      {desktop &&
+        (offlineNotice || mapLocateNotice || areaNotice || pickNotice || reportNotice || lightingNotice || helpNotice) && (
+          <div
+            className="pointer-events-none absolute flex flex-col items-center gap-2"
+            // Below the quick-pick chips while they show (no trip open), so a notice is never hidden behind them.
+            style={{ left: leftInset, right: 72, top: belowTopInset(directionsOpen ? 16 : PANEL_GAP + 48 + 8) }}
+          >
+            {offlineNotice}
+            {mapLocateNotice}
+            {areaNotice}
+            {pickNotice}
+            {reportNotice}
+            {lightingNotice}
+            {helpNotice}
+          </div>
+        )}
       {desktop && business && (
         <div
           className="pointer-events-none absolute"
@@ -1471,8 +1677,28 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       {cfg && weights && (
         <PreferencesDialog
           mode={mode}
-          cyclingPreferences={cyclingPreferences}
+          cyclingPreferences={cyclingPreferencesForTrip}
+          savedCyclingPreferences={cyclingPreferences}
           onCyclingChange={changeCyclingPreferences}
+          cyclingTripChanges={tripCyclingChanges}
+          onRemoveCyclingTripChange={(key) =>
+            setTripCyclingChanges((prev) => {
+              const next = { ...prev }
+              delete next[key]
+              return next
+            })
+          }
+          // Reset clears the active mode's saved settings and its spoken changes for this trip.
+          onReset={() => {
+            if (mode === 'cycling') {
+              changeCyclingPreferences({ ...CYCLING_DEFAULTS })
+              setTripCyclingChanges({})
+            } else {
+              const defaults = defaultWeights(cfg)
+              if (defaults) setWeights(defaults)
+              setTripChanges({})
+            }
+          }}
           open={prefsOpen}
           onClose={() => setPrefsOpen(false)}
           factors={cfg.factors}
@@ -1482,7 +1708,14 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
             // A setting chosen here replaces the spoken one for this trip, even when it's the saved value.
             setTripChanges((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => !chosen.includes(k as FactorKey))))
           }}
-          tripChanged={Object.keys(tripChanges).length > 0}
+          tripChanges={tripChanges}
+          onRemoveTripChange={(key) =>
+            setTripChanges((prev) => {
+              const next = { ...prev }
+              delete next[key]
+              return next
+            })
+          }
           onAvoidPlaces={() => {
             setPrefsOpen(false)
             setAvoidOpen(true)
@@ -1568,7 +1801,6 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
                 {fields}
                 {missingPicks}
                 <div className="mt-1">{tripOptions}</div>
-                {mode === 'walking' && tripChangeChips}
               </div>
               <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 [@media(max-height:500px)]:flex-none [@media(max-height:500px)]:overflow-visible">
                 {askNoticeLine}
@@ -1625,6 +1857,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
                 stops={stops}
                 onBack={back}
                 onSwap={swapTrip}
+                onAsk={openAsk}
                 onEdit={openSearch}
                 footer={
                   <RouteTripOptions
@@ -1636,9 +1869,6 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
                   />
                 }
               />
-              {mode === 'walking' && Object.keys(tripChanges).length > 0 && (
-                <PanelCard className="px-3 pb-2">{tripChangeChips}</PanelCard>
-              )}
               {askNotice && <PanelCard className="px-4 pb-3">{askNoticeLine}</PanelCard>}
             </>
           ) : (
@@ -1666,6 +1896,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
           <div className="flex min-w-0 flex-col items-start gap-2">
             {!offlineInSheet && offlineNotice}
             {mapLocateNotice}
+            {areaNotice}
             {pickNotice}
             {reportNotice}
             {lightingNotice}

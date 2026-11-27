@@ -64,8 +64,8 @@ export function SearchPill({ value, onChange, biasCenter, bounds, menu, onAsk, o
         <button
           type="button"
           className={`${iconButton} text-accent-strong`}
-          aria-label="Say where you’re going"
-          title="Say where you’re going"
+          aria-label="Control SafePath by voice"
+          title="Control SafePath by voice"
           onClick={onAsk}
         >
           <Icon name="mic" size={20} />

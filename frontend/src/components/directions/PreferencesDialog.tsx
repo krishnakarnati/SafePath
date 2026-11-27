@@ -1,5 +1,11 @@
 import type { CyclingPreferences, TransportMode } from '../../api/types'
-import { CYCLING_DEFAULTS, CYCLING_FACTORS, cyclingLevelValue, cyclingValueLevel } from '../../lib/cyclingPreferences'
+import {
+  CYCLING_DEFAULTS,
+  CYCLING_FACTORS,
+  cyclingLevelValue,
+  cyclingValueLevel,
+  type CyclingPreferenceKey,
+} from '../../lib/cyclingPreferences'
 import type { Factor, FactorKey, Weights } from '../../api/types'
 import { FACTOR_TEXT, LEVELS } from '../../lib/factors'
 import { btnPrimary, btnText } from '../ui/buttons'
@@ -8,15 +14,20 @@ import { Dialog } from '../ui/Dialog'
 interface PreferencesDialogProps {
   mode?: TransportMode
   cyclingPreferences?: CyclingPreferences
-  onCyclingChange?: (preferences: CyclingPreferences) => void
+  savedCyclingPreferences?: CyclingPreferences
+  onCyclingChange?: (preferences: CyclingPreferences, chosen?: (keyof CyclingPreferences)[]) => void
+  cyclingTripChanges?: Partial<Record<CyclingPreferenceKey, number>>
+  onRemoveCyclingTripChange?: (key: CyclingPreferenceKey) => void
+  onReset?: () => void
   open: boolean
   onClose: () => void
   factors: Factor[]
   weights: Weights
   /** `chosen`: the factors the person set, even to the value they already had (all of them on Reset). */
   onChange: (w: Weights, chosen: FactorKey[]) => void
-  /** A spoken request changed some factors for this trip only; Reset clears those too. */
-  tripChanged?: boolean
+  /** A spoken request changed these walking factors for this trip only. Shown under each setting; Reset clears them too. */
+  tripChanges?: Partial<Weights>
+  onRemoveTripChange?: (key: FactorKey) => void
   onAvoidPlaces?: () => void
   avoidCount?: number
   isNight?: boolean
@@ -26,23 +37,30 @@ interface PreferencesDialogProps {
 export function PreferencesDialog({
   mode = 'walking',
   cyclingPreferences = CYCLING_DEFAULTS,
+  savedCyclingPreferences = cyclingPreferences,
   onCyclingChange,
+  cyclingTripChanges = {},
+  onRemoveCyclingTripChange,
+  onReset,
   open,
   onClose,
   factors,
   weights,
   onChange,
-  tripChanged = false,
+  tripChanges = {},
+  onRemoveTripChange,
   isNight,
   onAvoidPlaces,
   avoidCount = 0,
 }: PreferencesDialogProps) {
   const cycling = mode === 'cycling'
+  // Reset is for the saved settings and for anything a spoken request changed for this trip.
   const canReset = cycling
-    ? Object.keys(CYCLING_DEFAULTS).some(
-        (k) => cyclingPreferences[k as keyof CyclingPreferences] !== CYCLING_DEFAULTS[k as keyof CyclingPreferences],
+    ? Object.keys(cyclingTripChanges).length > 0 ||
+      Object.keys(CYCLING_DEFAULTS).some(
+        (k) => savedCyclingPreferences[k as keyof CyclingPreferences] !== CYCLING_DEFAULTS[k as keyof CyclingPreferences],
       )
-    : tripChanged || factors.some((f) => weights[f.key] !== f.default_weight)
+    : Object.keys(tripChanges).length > 0 || factors.some((f) => weights[f.key] !== f.default_weight)
   return (
     <Dialog
       open={open}
@@ -61,9 +79,18 @@ export function PreferencesDialog({
                   steps={[0, 1, 2, 3]}
                   value={cyclingValueLevel(cyclingPreferences[key])}
                   onChange={(level) =>
-                    onCyclingChange?.({ ...cyclingPreferences, route_directness: 50, [key]: cyclingLevelValue(level) })
+                    onCyclingChange?.({ ...savedCyclingPreferences, route_directness: 50, [key]: cyclingLevelValue(level) }, [
+                      key,
+                    ])
                   }
                 />
+                {cyclingTripChanges[key] !== undefined && (
+                  <TripChangeChip
+                    label={label}
+                    level={LEVELS[cyclingValueLevel(cyclingTripChanges[key]!)]}
+                    onUndo={() => onRemoveCyclingTripChange?.(key)}
+                  />
+                )}
               </fieldset>
             ))
           : factors.map((f) => {
@@ -79,12 +106,20 @@ export function PreferencesDialog({
                     {friendly.hint}
                     {f.key === 'lighting' && isNight === false && ' It’s daylight at your time, so this has no effect.'}
                   </p>
+                  {/* Shows what this trip uses; choosing a level saves it and replaces the trip's change. */}
                   <PreferenceLevels
                     label={friendly.label}
                     steps={steps}
-                    value={weights[f.key]}
+                    value={tripChanges[f.key] ?? weights[f.key]}
                     onChange={(v) => onChange({ ...weights, [f.key]: v }, [f.key])}
                   />
+                  {tripChanges[f.key] !== undefined && (
+                    <TripChangeChip
+                      label={friendly.label}
+                      level={LEVELS[tripChanges[f.key]!] ?? String(tripChanges[f.key])}
+                      onUndo={() => onRemoveTripChange?.(f.key)}
+                    />
+                  )}
                 </fieldset>
               )
             })}
@@ -99,14 +134,18 @@ export function PreferencesDialog({
             type="button"
             className={`${btnText} -ml-3`}
             disabled={!canReset}
-            onClick={() =>
-              cycling
-                ? onCyclingChange?.({ ...CYCLING_DEFAULTS })
-                : onChange(
-                    Object.fromEntries(factors.map((f) => [f.key, f.default_weight])) as Weights,
-                    factors.map((f) => f.key),
-                  )
-            }
+            onClick={() => {
+              if (onReset) {
+                onReset()
+              } else if (cycling) {
+                onCyclingChange?.({ ...CYCLING_DEFAULTS }, Object.keys(CYCLING_DEFAULTS) as (keyof CyclingPreferences)[])
+              } else {
+                onChange(
+                  Object.fromEntries(factors.map((f) => [f.key, f.default_weight])) as Weights,
+                  factors.map((f) => f.key),
+                )
+              }
+            }}
           >
             Reset
           </button>
@@ -116,6 +155,26 @@ export function PreferencesDialog({
         </div>
       </div>
     </Dialog>
+  )
+}
+
+/** A setting a spoken request changed for this trip only; tapping it goes back to the saved value. */
+function TripChangeChip({ label, level, onUndo }: { label: string; level: string; onUndo: () => void }) {
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-label={`${label} changed for this trip`}>
+      <span className="text-[13px] text-muted">This trip:</span>
+      <button
+        type="button"
+        className="inline-flex min-h-9 items-center gap-1 rounded-full bg-accent-soft pr-2 pl-3 text-[13px] font-medium text-fg transition-colors duration-150 hover:bg-surface-2"
+        aria-label={`Undo for this trip: ${label}`}
+        onClick={onUndo}
+      >
+        {level}
+        <span className="text-muted" aria-hidden="true">
+          ×
+        </span>
+      </button>
+    </div>
   )
 }
 

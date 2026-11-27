@@ -1,7 +1,8 @@
 # SafePath API (v1)
 
 Base URL: `http://localhost:8000` in development (`VITE_API_URL` in the frontend).
-Service area: Waterloo Region — Kitchener, Waterloo and Cambridge. Points outside it get `422`.
+Service area: Waterloo Region — Kitchener, Waterloo and Cambridge. Points outside it get `422`
+(see [Route errors](#route-errors)).
 All coordinates in geometry arrays are **`[lng, lat]`** (GeoJSON order, which is also what deck.gl
 expects). Point objects use `{ "lat": ..., "lng": ... }`. Times are ISO 8601 with offset; the
 backend interprets everything in `America/Toronto`.
@@ -64,7 +65,7 @@ Optional `waypoints: [{ "lat": 43.4725, "lng": -80.5370 }]` adds up to five
 intermediate stops. Visit order is origin → waypoints in array order → destination.
 Stop order is never optimized, and no waiting time at stops is assumed. Existing
 requests without waypoints keep working. Each location is snapped to the walking
-graph; an invalid intermediate location produces a 422 naming the stop. Adjacent
+graph; an invalid intermediate location produces a 422 naming the stop (`point: "stop"`, `stop: n`). Adjacent
 stops snapped to the same node contribute a zero-length leg. Round trips are
 supported when at least one stop snaps to another node.
 
@@ -189,9 +190,29 @@ a route's `businesses` lists only places open when you pass them. Only OSM and f
 no Google Places content is ever returned by this API. The frontend fetches Places details live
 when a user taps a business (search by name near `lat/lng`).
 
+### Route errors
+
+A place SafePath can't route to is a `422` whose `detail` is a sentence ready to show, plus a
+`code` saying which case it is and `point` naming the place (`origin`, `destination`, or `stop`
+with its 1-based `stop` number). The service area is a deliberate limit, so the wording says what
+SafePath covers rather than that something failed:
+
+| `code` | When | `detail` |
+|---|---|---|
+| `outside_area` | More than 400 m from the walk network, outside the `study_area` outline | "Your destination isn't in Kitchener, Waterloo or Cambridge." |
+| `no_street_nearby` | More than 400 m from the walk network, inside the outline (a park, a field) | "Your start is too far from a mapped street or path. Pick a spot closer to a street." |
+| `same_place` | Every place snaps to the same point | "Your start and destination are the same place." |
+
+```json
+{ "detail": "Stop 2 isn't in Kitchener, Waterloo or Cambridge.", "code": "outside_area", "point": "stop", "stop": 2 }
+```
+
+Other 422s (bad weights, too many stops, no connecting route) have only `detail`. Retrying these
+three with the same places always gives the same answer, so the app shows them without "Try again".
+
 ## `POST /ask`
 
-A spoken request ("Get me home, avoid the bar strip") that Gemini hears and reads into planner fields
+A spoken request that Gemini maps to checked planner and app-control fields
 (#16). Available when `/config` says `ask.enabled` (the server has `GEMINI_API_KEY`). The app records
 up to `max_seconds`, stopping after a pause.
 
@@ -212,14 +233,24 @@ up to `max_seconds`, stopping after a pause.
   "stops": [],
   "departure": null,
   "weights": { "bars": 3 },
-  "route": null
+  "weight_adjustments": {},
+  "route": null,
+  "panel": null,
+  "mode": null,
+  "preference_scope": "trip",
+  "cycling_preferences": {},
+  "cycling_adjustments": {},
+  "layers": {},
+  "map_type": null,
+  "theme": null,
+  "trip_action": null
 }
 ```
 
 - `heard`: what the person said, as Gemini heard it (at most 200 characters; `""` if no one spoke). The
   app shows it so people can tell when they were misheard.
-- `intent`: `walk`; `other` (not about a walk, every other field empty); or `unclear` (about a walk, but
-  nothing usable).
+- `intent`: `walk` for a trip request, `control` for an app-only command, `other` for unsupported requests,
+  or `unclear` when the request has no usable command.
 - `emergency`: the person says they are in danger right now. The app then shows "call 911" first,
   whatever the intent.
 - Places are `{ "kind": "current_location" }`, `{ "kind": "home" }` or `{ "kind": "place", "query": "..." }`,
@@ -227,8 +258,18 @@ up to `max_seconds`, stopping after a pause.
   so the server never sees where it is. At most 5 `stops`.
 - `departure`: `{ "mode": "now" }`, `{ "mode": "at", "date": "2026-11-13", "time": "23:00" }` (Toronto wall
   time, within the next 7 days) or `null`.
-- `weights`: only the factors the request asks about, 0–3. The app applies them to this trip only.
+- `weights`: only the walking comfort factors the request asks about, 0–3. `preference_scope` is `trip` or
+  `saved`; saved changes update the user's existing device/account preference storage.
+- `weight_adjustments`: relative `increase`/`decrease` requests; the app changes one walking preference step,
+  within its configured range.
 - `route`: `fastest`, `balanced`, `comfort` or `null`.
+- `panel`: a supported app panel/page (`preferences`, `buddy`, `avoid_places`, `home`, `account`, `about`, `layers`,
+  `directions`, `route_details`, `study`, `planner`, `privacy`, `terms`) or `null`.
+- `mode`: `walking`, `cycling` or `null`; cycling preference values are the existing 0/25/60/100 levels.
+- `cycling_adjustments`: relative changes move a cycling setting by one existing UI level.
+- `layers`: requested visibility changes for streetlights, businesses, police/hospitals and heatmap.
+- `map_type` and `theme`: requested map style and app theme, or `null`.
+- `trip_action`: `swap`, `clear` or `null`.
 
 The model fills a fixed JSON schema and the server checks every field; apart from `heard`, the app
 never shows model text. Recordings and text are never stored or logged. A request in an unsupported
@@ -437,7 +478,9 @@ response has Fastest only, with `unavailable_routes` saying why. Every response 
 The frontend sends the field only when the list isn't empty.
 
 Nonempty `waypoints` return 422 with a clear single-destination limitation; stops
-are never silently dropped. Invalid input and unreachable trips also return 422.
+are never silently dropped. Invalid input and unreachable trips also return 422. A start
+or destination outside the cycling area, or too far from a cycling street, gets the same
+`code`/`point` body and wording as walking ([Route errors](#route-errors)).
 Initializing or unavailable cycling data returns 503. `GET /cycling/status` reports
 `not_started`, `initializing`, `ready` or `unavailable`; `POST /cycling/retry` retries
 a failed initialization without duplicating an active load. Walking remains on `/route`.

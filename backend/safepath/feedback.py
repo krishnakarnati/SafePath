@@ -211,6 +211,14 @@ class RecentReports:
         return (self.start[rows] <= at) & (at < self.until[rows])
 
 
+def same_recent_reports(a: RecentReports, b: RecentReports) -> bool:
+    """Identity may be reused only if both timing and all reported area details agree."""
+    return (np.array_equal(a.start, b.start) and np.array_equal(a.until, b.until)
+            and len(a.areas) == len(b.areas)
+            and all((x.lat, x.lng, x.start, x.until) == (y.lat, y.lng, y.start, y.until)
+                    and np.array_equal(x.segments, y.segments) for x, y in zip(a.areas, b.areas)))
+
+
 def recent_report_areas(reports: list[dict], store: FeatureStore, now: datetime | None = None,
                         segment_mappings: dict[str, list[str]] | None = None) -> list[RecentArea]:
     """Areas from the short-term rule (#57).

@@ -9,13 +9,16 @@ from time import perf_counter
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from .computation import run_computation
 from .config import MAX_AVOID_PLACES
 from .cycling_comfort import calculate_cycling_alternatives, get_cycling_comfort_router
 from .cycling_comfort_model import CyclingPreferences
 from .cycling_router import CyclingError
+from .responses import JSONBytesResponse
 
 log = logging.getLogger('safepath.cycling')
 
@@ -102,11 +105,14 @@ def create_router(service):
         return service().status()
 
     @routes.post('/route')
-    def route(request: CyclingRequest):
+    async def route(request: CyclingRequest, http_request: Request):
+        return await run_computation(http_request, calculate, request)
+
+    def calculate(request: CyclingRequest):
         if request.waypoints:
             raise HTTPException(422, detail='Cycling currently supports one destination. Remove intermediate stops '
                                 'or switch to Walking; your stop locations are preserved.')
-        from .router import is_dark, local_time
+        from .router import is_dark, local_time, place_error
 
         when = local_time(request.departure_time)
         engine = service().require()
@@ -115,6 +121,11 @@ def create_router(service):
                                                      request.preferences, engine=engine, departure_time=when,
                                                      avoid_places=[(p.lat, p.lng) for p in request.avoid_places])
         except CyclingError as exc:
+            # Same codes and wording as walking, so the app explains both the same way.
+            shared = {'outside_cycling_area': 'outside_area', 'snap_too_far': 'no_street_nearby'}.get(exc.code)
+            endpoint = str(exc.details.get('endpoint', '')).lower()
+            if shared and endpoint in ('origin', 'destination'):
+                return JSONResponse(status_code=422, content=place_error(shared, endpoint).body())
             status: Literal[422, 503] = 503 if exc.code in ('cycling_data_unavailable', 'cycling_cache_invalid') else 422
             raise HTTPException(status, detail=str(exc)) from exc
         night, sunrise, sunset = is_dark(when)
@@ -125,6 +136,6 @@ def create_router(service):
                                      'Streetlights: City of Kitchener Open Data; OSM and existing survey observations.',
                                      'Business locations and opening hours: OpenStreetMap and existing survey snapshot.'])
         response['warnings'] = ['Cycling times use 15 km/h riding estimates; reported traffic observations are not hourly forecasts.']
-        return response
+        return JSONBytesResponse(response)
 
     return routes

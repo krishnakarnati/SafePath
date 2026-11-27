@@ -12,10 +12,11 @@ from functools import lru_cache
 import numpy as np
 from astral import LocationInfo
 from astral.sun import sun
-from scipy.sparse import csgraph
+from scipy.sparse import csgraph, csr_matrix
 
 from . import opening_hours as oh
 from . import scoring
+from .computation import checkpoint
 from .config import (
     ATTRIBUTION,
     AVOID_AREA_FACTOR,
@@ -34,7 +35,7 @@ from .config import (
     RECENT_REPORT_AREA_M,
     RECENT_REPORT_PENALTY,
     REPORT_WEIGHT,
-    SERVICE_AREA_NAME,
+    SERVICE_AREA_CITIES,
     TZ,
     WALK_SPEED_MPS,
 )
@@ -48,7 +49,35 @@ _LOCATION = LocationInfo("Waterloo", "Canada", "America/Toronto", CITY_LAT, CITY
 
 
 class OutsideStudyArea(ValueError):
-    pass
+    """No route for these places (422). ``code`` tells the app which case it is (docs/API.md, "Route
+    errors"): ``outside_area``, ``no_street_nearby``, ``same_place`` or ``no_route``. ``point`` is the
+    place it's about (``origin``, ``destination`` or ``stop``, with ``stop`` its 1-based number)."""
+
+    def __init__(self, message: str, code: str = "no_route", point: str | None = None, stop: int | None = None):
+        super().__init__(message)
+        self.code, self.point, self.stop = code, point, stop
+
+    def body(self) -> dict:
+        """The 422 response: ``detail`` stays a plain sentence for clients that only read that."""
+        extra = {"point": self.point, "stop": self.stop}
+        return {"detail": str(self), "code": self.code, **{k: v for k, v in extra.items() if v is not None}}
+
+
+def place_error(code: str, which: str, stop: int | None = None) -> OutsideStudyArea:
+    """``outside_area`` or ``no_street_nearby`` for one place, worded as what SafePath covers (walking
+    and cycling share it)."""
+    name = {"origin": "Your start", "destination": "Your destination"}.get(which, f"Stop {stop}")
+    if code == "no_street_nearby":
+        return OutsideStudyArea(f"{name} is too far from a mapped street or path. Pick a spot closer to a street.",
+                                code, which, stop)
+    return OutsideStudyArea(f"{name} isn't in {SERVICE_AREA_CITIES}.", code, which, stop)
+
+
+def unreachable_point(store: FeatureStore, point: tuple[float, float], index: int, count: int) -> OutsideStudyArea:
+    """Why a place more than MAX_SNAP_DISTANCE_M from the walk network can't be used: outside the
+    service area, or inside it but away from any mapped street (a park, a field)."""
+    which, stop = ("origin", None) if index == 0 else ("destination", None) if index == count - 1 else ("stop", index)
+    return place_error("no_street_nearby" if store.in_service_area(*point) else "outside_area", which, stop)
 
 
 @dataclass
@@ -82,6 +111,7 @@ def local_time(value: datetime | None) -> datetime:
     return value.astimezone(TZ)
 
 
+@lru_cache(maxsize=366)
 def sun_times(day: date) -> dict[str, datetime]:
     return sun(_LOCATION.observer, date=day, tzinfo=TZ)
 
@@ -139,8 +169,11 @@ def segment_state(store: FeatureStore, seg_idx: np.ndarray | None, eta_s: np.nda
     if it's dark then."""
     slots, night = moments(dep, eta_s)
     rows = np.arange(len(store.seg_id)) if seg_idx is None else np.asarray(seg_idx)
-    sub = (store.seg_poi if seg_idx is None else store.seg_poi[rows]).tocoo()
-    r, j = sub.row, sub.col
+    if seg_idx is None:
+        r, j = store.poi_link_rows, store.poi_link_cols
+    else:
+        sub = store.seg_poi[rows].tocoo()
+        r, j = sub.row, sub.col
     at = slots[r]
     known = store.poi_hours_known[j]
     poi_open = store.poi_slots[j, at].copy()
@@ -221,6 +254,7 @@ def route_around_buildings(store: FeatureStore, source: int, target: int, cost: 
         cost = np.where(blocked, np.inf, cost)
     locked = locked.copy()
     for _ in range(max_passes):
+        checkpoint()
         open_cost = np.where(locked, np.inf, cost)
         limit = float(open_cost[known_hops].sum()) * (1 + 1e-9) + 1e-6 if known_hops is not None else np.inf
         try:
@@ -264,10 +298,13 @@ def shortest_path(store: FeatureStore, source: int, target: int, cost: np.ndarra
     on the optimal cost (any known path's cost); nodes beyond it are never expanded, which keeps
     searches local even on the region-wide graph.
     """
+    checkpoint()
     if source == target:
         return [source], np.zeros(len(store.node_lat))
-    g = store.graph.copy()
-    g.data = np.maximum(cost[store.graph_edge], 1e-6)  # zero would read as "no edge"
+    # Share only immutable topology; every search owns its cost array.
+    g = csr_matrix((np.maximum(cost[store.graph_edge], 1e-6), store.graph.indices, store.graph.indptr),
+                   shape=store.graph.shape, copy=False)
+    # Zero would read as "no edge".
     dist, pred = csgraph.dijkstra(g, directed=True, indices=source, return_predecessors=True, limit=limit)
     if pred[target] < 0:
         raise OutsideStudyArea("No walking route connects these two places.")
@@ -525,12 +562,11 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
     for index, point in enumerate(points):
         node, distance = store.snap(*point)
         if distance > MAX_SNAP_DISTANCE_M:
-            which = "origin" if index == 0 else "destination" if index == len(points) - 1 else f"stop {index}"
-            raise OutsideStudyArea(f"The {which} is outside {SERVICE_AREA_NAME}.")
+            raise unreachable_point(store, point, index, len(points))
         snapped.append(node)
     src, dst = snapped[0], snapped[-1]
     if len(set(snapped)) == 1:
-        raise OutsideStudyArea("Origin and destination are the same place.")
+        raise OutsideStudyArea("Your start and destination are the same place.", "same_place")
 
     dep = departure_info(when)
     user_w = {k: float(weights.get(k, DEFAULT_WEIGHTS[k])) for k in FACTOR_KEYS}
@@ -544,6 +580,7 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
     # stop at its own time. Stop order is explicit; no time is spent at stops.
     fast_legs = []
     for start, end in zip(snapped, snapped[1:]):
+        checkpoint()
         fast_nodes, dist = shortest_path(store, start, end, store.length)
         hops = np.array([i for i, _ in _path_segments(store, fast_nodes)], dtype=int)
         fast_legs.append((fast_nodes, dist, hops))
@@ -575,7 +612,9 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
     routes = []
     # Each leg of the route found first (fastest): a known path that bounds the later searches.
     known_hops: dict[int, np.ndarray] = {}
+    states, departures, locked_estimates = OrderedDict(), {when.timestamp(): dep}, {}
     for kind in KINDS:
+        checkpoint()
         if kind != "fastest" and avoidance_failed:
             unavailable.append({"kind": kind, "reason": f"No walking route can keep {AVOID_RADIUS_M:g} m from all your avoided places. "
                                 "A start, destination or stop may be inside an avoided area. Edit your places to avoid or choose different stops."})
@@ -587,20 +626,32 @@ def plan(store: FeatureStore, origin: tuple[float, float], destination: tuple[fl
             leg_when = at_elapsed(when, elapsed)
             cost = store.length
             path = fast_nodes
-            leg_dep = departure_info(leg_when)
+            moment = leg_when.timestamp()
+            if moment not in departures:
+                departures[moment] = departure_info(leg_when)
+            leg_dep = departures[moment]
             if kind == "fastest":
                 # Walk around buildings that may be locked when the walker gets there.
                 if len(_locked_on_path(store, fastest_hops, leg_dep)):
                     path = route_around_buildings(store, snapped[index], snapped[index + 1], cost,
                                                   locked_estimate(store, dist, leg_dep), leg_dep)
             elif len(fast_nodes) > 1:
-                state = segment_state(store, None, eta_estimate(store, dist), leg_dep)
+                key = (index, moment)
+                if key not in states:
+                    states[key] = segment_state(store, None, eta_estimate(store, dist), leg_dep)
+                    locked_estimates[key] = locked_estimate(store, dist, leg_dep)
+                    # Multi-stop trips must not retain a region-wide state for every leg.
+                    while len(states) > 2:
+                        evicted, _ = states.popitem(last=False)
+                        locked_estimates.pop(evicted)
+                states.move_to_end(key)
+                state = states[key]
                 cost = scoring.edge_costs(store.length, state.penalties, _weights(user_w, kind)) * area_cost
                 bound = known_hops.get(index, avoided_legs[index])
                 if blocked[bound].any():
                     bound = avoided_legs[index]
                 path = route_around_buildings(store, snapped[index], snapped[index + 1], cost,
-                                              locked_estimate(store, dist, leg_dep), leg_dep,
+                                              locked_estimates[key], leg_dep,
                                               bound, blocked=blocked)
             idx = np.array([i for i, _ in _path_segments(store, path)], dtype=int)
             known_hops.setdefault(index, idx)

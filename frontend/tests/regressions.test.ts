@@ -7,12 +7,14 @@ import { mockRoute } from '../src/mocks/routes.ts'
 import { mockConfig } from '../src/mocks/data.ts'
 import { MOCK_HEARD, mockAsk } from '../src/mocks/ask.ts'
 import { validateRouteResponse } from '../src/api/routeValidation.ts'
+import { cyclingResponse } from '../src/api/cycling.ts'
 import { quickPickTarget, routeTripKey } from '../src/lib/tripStops.ts'
 import type { Business, RouteRequest, RouteResponse } from '../src/api/types.ts'
 import { journeyMetrics } from '../src/mocks/metrics.ts'
 import { BUSINESS_SEEDS } from '../src/mocks/geodata.ts'
 import { mercatorPx, splitBadges } from '../src/lib/businessMarkers.ts'
 import { groupOf, groupRoutes, tradeOff } from '../src/lib/routeGroups.ts'
+import { cyclingFixture } from './cyclingFixture.ts'
 
 const a = { lat: 43.4728, lng: -80.5421 }
 const b = { lat: 43.4643, lng: -80.5204 }
@@ -546,14 +548,17 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
     await t.test('Reset clears spoken changes even when saved preferences are the defaults', async () => {
       // A microphone, GPS and a saved Home, so "Get me home, avoid the bar strip" can run through the real dialog.
       const nav = dom.window.navigator
+      let locationCalls = 0
       const fakes = {
         isSecureContext: [dom.window, true],
         permissions: [nav, { query: async () => ({ state: 'granted' }) }],
         geolocation: [
           nav,
           {
-            getCurrentPosition: (ok: PositionCallback) =>
-              ok({ coords: { latitude: a.lat, longitude: a.lng } } as GeolocationPosition),
+            getCurrentPosition: (ok: PositionCallback) => {
+              locationCalls++
+              ok({ coords: { latitude: a.lat, longitude: a.lng } } as GeolocationPosition)
+            },
           },
         ],
         mediaDevices: [nav, { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) }],
@@ -589,36 +594,184 @@ test('search drafts, pending routes, camera intent and measured phone padding', 
         Object.defineProperty(target, key, { configurable: true, value })
       dom.window.localStorage.setItem('safepath.home', JSON.stringify(c))
       dom.window.localStorage.removeItem('safepath.weights') // saved preferences at their defaults
+      dom.window.localStorage.removeItem('safepath.cyclingPreferences')
+      dom.window.localStorage.removeItem('safepath.transportMode')
       const originalAsk = api.postAsk
-      api.postAsk = async () => mockAsk(MOCK_HEARD)
+      const originalCycling = api.postCyclingRoute
+      const cyclingRequests: RouteRequest[] = []
+      api.postCyclingRoute = async (request: RouteRequest) => {
+        cyclingRequests.push(request)
+        return cyclingResponse(request, cyclingFixture())
+      }
+      let voiceAnswer = mockAsk(MOCK_HEARD)
+      api.postAsk = async () => voiceAnswer
       try {
         await mountPlanner()
-        await click('Say where you’re going')
+        await click('Control SafePath by voice')
         await flush()
         await click('Done')
         await flush()
         await flush(450)
         assert.equal(pending.at(-1)!.request.weights!.bars, 3)
         await settle()
-        assert.match(
-          document.querySelector('[aria-label="Changed for this trip"]')!.textContent!,
-          /Avoid late-night bar areas: A lot/,
+        assert.equal(
+          document.querySelector('[aria-label="Changed for this trip"]'),
+          null,
+          'trip changes show only in Preferences, not over the map',
         )
         await openPreferences()
         const bars = document.querySelector('[role="radiogroup"][aria-label="Avoid late-night bar areas"]')!
-        assert.equal(bars.querySelector('[aria-checked="true"]')!.textContent, 'A little', 'the saved value is the default')
+        assert.equal(bars.querySelector('[aria-checked="true"]')!.textContent, 'A lot', 'Preferences shows the trip value')
+        assert.ok(button('Undo for this trip: Avoid late-night bar areas'), 'walking shows the trip change, as cycling does')
         assert.equal(button('Reset').disabled, false, 'saved preferences are the defaults, but the trip has spoken changes')
         await click('Reset')
-        assert.equal(document.querySelector('[aria-label="Changed for this trip"]'), null)
+        assert.equal(document.querySelector('[aria-label="Avoid late-night bar areas changed for this trip"]'), null)
         await flush(450)
         assert.equal(pending.at(-1)!.request.weights!.bars, mockConfig.factors.find((f) => f.key === 'bars')!.default_weight)
         await settle()
         assert.equal(button('Reset').disabled, true)
+        await click('Done')
+
+        assert.equal(button('Control SafePath by voice').getAttribute('title'), 'Control SafePath by voice')
+        voiceAnswer = { ...mockAsk('show route details'), intent: 'control', panel: 'route_details' }
+        await click('Control SafePath by voice')
+        await flush()
+        await click('Done')
+        await flush()
+        await settle()
+        assert.ok(document.querySelector('#details-heading'), 'voice opens details for the active trip')
+        await click('Back to route options')
+
+        voiceAnswer = {
+          ...mockAsk('walk from Laurier to Uptown Waterloo'),
+          intent: 'walk',
+          origin: { kind: 'place', query: 'Laurier' },
+          destination: { kind: 'place', query: 'Uptown Waterloo' },
+          mode: 'walking',
+        }
+        const locationsBeforeNamedStart = locationCalls
+        await click('Control SafePath by voice')
+        await flush()
+        await click('Done')
+        await flush()
+        await flush(450)
+        await settle()
+        assert.equal(locationCalls, locationsBeforeNamedStart, 'a named start is not replaced by a new location lookup')
+        assert.equal(
+          (document.querySelector('input[placeholder="Choose start"]') as HTMLInputElement).value,
+          'Wilfrid Laurier University',
+        )
+
+        voiceAnswer = { ...mockAsk('clear my trip'), intent: 'control', panel: null, trip_action: 'clear' }
+        await click('Control SafePath by voice')
+        await flush()
+        await click('Done')
+        await flush()
+        voiceAnswer = {
+          ...mockAsk('From Uptown Waterloo'),
+          intent: 'walk',
+          origin: { kind: 'place', query: 'Uptown Waterloo' },
+          destination: null,
+          mode: null,
+        }
+        await click('Control SafePath by voice')
+        await flush()
+        await click('Done')
+        await flush(450)
+        await settle()
+        assert.equal(
+          (document.querySelector('input[placeholder="Choose start"]') as HTMLInputElement).value,
+          'Uptown Waterloo Public Square',
+        )
+        voiceAnswer = { ...mockAsk('swap it'), intent: 'control', panel: null, trip_action: 'swap' }
+        await click('Control SafePath by voice')
+        await flush()
+        await click('Done')
+        await flush(450)
+        await settle()
+        assert.equal(
+          (document.querySelector('input[placeholder="Choose start"]') as HTMLInputElement).value,
+          'Your location',
+          'after swapping a one-stop trip, location fills the new Start rather than replacing the named stop',
+        )
+        assert.equal(
+          (document.querySelector('input[placeholder="Where to?"]') as HTMLInputElement).value,
+          'Uptown Waterloo Public Square',
+        )
+
+        voiceAnswer = {
+          ...mockAsk('swap it, leave at 11 p.m., avoid bars'),
+          intent: 'control',
+          panel: null,
+          trip_action: 'swap',
+          departure: { mode: 'at', date: '2026-12-01', time: '23:00' },
+          weights: { bars: 3 },
+        }
+        await click('Control SafePath by voice')
+        await flush()
+        await click('Done')
+        await flush()
+        await flush(450)
+        await settle()
+        assert.equal(
+          (document.querySelector('input[placeholder="Choose start"]') as HTMLInputElement).value,
+          'Uptown Waterloo Public Square',
+        )
+        assert.equal(pending.at(-1)!.request.weights?.bars, 3, 'the spoken preference is applied to the swapped trip')
+        assert.match(pending.at(-1)!.request.departure_time!, /T23:00:00/, 'the requested departure time is kept')
+
+        voiceAnswer = {
+          ...mockAsk('Cycle to Kitchener City Hall with less traffic'),
+          intent: 'walk',
+          destination: { kind: 'place', query: 'Kitchener City Hall' },
+          mode: 'cycling',
+          cycling_preferences: { traffic_avoidance: 100 },
+          preference_scope: 'trip',
+        }
+        const savedCyclingBeforeTrip = dom.window.localStorage.getItem('safepath.cyclingPreferences')
+        await click('Control SafePath by voice')
+        await flush()
+        await click('Done')
+        await flush()
+        await flush(450)
+        assert.equal(cyclingRequests.at(-1)?.cycling_preferences?.traffic_avoidance, 100)
+        assert.equal(
+          dom.window.localStorage.getItem('safepath.cyclingPreferences'),
+          savedCyclingBeforeTrip,
+          'a trip change does not alter saved preferences',
+        )
+        await openPreferences()
+        const traffic = document.querySelector('[role="radiogroup"][aria-label="Avoid heavy traffic"]')!
+        assert.equal(traffic.querySelector('[aria-checked="true"]')!.textContent, 'A lot', 'Preferences shows the trip override')
+        assert.equal(button('Reset').disabled, false, 'a spoken trip change enables Reset, as in walking')
+        const lighting = document.querySelector('[role="radiogroup"][aria-label="Well-lit streets"]')!
+        await act(async () => (lighting.querySelectorAll('button')[3] as HTMLButtonElement).click())
+        const savedCycling = JSON.parse(dom.window.localStorage.getItem('safepath.cyclingPreferences')!)
+        assert.equal(savedCycling.traffic_avoidance, 60, 'changing a saved preference does not copy the trip override')
+        assert.equal(savedCycling.lighting, 100)
+        await click('Done')
+        await flush(450)
+        assert.equal(cyclingRequests.at(-1)?.cycling_preferences?.traffic_avoidance, 100, 'the trip override remains active')
+        await openPreferences()
+        await click('Undo for this trip: Avoid heavy traffic')
+        await click('Done')
+        await flush(450)
+        assert.equal(cyclingRequests.at(-1)?.cycling_preferences?.traffic_avoidance, 60, 'undo restores the saved cycling value')
+
+        voiceAnswer = { ...mockAsk('clear my trip'), intent: 'control', panel: null, trip_action: 'clear' }
+        await click('Control SafePath by voice')
+        await flush()
+        await click('Done')
+        await flush()
+        assert.equal((document.querySelector('input[placeholder="Choose start"]') as HTMLInputElement).value, '')
       } finally {
         api.postAsk = originalAsk
+        api.postCyclingRoute = originalCycling
         for (const [key, [target]] of Object.entries(fakes)) Reflect.deleteProperty(target, key)
         dom.window.localStorage.removeItem('safepath.home')
         dom.window.localStorage.removeItem('safepath.weights')
+        dom.window.localStorage.removeItem('safepath.cyclingPreferences')
+        dom.window.localStorage.removeItem('safepath.transportMode')
       }
     })
     await reset()

@@ -11,12 +11,13 @@ from threading import RLock
 from time import monotonic
 
 import numpy as np
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import AwareDatetime, BaseModel, Field
 
 from . import router
 from .buddy_profiles import BuddyCandidate, BuddyProvider, DemoProfiles
 from .buddy_routing import BuddyWalker
+from .computation import checkpoint, run_computation
 from .config import DEFAULT_WEIGHTS, MAX_AVOID_PLACES
 
 
@@ -114,6 +115,7 @@ class BuddyService:
         # Prefer a public meeting point near the beginning of the genuine overlap.
         points = sorted(self.meetings, key=lambda m: (m[1][0] - entry[1]) ** 2 + ((m[1][1] - entry[0]) * .73) ** 2)
         for name, meeting in points[:3]:
+            checkpoint()
             try:
                 approach = self.walk(start, meeting, trip.departure_time, trip.weights, avoid)
                 peer_approach = self.walk(profile.origin, meeting, peer_time, profile.preferences, avoid)
@@ -154,6 +156,7 @@ class BuddyService:
             raise HTTPException(422, str(exc)) from exc
         cards, plans = [], {}
         for profile in self.provider.candidates(trip.departure_time):
+            checkpoint()
             public = profile.public(trip.departure_time)
             try:
                 result, reason = self.calculate(trip, profile, baseline)
@@ -208,7 +211,10 @@ def create_router(service, before_search=None):
         return dict(profiles=service().provider.catalog(), simulated=True)
 
     @api.post('/search')
-    def search(trip: Search):
+    async def search(trip: Search, request: Request):
+        return await run_computation(request, calculate, trip)
+
+    def calculate(trip):
         if before_search is not None:
             before_search()
         return service().search(trip)
