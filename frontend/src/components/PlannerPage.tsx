@@ -64,6 +64,7 @@ import { RouteCards } from './directions/RouteCards'
 import { RouteDetailsView } from './directions/RouteDetailsView'
 import { RouteList } from './directions/RouteList'
 import { TripChanges } from './directions/TripChanges'
+import { TripCyclingChanges } from './directions/TripCyclingChanges'
 import { RouteTripOptions, TripOptions, DepartureOptions } from './directions/TripOptions'
 import { TripSummary } from './directions/TripSummary'
 import { RateRouteDialog } from './feedback/RateRouteDialog'
@@ -534,14 +535,17 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
   const locateAsOrigin = useCallback(() => locateInto(startId, true), [locateInto, startId])
 
   /** Start defaults to "Your location" when permission is already granted; otherwise ask for a start. */
-  const ensureOrigin = useCallback(() => {
-    setOriginPending(true)
-    void permissionState().then((state) => {
-      setOriginPending(false)
-      if (state === 'granted') locateAsOrigin()
-      else setFocusStart(true)
-    })
-  }, [locateAsOrigin])
+  const ensureOrigin = useCallback(
+    (targetId = startId) => {
+      setOriginPending(true)
+      void permissionState().then((state) => {
+        setOriginPending(false)
+        if (state === 'granted') locateInto(targetId, true)
+        else setFocusStart(true)
+      })
+    },
+    [locateInto, startId],
+  )
 
   const openDirectionsTo = useCallback(
     (dest: PlaceValue) => {
@@ -795,8 +799,8 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
     setPickMode(null)
     setFocusStop(null)
     if (next?.locateOrigin) locateAsOrigin()
-    else if (next && !next.stops[0].place) ensureOrigin()
-    else if (uiEffects.needsOrigin) ensureOrigin()
+    else if (next && !next.stops[0].place) ensureOrigin(next.stops[0].id)
+    else if (uiEffects.needsOrigin) ensureOrigin(answer.trip_action === 'swap' ? stops[stops.length - 1].id : startId)
   }
 
   // --- Report while walking (#57) ---
@@ -1183,6 +1187,18 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       changes={tripChanges}
       onRemove={(key: FactorKey) =>
         setTripChanges((prev) => {
+          const next = { ...prev }
+          delete next[key]
+          return next
+        })
+      }
+    />
+  )
+  const tripCyclingChangeChips = (
+    <TripCyclingChanges
+      changes={tripCyclingChanges}
+      onRemove={(key) =>
+        setTripCyclingChanges((prev) => {
           const next = { ...prev }
           delete next[key]
           return next
@@ -1636,8 +1652,24 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
       {cfg && weights && (
         <PreferencesDialog
           mode={mode}
-          cyclingPreferences={cyclingPreferences}
+          cyclingPreferences={cyclingPreferencesForTrip}
+          savedCyclingPreferences={cyclingPreferences}
           onCyclingChange={changeCyclingPreferences}
+          cyclingTripChanges={tripCyclingChanges}
+          onRemoveCyclingTripChange={(key) =>
+            setTripCyclingChanges((prev) => {
+              const next = { ...prev }
+              delete next[key]
+              return next
+            })
+          }
+          onReset={() => {
+            if (mode === 'cycling') changeCyclingPreferences({ ...CYCLING_DEFAULTS })
+            else {
+              const defaults = defaultWeights(cfg)
+              if (defaults) setWeights(defaults)
+            }
+          }}
           open={prefsOpen}
           onClose={() => setPrefsOpen(false)}
           factors={cfg.factors}
@@ -1647,7 +1679,6 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
             // A setting chosen here replaces the spoken one for this trip, even when it's the saved value.
             setTripChanges((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => !chosen.includes(k as FactorKey))))
           }}
-          tripChanged={Object.keys(tripChanges).length > 0}
           onAvoidPlaces={() => {
             setPrefsOpen(false)
             setAvoidOpen(true)
@@ -1733,7 +1764,7 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
                 {fields}
                 {missingPicks}
                 <div className="mt-1">{tripOptions}</div>
-                {mode === 'walking' && tripChangeChips}
+                {mode === 'walking' ? tripChangeChips : tripCyclingChangeChips}
               </div>
               <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 [@media(max-height:500px)]:flex-none [@media(max-height:500px)]:overflow-visible">
                 {askNoticeLine}
@@ -1804,6 +1835,9 @@ export function PlannerPage({ theme }: { theme: ThemeState }) {
               />
               {mode === 'walking' && Object.keys(tripChanges).length > 0 && (
                 <PanelCard className="px-3 pb-2">{tripChangeChips}</PanelCard>
+              )}
+              {mode === 'cycling' && Object.keys(tripCyclingChanges).length > 0 && (
+                <PanelCard className="px-3 pb-2">{tripCyclingChangeChips}</PanelCard>
               )}
               {askNotice && <PanelCard className="px-4 pb-3">{askNoticeLine}</PanelCard>}
             </>
