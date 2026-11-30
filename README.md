@@ -64,6 +64,15 @@ Data rules that follow from the Google Maps Platform terms: comfort scoring uses
 municipal and field-survey data. Google Places content is never stored; it's fetched live when someone
 taps a business. OSM is credited in the app.
 
+### Segment identity across network refreshes
+
+Segment IDs are the sorted OSM endpoint-node pair (`<node-a>-<node-b>`), not an array position.
+Rebuilds compare old and new geometry and persist only changed aliases. Old segments that are
+covered at least 80% by a rebuilt segment map to it, including longer merged segments; splits map
+to each substantial child segment, while ambiguous or unmatched IDs remain stored explicitly.
+If an old ID returns to the network, it resolves directly to itself. Stable IDs are not stored
+as aliases.
+
 ## Deployment
 
 Both services deploy to Render from [`render.yaml`](render.yaml): in Render, choose **New → Blueprint** and pick this repo.
@@ -130,30 +139,3 @@ since without one SafePath may already be installed). Nothing shows before the f
 card comes back once, two weeks later. On iPhone and iPad the installed app keeps its own settings and sign-in, separate from the
 browser. Updates need no reinstall: only the files under `/assets`, whose names change whenever their content
 does, are cached for long, so the installed app picks up a deploy the next time it opens.
-
-### Changing the domain later
-
-The address is the installed app's identity. Moving to another domain (say, a custom one) makes SafePath a
-different app: people install it again, and what they saved in the old one stays there. Add the new origin to
-the Maps key restriction, `CORS_ORIGINS`, Supabase's Site URL and Redirect URLs, and the OAuth client's
-JavaScript origins before you switch.
-
-## Status against the MVP plan
-
-Done in code: the data pipeline (network, POIs, opening hours, Kitchener streetlights, survey import,
-spatial matching, feature store), the comfort router and `POST /route` (worked example as a unit test,
-latency test across the region), feedback API and Supabase tables, the web
-frontend, and study-mode tooling with an analysis script.
-
-Still needs people: finalising the study-area boundary, the Google Cloud project with restricted keys,
-the Supabase/Render projects, the Waterloo streetlight data request, the ethics check, the field
-survey, and running the user study.
-
-### Segment identity across network refreshes
-
-Segment IDs are the sorted OSM endpoint-node pair (`<node-a>-<node-b>`), not an array position.
-Rebuilds compare old and new geometry and persist only changed aliases. Old segments that are
-covered at least 80% by a rebuilt segment map to it, including longer merged segments; splits map
-to each substantial child segment, while ambiguous or unmatched IDs remain stored explicitly.
-If an old ID returns to the network, it resolves directly to itself. Stable IDs are not stored
-as aliases.

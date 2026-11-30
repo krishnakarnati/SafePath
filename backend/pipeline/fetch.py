@@ -65,7 +65,7 @@ def _with_overpass_fallback(fn):
         url = OVERPASS_URLS[attempt % len(OVERPASS_URLS)]
         try:
             return fn(url)
-        except Exception as exc:  # noqa: BLE001 — public Overpass servers fail in many ways
+        except Exception as exc:  # public Overpass servers fail in many ways
             last = exc
             wait = 5 * 2 ** (attempt // len(OVERPASS_URLS))
             print(f"  Overpass {url} failed ({type(exc).__name__}: {str(exc)[:120]}); retry in {wait}s")

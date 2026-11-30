@@ -5,7 +5,7 @@ services:
     name: safepath-api
     runtime: python
     rootDir: backend
-    plan: starter
+    plan: standard                 # 2 GB: walking + cycling need ~1.5 GB; starter (512 MB) can't load cycling
     buildCommand: pip install uv && uv sync --frozen --no-dev
     startCommand: .venv/bin/uvicorn safepath.api:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health

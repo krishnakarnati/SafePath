@@ -21,14 +21,9 @@ export function DeckOverlay({ layers, onObjectClick }: DeckOverlayProps) {
   const pendingDetach = useRef<number | null>(null)
   const mapRef = useRef<google.maps.Map | null>(null)
 
-  // One overlay per component instance (the pattern recommended by vis.gl). Attaching/detaching is
-  // deferred a tick so React StrictMode's mount → unmount → mount does not tear down a half-added
-  // overlay (Google may still call draw() on it, which crashes deck.gl).
-  // pickingRadius: thin route lines and small dots are hard to hit exactly with a finger, so a tap
-  // within 10 px counts.
-  // deck.gl makes the canvas it listens on a Tab stop with no focus indicator, for keyboard controls
-  // this map doesn't use. It does so for every canvas it sets up (a new map or GL context), just
-  // before onLoad, so take it back out of the Tab order there.
+  // One overlay per instance. Attaching/detaching waits a tick so StrictMode's double mount can't tear down a
+  // half-added overlay (deck.gl crashes if Google still draws it). pickingRadius: a tap within 10 px hits thin lines.
+  // deck.gl makes each canvas it sets up a Tab stop with no focus ring; onLoad takes it back out of the Tab order.
   const [overlay] = useState(() => {
     let canvas: HTMLCanvasElement | OffscreenCanvas | null = null
     return new GoogleMapsOverlay({

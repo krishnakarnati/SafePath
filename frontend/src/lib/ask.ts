@@ -72,11 +72,9 @@ export async function findPlaces(
 }
 
 /**
- * One place a request names: a popular place it names outright, else what map search finds around `near` (so “city
- * hall” is the one there), or anywhere in the region when there's no `near` inside it (no location, or someone trying
- * SafePath from elsewhere). The top result can be a shop that only shares the town's name, so it looks a little further
- * down; a search around a point can also come back with places beyond the region, which are passed over. With no point
- * to go by, a name that fits places far apart (“city hall”, “Tim Hortons”) gives 'several', so the person chooses.
+ * One place a request names: a popular place named outright, else the best plausible map-search match near `near`
+ * (anywhere in the region without it), skipping results outside the region. With no point to go by, a name that fits
+ * places far apart (“city hall”, “Tim Hortons”) gives 'several' so the person chooses.
  */
 export async function findPlace(
   query: string,
@@ -236,11 +234,9 @@ const fitsName = (query: string, name: string) => {
 const AROUND_A_NAME = new Set(['the', 'in', 'at', 'of', 'on', 'region', 'ontario', 'canada'])
 
 /**
- * The popular place a query names outright: all of its name or short name (“Uptown”, “UW DC”), with nothing more than
- * its own town, the region or small words. Another town is another place: “Cambridge City Hall” isn't Kitchener's, and
- * “Laurier, Kitchener” is Laurier's Kitchener campus. Map search can rank a shop above the place itself (“Uptown
- * Waterloo”). Part of a name, like “city hall”, “university” or “centre”, says no place in particular: map search
- * finds one near the start.
+ * The popular place a query names outright: its full or short name (“Uptown”, “UW DC”) plus at most its own town, the
+ * region or small words. Another town means another place (“Cambridge City Hall”); part of a name (“city hall”) is
+ * left to map search near the start.
  */
 export function namedPreset(query: string): Preset | null {
   // A lone letter, like the s of “Laurier's”, says nothing.

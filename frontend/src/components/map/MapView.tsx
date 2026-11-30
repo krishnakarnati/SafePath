@@ -41,12 +41,9 @@ interface MapViewProps {
 }
 
 /**
- * The one place the map's zoom is tracked. `<Map onZoomChanged>` missed the first fit: React runs
- * child effects before their parent's, so <FitBounds> zoomed the map before <Map> had subscribed to
- * zoom_changed. When the map was already laid out the zoom changed synchronously and no event
- * reached us (when it wasn't, the change came later and got through, hence "sometimes"). Rendered
- * before <FitBounds> and <PanTo>, this subscribes first and also reads the zoom when it subscribes,
- * which covers a remounted map (theme change) too.
+ * Tracks the map's zoom. `<Map onZoomChanged>` could miss the first fit (child effects run first, so <FitBounds>
+ * zoomed before it subscribed); rendered before <FitBounds> and <PanTo>, this subscribes first and reads the current
+ * zoom, which also covers a remounted map.
  */
 function ZoomTracker({ onChange }: { onChange: (zoom: number) => void }) {
   const map = useMap()

@@ -124,10 +124,8 @@ const ALL_MAP_BUTTONS = { zoom: true, location: true }
 const CARDS_OVER_GOOGLE_ROW = 30
 
 /**
- * Phone, on the plain map: which map buttons fit between Layers (44px, 8px below the card; Satellite is a switch in it,
- * and the account button is in the search pill) and the stack 24px above the map's bottom edge (my location, then zoom:
- * 145px, or 44px without zoom), with 8px between them. The least needed go first: zoom (pinch and double-tap still
- * zoom), then my location. With the routes, the buttons have places of their own (see the route view).
+ * Phone, plain map: which map buttons fit between Layers (44px, 8px below the card) and the stack 24px above the map's
+ * bottom (my location + zoom: 145px, or 44px without zoom). Zoom goes first (pinch still zooms), then my location.
  */
 function phoneMapButtons(cardBottom: number, mapBottom: number): typeof ALL_MAP_BUTTONS {
   const room = mapBottom - 24 - (cardBottom + 52 + 8)
@@ -137,11 +135,9 @@ function phoneMapButtons(cardBottom: number, mapBottom: number): typeof ALL_MAP_
 }
 
 /**
- * Runs a change at once, or, while a press is under way (a mouse's or a tap's), once it has had its click. Focus leaves a
- * field as the press starts and the click comes as it ends: a change of layout in between would move what's under the
- * pointer, and the click would land on something else. At the click, the changes can still bring something new under
- * the pointer, like the menu of a button they moved: the second tap of a double tap, there and straight after, was
- * aimed before that, so it does nothing.
+ * Runs a change at once, or after the current press's click. Focus leaves a field when a press starts but the click
+ * lands when it ends, so a layout change in between would make the click hit something else. A second tap at the same
+ * spot right after (a double tap) was aimed at the old layout, so it does nothing.
  */
 function useAfterPress(): (change: () => void) => void {
   const pressing = useRef(false)

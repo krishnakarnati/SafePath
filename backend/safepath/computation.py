@@ -36,7 +36,7 @@ async def run_computation(request: Request, function, *args):
         async with anyio.create_task_group() as tasks:
             tasks.start_soon(watch)
             try:
-                # Cancellation is cooperative; never abandon a still-running cache writer.
+                # Cancellation is cooperative.
                 result = await run_in_threadpool(function, *args)
             except ComputationCancelled:
                 result = Response(status_code=499)

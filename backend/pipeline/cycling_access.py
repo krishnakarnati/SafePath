@@ -55,13 +55,13 @@ def permission(tags, direction, *, node=False, allow_endpoint=False):
             endpoint_basis = f'endpoint:{key}={value}'
             if node or key.startswith(('bicycle', 'vehicle')):
                 return True, endpoint_basis
-            # Destination access alone does not establish bicycle permission on a footway.
+            # Destination access itself does not determine bicycle permission on a footway.
             break
         if value in DENY:
             return False, f'{key}={value}'
         if value not in ALLOW:
             return False, f'ambiguous_{key}={value}'
-        # Public pedestrian/trail access does not in itself establish bicycle permission.
+        
         if key.startswith('bicycle'):
             return True, f'{key}={value}'
         if node or key.startswith('vehicle'):

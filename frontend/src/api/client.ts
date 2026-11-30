@@ -34,7 +34,6 @@ interface RequestOptions {
   signal?: AbortSignal
 }
 
-/** Pull a readable message out of a FastAPI error body ({ detail: string | [{ msg }] }). */
 function errorMessage(status: number, body: unknown): string {
   if (body && typeof body === 'object' && 'detail' in body) {
     const detail = (body as { detail: unknown }).detail

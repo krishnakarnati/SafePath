@@ -147,7 +147,7 @@ def record_row(city: str, record: dict, epsg: int, oid_field: str) -> dict:
         state = 'missing' if raw_geometry is None or isinstance(raw_geometry, dict) and not raw_geometry.get('paths') else 'rejected'
         reason = str(exc)
     updated = None
-    # UPDATE_DATE is an ArcGIS date (epoch milliseconds), not an installation date.
+    # UPDATE_DATE is an ArcGIS date (epoch milliseconds).
     value = attrs.get('UPDATE_DATE') if city == 'kitchener' else None
     if type(value) in (int, float):
         try:
@@ -191,7 +191,7 @@ def plan_rows(rows, existing):
             if old['municipal_asset_id'] is not None and old['municipal_asset_id'] != civic:
                 raise ImportValidationError('Object ID changed its municipal identity; explicit source reconciliation is required')
             key = old['source_record_id']
-            # Municipal categories cannot overwrite protection established by other evidence.
+            # Municipal categories cannot overwrite protection caused by other evidence.
             row = {**row, 'is_physically_protected': old['is_physically_protected']}
         else:
             if civic is not None and by_asset[civic]:

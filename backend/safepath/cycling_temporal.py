@@ -1,8 +1,7 @@
 """Conservative cycling attribution from the existing walking snapshot, cached locally.
 
-Only geometrically coincident walking/cycling paths transfer evidence. Nearby
-parallel paths do not inherit lighting or business access. Proximity is evidence,
-never a claim of illumination or direct business access.
+Only geometrically coincident paths transfer evidence; proximity is evidence, never a claim of
+illumination or direct business access.
 """
 from __future__ import annotations
 
@@ -88,8 +87,7 @@ class CyclingTemporal:
         edges = engine.router.edges
         n = len(edges)
         lines = shapely.transform(np.array([e.geometry for e in edges], dtype=object), _to_utm, interleaved=False)
-        # Compare five local positions, so a road crossing or parallel track cannot
-        # borrow evidence merely because its midpoint is near a lit walking street.
+        # Compare five points along each line, so crossings and parallel tracks can't borrow evidence.
         samples = [shapely.line_interpolate_point(lines, f, normalized=True) for f in (0, .25, .5, .75, 1)]
         pairs = store.segment_tree.query_nearest(samples[2], max_distance=3, all_matches=True)
         matched = np.full(n, -1, dtype=int)
@@ -100,8 +98,7 @@ class CyclingTemporal:
             paths = {'cycleway', 'footway', 'path', 'pedestrian'}
             walking_highways = getattr(store, 'highway', None)
             for i in np.argsort(distances, kind='stable'):
-                # A separate cycleway cannot borrow nearby carriageway evidence,
-                # even when both geometries happen to be inside the 3 m tolerance.
+                # A separate cycleway never borrows carriageway evidence, even within 3 m.
                 if walking_highways is not None and ((edges[cycle[i]].highway in paths) != (walking_highways[walk[i]] in paths)):
                     continue
                 if distances[i] <= 3 and matched[cycle[i]] == -1:
@@ -115,8 +112,7 @@ class CyclingTemporal:
             tag = str(edge.osm_tags.get('lit', '')).lower()
             if tag in ('yes', 'no'):
                 lit[i], known[i] = float(tag == 'yes'), True
-        # Reuse the walking business associations, but award each POI to ONE
-        # physical cycling edge (both legal travel directions may use that edge).
+        # Reuse walking business links, but give each POI to one physical edge (both directions use it).
         linked = {}
         for walk, poi, _distance in store.links:
             poi = int(poi)
@@ -152,8 +148,7 @@ class CyclingTemporal:
         if distances is None:
             distances = dijkstra(router.csr, directed=True, indices=start)
         eta = distances[self.edge_rows] / (self.engine.policy.cycling_speed_kmh / 3.6)
-        eta[~np.isfinite(eta)] = 0  # Endpoint-only paths are corrected by actual-route refinement.
-        # Origin connector only: the destination connector happens after all edges.
+        eta[~np.isfinite(eta)] = 0
         origin_seconds = baseline['snapped_origin']['distance_m'] / self.engine.policy.connector_speed_mps
         return eta + origin_seconds
 
@@ -164,8 +159,6 @@ class CyclingTemporal:
         dep = temporal_departure(local_time(departure), max(2, int((eta + duration).max(initial=0) // 86400) + 1))
         daylight_s = np.zeros(len(ids))
         for start, end in dep.daylight:
-            # Preserve exact full-daylight durations instead of subtracting large
-            # elapsed values: cancellation can otherwise create tiny fake darkness.
             fully_daylight = (eta >= start) & (eta + duration <= end)
             daylight_s += np.where(fully_daylight, duration,
                 np.maximum(0, np.minimum(eta + duration, end) - np.maximum(eta, start)))
@@ -178,9 +171,7 @@ class CyclingTemporal:
                 twilight_s += np.maximum(0, np.minimum(eta + duration, end) - np.maximum(eta, start))
         twilight = np.minimum(1 - dark, np.clip(np.divide(twilight_s, duration, out=np.zeros(len(ids)), where=duration > 0), 0, 1))
         slots, _ = moments(dep, eta + duration / 2)
-        # Unknown coverage is neutral (0.5). Any positive lamp evidence improves
-        # on neutral; an explicit OSM lit=no (known with zero coverage) stays 1.
-        # Positive proximity never guarantees actual illumination.
+        # Unknown lighting is neutral (0.5); lamp evidence improves on it; OSM lit=no stays 1.
         evidence_penalty = np.where(self.lit[ids] > 0, .5 * (1 - self.lit[ids]), 1.)
         light_penalty = dark * np.where(self.light_known[ids], evidence_penalty, .5)
         positions = {int(edge): row for row, edge in enumerate(ids)} if indices is not None else None
@@ -195,7 +186,7 @@ class CyclingTemporal:
         encounter = eta[link_rows] + duration[link_rows] * self.fractions[links]
         encounter_slots, _ = moments(dep, encounter)
         opened = self.store.poi_slots[poi, encounter_slots].copy()
-        # Existing holiday-aware evaluator, including PH overrides and DST.
+        # Holiday-aware (PH overrides, DST).
         _holiday_openings(self.store, dep, encounter, np.arange(len(poi)), poi, opened)
         opened &= self.store.poi_hours_known[poi]
         counts = np.bincount(link_rows, weights=opened, minlength=len(ids))
@@ -206,8 +197,7 @@ class CyclingTemporal:
 
     @staticmethod
     def stress(base, preferences, evaluation):
-        # Bounded convex combination, never negative; original static model and
-        # distance weights remain unchanged when the two new controls are Off.
+        # Never negative; with both controls Off the original model is unchanged.
         light, business = .25 * preferences.lighting / 100, .20 * preferences.businesses / 100
         return (base + light * evaluation['lighting_penalty'] + business * evaluation['business_penalty']) / (1 + light * evaluation['dark'] + business)
 
@@ -222,7 +212,6 @@ class CyclingTemporal:
         lengths = self.engine.lengths[ids]
         total = float(lengths.sum())
         def share(values):
-            # Dot products and sums round differently: fully dark/lit can be 1+epsilon.
             return float(np.clip(np.dot(lengths, values) / total, 0., 1.)) if total else 0.
         # A business is counted only once, when actually open on the route.
         businesses = {int(poi) for poi, opened in zip(evaluation['pois'], evaluation['opened'], strict=True) if opened}

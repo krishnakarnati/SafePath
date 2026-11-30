@@ -31,6 +31,16 @@ from .cycling_cache import load_graph
 from .cycling_runtime import fingerprint
 from .cycling_runtime import read as read_runtime
 from .cycling_runtime import write as write_runtime
+from .cycling_storage import (
+    EdgeTable,
+    NodeAttributes,
+    NodeIds,
+    NodeIndex,
+    PairIndex,
+    edge_column,
+    plain_ints,
+    pool_tags,
+)
 
 DEFAULT_MAX_SNAP_M = 150.0
 BUILD_COMMANDS = ('cd backend; uv sync --extra pipeline; '
@@ -180,9 +190,32 @@ def search_graph(csr):
 def distance_csr(best, edges, n):
     if not best:
         return sparse.csr_matrix((n, n), dtype=float)
+    if isinstance(best, PairIndex):
+        # Keys are already in sorted pair order: the same matrix as below without per-pair Python work.
+        return sparse.csr_matrix((edge_column(edges, 'length')[best.values], (best.rows(), best.cols())), shape=(n, n))
     pairs = sorted(best)
     rows, columns = np.array(pairs, dtype=np.int32).T
     return sparse.csr_matrix(([edges[best[pair]].length for pair in pairs], (rows, columns)), shape=(n, n))
+
+
+def best_pairs(row_u, row_v, endpoint_only, lengths, identifier, keys, n):
+    """The cheapest edge per directed node pair, through and endpoint-only, as {a * n + b: edge index}.
+
+    Ties break as they always have: shortest, then identifier, then key; the first edge wins. This is
+    ``(length, identifier, key) < (...)`` with the identifier text only fetched when lengths tie.
+    """
+    best, endpoint_best = {}, {}
+    for index, (a, b, endpoint) in enumerate(zip(row_u.tolist(), row_v.tolist(), endpoint_only, strict=True)):
+        pair = a * n + b
+        choices = endpoint_best if endpoint else best
+        previous = choices.get(pair)
+        if previous is None:
+            choices[pair] = index
+            continue
+        length, other = lengths[index], lengths[previous]
+        if length < other or (length == other and (identifier(index), keys[index]) < (identifier(previous), keys[previous])):
+            choices[pair] = index
+    return best, endpoint_best
 
 
 class CyclingRouter:
@@ -204,35 +237,35 @@ class CyclingRouter:
         except Exception as exc:
             raise CyclingCacheInvalid(f'Cycling graph failed Step 3A validation: {exc}') from exc
         validated = perf_counter()
-        self.node_ids = tuple(sorted(graph))
-        self.node_index = {node: i for i, node in enumerate(self.node_ids)}
-        self.node_attributes = {node: graph.nodes[node] for node in self.node_ids}
-        self.lnglat = np.array([(graph.nodes[n]['x'], graph.nodes[n]['y']) for n in self.node_ids], dtype=float)
+        # Compact storage (cycling_storage) holds the same values as one object per node/edge would.
+        compact = getattr(graph, 'compact', None)
+        if compact is not None:  # read straight into arrays from the runtime derivative
+            self.lnglat = compact.lnglat
+            self.node_ids, self.node_index = NodeIds(compact.ids), NodeIndex(compact.ids)
+            self.node_attributes = NodeAttributes.from_templates(self.node_index, self.lnglat, compact.node_templates,
+                                                                 compact.node_codes)
+            n = len(compact.ids)
+        else:
+            ids = sorted(graph)
+            self.lnglat = np.array([(graph.nodes[n]['x'], graph.nodes[n]['y']) for n in ids], dtype=float)
+            id_array = plain_ints(ids)
+            if id_array is not None:
+                self.node_ids, self.node_index = NodeIds(id_array), NodeIndex(id_array)
+                self.node_attributes = NodeAttributes(self.node_index, self.lnglat, (graph.nodes[n] for n in ids))
+            else:
+                self.node_ids = tuple(ids)
+                self.node_index = {node: i for i, node in enumerate(ids)}
+                self.node_attributes = {node: graph.nodes[node] for node in ids}
+            n = len(ids)
+            del ids
         self.xy = np.column_stack(network.TO_METRES.transform(self.lnglat[:, 0], self.lnglat[:, 1]))
         self.tree = cKDTree(self.xy)
-        edges, tags_by_way, best, endpoint_best = [], {}, {}, {}
-        for u, v, key, data in sorted(graph.edges(keys=True, data=True)):
-            way = int(data['osmid'])
-            tags = data['osm_tags']
-            pooled = tags_by_way.setdefault(way, tags)
-            if pooled == tags:
-                tags = pooled
-            edge = Edge(u, v, key, float(data['length']), data['geometry'], data['cycling_edge_id'],
-                        data['source_segment_id'], way, data.get('highway', 'unknown'), data.get('name'),
-                        data['access_basis'], tuple(data['ambiguities']), tags,
-                        data['source_u'], data['source_v'], data['cycling_direction'], data['access_scope'] == 'endpoint')
-            index = len(edges)
-            edges.append(edge)
-            pair = (self.node_index[u], self.node_index[v])
-            choices = endpoint_best if edge.endpoint_only else best
-            previous = choices.get(pair)
-            if previous is None or (edge.length, edge.identifier, edge.key) < (
-                    edges[previous].length, edges[previous].identifier, edges[previous].key):
-                choices[pair] = index
-        self.edges = tuple(edges)
-        self.edge_for_pair = best
+        edges, rows, best, endpoint_best = (self._compact_edges(compact, n) if compact is not None
+                                            else self._compile_edges(graph, n))
+        self.edges = edges
+        self.edge_for_pair = PairIndex.from_dict(best, n)
         # Exactly one entry per pair: CSR duplicate summation cannot corrupt weights.
-        self.csr = distance_csr(best, edges, len(self.node_ids))
+        self.csr = distance_csr(self.edge_for_pair, edges, len(self.node_ids))
         self.csr.sort_indices()
         self.public_incident = (self.csr.getnnz(axis=0) + self.csr.getnnz(axis=1)) > 0
         base = self.csr.tocoo(copy=False)
@@ -242,11 +275,12 @@ class CyclingRouter:
         self.search = search_graph(self.csr)
         self.weak_labels = self.search.weak
         self.weak_components = len(np.unique(self.weak_labels))
-        self.endpoint_best = endpoint_best
-        endpoint_csr = distance_csr(endpoint_best, edges, len(self.node_ids))
+        self.endpoint_best = PairIndex.from_dict(endpoint_best, n)
+        del best, endpoint_best
+        endpoint_csr = distance_csr(self.endpoint_best, edges, len(self.node_ids))
         _, self.endpoint_labels = csgraph.connected_components(endpoint_csr, directed=True, connection='weak')
         zones, zone_nodes = defaultdict(list), defaultdict(set)
-        for (u, v), index in endpoint_best.items():
+        for (u, v), index in self.endpoint_best.items():
             zone = int(self.endpoint_labels[u])
             zones[zone].append(index)
             zone_nodes[zone].update((u, v))
@@ -254,15 +288,66 @@ class CyclingRouter:
         self.endpoint_zone_nodes = dict(zone_nodes)
         self.endpoint_zone_arcs = {}
         self.endpoint_zone_rows = {}
+        row_u, row_v = rows
+        lengths = edge_column(edges, 'length')
         for zone, indices in zones.items():
             self.endpoint_zone_arcs[zone] = (
-                np.array([self.node_index[edges[i].u] for i in indices], dtype=self.csr.indices.dtype),
-                np.array([self.node_index[edges[i].v] for i in indices], dtype=self.csr.indices.dtype),
-                np.array([edges[i].length for i in indices], dtype=float))
+                np.array(row_u[indices], dtype=self.csr.indices.dtype),
+                np.array(row_v[indices], dtype=self.csr.indices.dtype),
+                np.array(lengths[indices], dtype=float))
             self.endpoint_zone_rows[zone] = np.array(sorted(zone_nodes[zone]), dtype=self.csr.indices.dtype)
         self.statistics = dict(validation_seconds=validated - started, indexing_seconds=perf_counter() - validated,
                                nodes=len(self.node_ids), directed_edges=len(edges), csr_arcs=self.csr.nnz)
         self.cache_identity = None
+
+    def _compile_edges(self, graph, n):
+        """Every directed edge, in (u, v, key) order, and the cheapest edge per node pair (through and endpoint)."""
+        fields = {name: [] for name in ('u', 'v', 'key', 'length', 'identifier', 'source_segment', 'osm_way', 'highway',
+                                        'name', 'access_basis', 'ambiguities', 'source_u', 'source_v', 'direction',
+                                        'endpoint_only')}
+        tags, tag_codes, tag_code_of, tags_by_way, geometries = [], [], {}, {}, []
+        for u, v, key, data in sorted(graph.edges(keys=True, data=True)):
+            way = int(data['osmid'])
+            edge_tags = data['osm_tags']
+            pooled = tags_by_way.setdefault(way, edge_tags)
+            if pooled == edge_tags:
+                edge_tags = pooled
+            code = tag_code_of.get(id(edge_tags))
+            if code is None:
+                code = tag_code_of[id(edge_tags)] = len(tags)
+                tags.append(edge_tags)
+            tag_codes.append(code)
+            geometries.append(data['geometry'])
+            for name, value in (('u', u), ('v', v), ('key', key), ('length', float(data['length'])),
+                                ('identifier', data['cycling_edge_id']), ('source_segment', data['source_segment_id']),
+                                ('osm_way', way), ('highway', data.get('highway', 'unknown')), ('name', data.get('name')),
+                                ('access_basis', data['access_basis']), ('ambiguities', tuple(data['ambiguities'])),
+                                ('source_u', data['source_u']), ('source_v', data['source_v']),
+                                ('direction', data['cycling_direction']),
+                                ('endpoint_only', data['access_scope'] == 'endpoint')):
+                fields[name].append(value)
+        del tags_by_way, tag_code_of
+        edges = EdgeTable(Edge, fields, tags, tag_codes, geometries)
+        del geometries
+        if isinstance(self.node_index, NodeIndex):
+            row_u, row_v = self.node_index.rows(edges.column('u')), self.node_index.rows(edges.column('v'))
+        else:
+            row_u = np.array([self.node_index[u] for u in fields['u']], dtype=np.int64)
+            row_v = np.array([self.node_index[v] for v in fields['v']], dtype=np.int64)
+        best, endpoint_best = best_pairs(row_u, row_v, fields['endpoint_only'], fields['length'],
+                                         fields['identifier'].__getitem__, fields['key'], n)
+        return edges, (row_u, row_v), best, endpoint_best
+
+    def _compact_edges(self, compact, n):
+        """The same as _compile_edges, from a runtime graph already read into arrays."""
+        tags, tag_codes = pool_tags(compact.ints['osm_way'], compact.tag_codes, compact.tags)
+        edges = EdgeTable.from_columns(Edge, compact.ints, compact.length, compact.endpoint_only, compact.text,
+                                       compact.shared, tags, tag_codes, compact.coords, compact.coord_offsets,
+                                       compact.special_geometries)
+        row_u, row_v = self.node_index.rows(edges.column('u')), self.node_index.rows(edges.column('v'))
+        best, endpoint_best = best_pairs(row_u, row_v, edges.endpoint_only.tolist(), edges.length.tolist(),
+                                         edges.identifier, edges.column('key').tolist(), n)
+        return edges, (row_u, row_v), best, endpoint_best
 
     @classmethod
     def from_cache(cls, graph_path=network.GRAPH, boundaries_path=network.BOUNDARIES, *, full_audit=False):

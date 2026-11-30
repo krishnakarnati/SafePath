@@ -6,7 +6,6 @@
   --muted: #4b5563;
   --accent: #0f766e;
   --line: #e5e7eb;
-  --todo: #fef3c7;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -17,7 +16,6 @@
     --muted: #9ca3af;
     --accent: #5eead4;
     --line: #1f2a3d;
-    --todo: #4a3b10;
   }
 }
 * {
@@ -70,11 +68,6 @@ a {
 .updated {
   margin-top: 4px;
   font-size: 14px;
-}
-.todo {
-  background: var(--todo);
-  border-radius: 8px;
-  padding: 2px 6px;
 }
 .links {
   margin-top: 40px;

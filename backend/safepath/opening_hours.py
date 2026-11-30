@@ -36,7 +36,6 @@ _DATE_RULE = re.compile(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|wee
 _DAY_TOKEN = r"(?:Mo|Tu|We|Th|Fr|Sa|Su|PH|SH)"
 _DAY_SELECTOR = re.compile(rf"^\s*({_DAY_TOKEN}(?:\s*-\s*{_DAY_TOKEN})?(?:\s*,\s*{_DAY_TOKEN}(?:\s*-\s*{_DAY_TOKEN})?)*)\s*:?\s*")
 _TIME_RANGE = re.compile(r"^(\d{1,2}):(\d{2})\s*(?:-\s*(\d{1,2}):(\d{2})|(\+))$")
-# A comma followed by a day selector starts an additional rule, not another time span.
 _ADDITIONAL_RULE = re.compile(rf"(?:(?<=\d)|(?<=\+)|(?<=off)|(?<=closed)),\s*(?={_DAY_TOKEN}\b)")
 
 
