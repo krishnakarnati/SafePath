@@ -8,14 +8,9 @@ export type SyncStatus = 'off' | 'loading' | 'saving' | 'saved' | 'error'
 const SAVE_DELAY_MS = 800
 
 /**
- * Keeps comfort preferences in the signed-in account. On sign-in, preferences already saved to
- * the account win; a first sign-in carries this device's preferences over to the new account.
- * After that, every change is saved (debounced). `null` weights mean the defaults and are stored
- * as `{}`.
- *
- * Requests go one at a time and each save sends the latest selection, so an older value can never
- * land after a newer one. If the account can't be read, it is read again on the next change or
- * when the browser comes back online, before anything is saved over it.
+ * Syncs comfort preferences with the signed-in account: the account's saved values win on sign-in, a first sign-in
+ * uploads this device's, and later changes are saved (debounced; `null` = defaults, stored as `{}`). Requests run one
+ * at a time with the latest value, so an older save never overwrites a newer one.
  */
 export function useAccountPreferences(
   client: SupabaseClient | null,

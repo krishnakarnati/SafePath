@@ -40,6 +40,7 @@ from .cycling_router import (
     NoDirectedCyclingRoute,
     get_cycling_router,
 )
+from .cycling_storage import EdgeTable, NodeIndex, PairIndex, edge_column
 
 LABELS = dict(fastest='Fastest', balanced='Balanced', comfort='Most comfortable')
 AVOIDANCE_UNAVAILABLE = (f'No cycling route can keep {AVOID_RADIUS_M:g} m from all your avoided places. The start or '
@@ -59,19 +60,29 @@ class PairGroups:
     """Precompiled unique directed pairs, retaining all exact parallel candidates."""
 
     def __init__(self, router, endpoint):
-        eligible = [i for i, e in enumerate(router.edges) if e.endpoint_only == endpoint]
+        edges = router.edges
+        u, v, key = (edge_column(edges, name).tolist() for name in ('u', 'v', 'key'))
+        identifier = edges.identifier if isinstance(edges, EdgeTable) else (lambda i: edges[i].identifier)
+        eligible = np.flatnonzero(edge_column(edges, 'endpoint_only') == endpoint).tolist()
         # Match distance-router ties by identifier, not incidental source key order.
-        eligible.sort(key=lambda i: (router.edges[i].u, router.edges[i].v,
-                                     router.edges[i].identifier, router.edges[i].key))
+        eligible.sort(key=lambda i: (u[i], v[i], identifier(i), key[i]))
         self.indices = np.array(eligible, dtype=np.int64)
         self.positions = np.arange(len(eligible), dtype=np.int64)
-        pairs = [(router.node_index[router.edges[i].u], router.node_index[router.edges[i].v]) for i in self.indices]
-        self.starts = np.array([i for i, pair in enumerate(pairs) if i == 0 or pair != pairs[i - 1]], dtype=np.int64)
-        unique = [pairs[i] for i in self.starts]
-        self.rows = np.array([u for u, _ in unique], dtype=router.csr.indices.dtype)
-        self.cols = np.array([v for _, v in unique], dtype=router.csr.indices.dtype)
-        self.lookup = {pair: i for i, pair in enumerate(unique)}
-        self.counts = np.diff(np.r_[self.starts, len(pairs)]) if pairs else np.array([], dtype=int)
+        n = len(router.node_ids)
+        if isinstance(router.node_index, NodeIndex):
+            ends = np.asarray(u, dtype=np.int64)[self.indices], np.asarray(v, dtype=np.int64)[self.indices]
+            rows, cols = (router.node_index.rows(nodes).astype(np.int64) for nodes in ends)
+        else:
+            rows = np.array([router.node_index[u[i]] for i in eligible], dtype=np.int64)
+            cols = np.array([router.node_index[v[i]] for i in eligible], dtype=np.int64)
+        pairs = rows * n + cols
+        self.starts = np.flatnonzero(np.r_[True, pairs[1:] != pairs[:-1]]).astype(np.int64) if len(pairs) else \
+            np.array([], dtype=np.int64)
+        self.rows = rows[self.starts].astype(router.csr.indices.dtype)
+        self.cols = cols[self.starts].astype(router.csr.indices.dtype)
+        # {(row, col): group}, as sorted arrays rather than one dict entry per pair.
+        self.lookup = PairIndex(pairs[self.starts], np.arange(len(self.starts)), n)
+        self.counts = np.diff(np.r_[self.starts, len(pairs)]) if len(pairs) else np.array([], dtype=int)
 
     def choose(self, costs):
         if not len(self.indices):
@@ -124,7 +135,7 @@ class CyclingComfortRouter:
         self.through, self.endpoint = PairGroups(router, False), PairGroups(router, True)
         self.zone_groups = {zone: np.array([self.endpoint.lookup[int(u), int(v)] for u, v in zip(rows, cols)], dtype=int)
                             for zone, (rows, cols, _) in router.endpoint_zone_arcs.items()}
-        self.lengths = np.array([e.length for e in router.edges], dtype=float)
+        self.lengths = np.array(edge_column(router.edges, 'length'), dtype=float)
         self.times = self.lengths / (self.policy.cycling_speed_kmh / 3.6)
         if _components is not None:
             self.components = _components
@@ -138,12 +149,14 @@ class CyclingComfortRouter:
                     if not np.isfinite(value):
                         raise CyclingCacheInvalid(f'Nonfinite cycling component {key} on {edge.identifier}')
                     self.components[key][i] = value
-        self.index = {(e.u, e.v, e.key): i for i, e in enumerate(router.edges)}
+        edges = router.edges
+        self.index = edges.key_index() if isinstance(edges, EdgeTable) else {
+            (e.u, e.v, e.key): i for i, e in enumerate(edges)}
         for array in (self.lengths, self.times, *self.components.values()):
             array.flags.writeable = False
         # Whole edge shapes in metres, indexed once before any request, for places to avoid.
-        lnglat, rows = shapely.get_coordinates(np.array([e.geometry for e in router.edges], dtype=object),
-                                               return_index=True)
+        lnglat, rows = edges.coordinates() if isinstance(edges, EdgeTable) else shapely.get_coordinates(
+            np.array([e.geometry for e in edges], dtype=object), return_index=True)
         xy = np.column_stack(network.TO_METRES.transform(lnglat[:, 0], lnglat[:, 1])) if len(lnglat) else lnglat
         self.edge_tree = shapely.STRtree(shapely.linestrings(xy, indices=rows) if len(xy) else [])
 

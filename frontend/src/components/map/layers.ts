@@ -92,12 +92,9 @@ export function lightingMix(zoom: number, heatmap: boolean): { heat: number; str
 }
 
 /**
- * Streetlights. Zoomed out, a heatmap shows how many poles are nearby on screen: the colour
- * domain depends only on zoom, never on what is in view, so an area turns darker as you zoom out
- * (more poles per pixel) and lighter as you zoom in. Near street level it fades into what routing uses:
- * a soft lit circle of `radiusM` metres around every pole (overlaps still darken) plus pole dots.
- * With `heatmap` off, the dots and lit circles are drawn at every zoom instead. Display only, not
- * pickable.
+ * Streetlights: a heatmap when zoomed out (colour scale depends only on zoom), fading near street level into what
+ * routing uses, a lit circle of `radiusM` metres around each pole plus pole dots. With `heatmap` off, circles and dots
+ * show at every zoom. Display only.
  */
 export function lightingLayers(
   points: LngLat[] | undefined,

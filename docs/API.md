@@ -415,8 +415,8 @@ The browser keeps one fallback policy for older configuration responses and offl
 Saved list labels are user-entered text or "Avoided place", never copied from a search result.
 Legacy unmarked labels are replaced with that generic label on load without losing coordinates.
 
-Building-lock integration follows Enzo's `e7403cb` implementation: actual corridor entry/exit
-times are checked and an all-outdoor route is attempted when retries run out. Personal exclusions
+Building-lock integration checks actual corridor entry/exit times and attempts an all-outdoor
+route when retries run out. Personal exclusions
 are applied inside `route_around_buildings`, including its outdoor and weighted indoor fallbacks.
 The building fallback may relax uncertain building access but can never relax a personal exclusion.
 Fastest follows the shared building-access rules while ignoring the personal list.

@@ -2,7 +2,6 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Semantic colour tokens. Light is the default; `.dark` on <html> swaps them. */
 :root {
   --bg: #f1f3f4;
   --surface: #ffffff;

@@ -35,6 +35,21 @@ The checksummed cycling runtime derivative compiles from compact node/edge recor
 instead of recreating NetworkX adjacency dictionaries. Exact directed parallel
 edges are retained. Edge records also use dataclass slots.
 
+The loaded cycling graph keeps its ~385,000 directed edges and ~190,000 nodes in arrays
+(`safepath/cycling_storage.py`) rather than one Python object each. `router.edges[i]`,
+`node_index`, `node_attributes`, `edge_for_pair`/`endpoint_best` and the comfort engine's
+`index` keep their interfaces and return identical values; values that can't be stored
+exactly in an array (non-line or 3D geometry, unexpected types) are kept as the original
+objects. Small bounded caches (at most 32,768 edges and 16,384 entries per lookup) keep
+repeated route searches as fast as before. The runtime derivative is read line by line
+straight into these arrays (`cycling_runtime.read`), so no per-edge objects outlive their
+line; a file with values the arrays can't hold exactly is read record by record instead.
+Measured locally on the KWC data (Windows, whole API including walking): resident memory
+after a normal start fell from ~1,160 MiB to ~565 MiB and its peak from ~1,190 MiB to
+~575 MiB (the cycling graph itself from ~800 MiB to ~120 MiB), with byte-identical cycling
+responses on 60 representative trips and request times unchanged. The first start after a
+code or data change still rebuilds from GraphML once (~2 minutes, peak ~1,130 MiB).
+
 `processed/cycling_traffic/comfort_components.npz` is an optional numeric derivative
 of the authoritative road/infrastructure SQLite caches. It stores full-precision
 components, not user preferences or trips. It is bound to graph content, both cache
