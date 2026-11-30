@@ -178,14 +178,8 @@ class EdgeTable(Sequence):
     def _store_geometries(self, geometries):
         array = np.empty(len(geometries), dtype=object)
         array[:] = geometries
-        # Plain 2D LineStrings with real coordinates are rebuilt exactly from their coordinates;
-        # anything else (None, other types, Z/M values, too few points) is kept as is.
-        simple = np.zeros(len(array), dtype=bool)
-        present = np.array([g is not None and isinstance(g, shapely.Geometry) for g in array], dtype=bool)
-        if present.any():
-            candidates = array[present]
-            simple[present] = ((shapely.get_type_id(candidates) == 1) & (shapely.get_coordinate_dimension(candidates) == 2)
-                               & (shapely.get_num_coordinates(candidates) >= 2) & ~shapely.has_m(candidates))
+        # Anything that isn't a plain 2D line (None, other types, Z/M values, too few points) is kept as is.
+        simple = _simple_lines(array)
         counts = np.zeros(len(array), dtype=np.int64)
         if simple.any():
             counts[simple] = shapely.get_num_coordinates(array[simple])

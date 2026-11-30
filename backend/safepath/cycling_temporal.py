@@ -148,7 +148,7 @@ class CyclingTemporal:
         if distances is None:
             distances = dijkstra(router.csr, directed=True, indices=start)
         eta = distances[self.edge_rows] / (self.engine.policy.cycling_speed_kmh / 3.6)
-        eta[~np.isfinite(eta)] = 0  
+        eta[~np.isfinite(eta)] = 0
         origin_seconds = baseline['snapped_origin']['distance_m'] / self.engine.policy.connector_speed_mps
         return eta + origin_seconds
 
