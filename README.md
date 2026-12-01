@@ -2,7 +2,10 @@
 
 SafePath recommends the most *comfortable* walking route, not just the fastest one: well-lit
 streets, open businesses and active sidewalks, weighted by what each person cares about.
-Walking routes cover all of Waterloo Region: Kitchener, Waterloo and Cambridge. It's a Google × University of Waterloo Futures Lab project.
+It also suggests cycling routes that favour bike lanes and quieter streets. Routes cover all of Waterloo Region:
+Kitchener, Waterloo and Cambridge. It's a Google × University of Waterloo Futures Lab project.
+
+**Try it: [safepathmaps.ca](https://safepathmaps.ca)**
 
 > SafePath estimates comfort. It does not guarantee safety.
 
