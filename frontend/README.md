@@ -59,6 +59,7 @@ still lets you use the planner panel (route cards, sliders, feedback) with quick
 | `VITE_API_URL`             | `http://localhost:8000` | SafePath FastAPI backend.                                                                                 |
 | `VITE_USE_MOCK`            | `false`                 | `true` serves every API call from `src/mocks/` — no backend needed.                                       |
 | `VITE_ANALYTICS_URL`       | —                       | Optional anonymous usage counts (the counter's `/count` address). Blank turns them off; never on localhost. |
+| `VITE_CANONICAL_ORIGIN`    | —                       | Optional main domain (e.g. `https://safepathmaps.ca`). Visits to the old `*.onrender.com` address go there. |
 
 Production builds run on Render (see Deployment in [`../README.md`](../README.md)). There,
 [`deployEnv.ts`](deployEnv.ts) stops the build if the Maps key, a real Map ID or an `https://` API URL is

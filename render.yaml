@@ -68,3 +68,5 @@ services:
         sync: false
       - key: VITE_ANALYTICS_URL    # optional: anonymous usage counts
         sync: false
+      - key: VITE_CANONICAL_ORIGIN # optional: main domain; the onrender.com address redirects there
+        sync: false

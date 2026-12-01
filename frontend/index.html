@@ -2,6 +2,18 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      // The old Render address sends people to the main domain (VITE_CANONICAL_ORIGIN), keeping the path, query and
+      // #hash, so old links and NFC tags keep working. Off while the variable is unset (the placeholder isn't a URL).
+      ;(function (target) {
+        try {
+          var to = new URL(target)
+          var here = window.location
+          if (to.protocol !== 'https:' || here.origin === to.origin || !/\.onrender\.com$/.test(here.hostname)) return
+          here.replace(to.origin + here.pathname + here.search + here.hash)
+        } catch (e) {}
+      })('%VITE_CANONICAL_ORIGIN%')
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />

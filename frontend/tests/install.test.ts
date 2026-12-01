@@ -474,6 +474,11 @@ test('a build on Render stops when a production setting is missing; other builds
   fails({ VITE_GOOGLE_MAP_ID: '' }, /VITE_GOOGLE_MAP_ID must be/)
   fails({ VITE_GOOGLE_MAP_ID: 'DEMO_MAP_ID' }, /VITE_GOOGLE_MAP_ID must be/)
   fails({ VITE_USE_MOCK: 'TRUE' }, /VITE_USE_MOCK is true/)
+  checkDeployEnv({ ...ready, VITE_CANONICAL_ORIGIN: 'https://safepathmaps.ca' })
+  checkDeployEnv({ ...ready, VITE_CANONICAL_ORIGIN: 'https://safepathmaps.ca/' })
+  fails({ VITE_CANONICAL_ORIGIN: 'http://safepathmaps.ca' }, /VITE_CANONICAL_ORIGIN must be/)
+  fails({ VITE_CANONICAL_ORIGIN: 'safepathmaps.ca' }, /VITE_CANONICAL_ORIGIN must be/)
+  fails({ VITE_CANONICAL_ORIGIN: 'https://safepathmaps.ca/study' }, /VITE_CANONICAL_ORIGIN must be/)
   assert.throws(
     () => checkDeployEnv({ VITE_USE_MOCK: 'true' }),
     (e: Error) => e.message.split('\n- ').length === 5,
