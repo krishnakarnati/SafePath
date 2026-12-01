@@ -82,23 +82,11 @@ Both services deploy to Render from [`render.yaml`](render.yaml). See [`docs/DEP
 
 ## Installing SafePath
 
-SafePath supports iOS 26 or later and current Chrome on Android. Open the web app's address on the phone, then:
+SafePath is a web app you can add to your home screen, with no app store needed. Open
+[safepathmaps.ca](https://safepathmaps.ca) on your phone, then:
 
-- **iPhone or iPad, Safari**: tap Share (in iOS 26 it can be inside the ⋯ menu), then Add to Home Screen.
-  Keep Open as Web App on and tap Add.
-- **iPhone or iPad with another browser** (Chrome, Edge, Firefox, Opera or DuckDuckGo): tap Share,
-  then Add to Home Screen.
-- **Android, Chrome**: tap ⋮, then Install app (or Add to Home screen).
-- **Android with another browser** (Samsung Internet, Firefox, Edge, Opera or DuckDuckGo): open the browser's menu,
-  then tap Install or Add to Home screen.
+- **iPhone or iPad:** tap Share, then **Add to Home Screen**.
+- **Android:** tap the browser menu (⋮), then **Install app** or **Add to Home screen**.
 
-A browser inside another app (Instagram, Facebook, the Google app) can't add to the home screen: open the page
-in Safari or Chrome first. The app's ⋯ menu has **Install SafePath** with the same steps, or Chrome's own install
-prompt once Chrome offers one. On a phone SafePath also offers it by itself, once someone has had routes: back on the
-map, a card under the search bar opens the same prompt or steps (on Android Chrome only once Chrome offers its prompt,
-since without one SafePath may already be installed). Nothing shows before the first route. Closed or used, the
-card comes back once, two weeks later. On iPhone and iPad the installed app keeps its own settings and sign-in, separate from the
-browser. Updates need no reinstall: only the files under `/assets`, whose names change whenever their content
-does, are cached for long, so the installed app picks up a deploy the next time it opens. A change of address is
-different: settings, saved places and sign-in stay with the address they were saved on, and an app installed from the
-old onrender.com address opens there and is redirected on every launch, so reinstall from the main domain.
+If you opened the link inside another app (like Instagram), open it in Safari or Chrome first. Updates install
+automatically. If you installed SafePath from the old `onrender.com` address, reinstall it from safepathmaps.ca.
