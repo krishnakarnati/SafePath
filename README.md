@@ -1,4 +1,4 @@
-# SafePath
+# SafePath <img src="frontend/public/favicon.svg" alt="SafePath logo" width="36" height="36">
 
 SafePath recommends the most *comfortable* walking route, not just the fastest one: well-lit
 streets, open businesses and active sidewalks, weighted by what each person cares about.
@@ -38,17 +38,7 @@ npm install && npm run dev
 
 ### Optional accounts (Google sign-in)
 
-Accounts only keep comfort preferences across devices; everything works signed out. Sign-in uses
-Supabase Auth with Google, and the browser can reach only `profiles`, `user_preferences` and `user_zones`,
-each limited to its owner by row-level security.
-
-1. Apply every file in [`supabase/migrations/`](supabase/migrations/), in order, to the Supabase project.
-2. Google Cloud OAuth client (Web): JavaScript origin `http://localhost:5173`, redirect URI
-   `https://<project-ref>.supabase.co/auth/v1/callback`. Paste its ID and secret into Supabase → Authentication → Providers → Google.
-3. Supabase → Authentication → URL Configuration: Site URL `http://localhost:5173`, redirect URL `http://localhost:5173/**`.
-4. `frontend/.env.local`: set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` (never the secret key).
-
-The privacy policy and terms are static pages in [`frontend/public/`](frontend/public/) (`/privacy.html`, `/terms.html`).
+Everything works without an account; signing in with Google just syncs your comfort preferences across devices. Setup steps are in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md#optional-accounts-google-sign-in).
 
 ## Architecture
 
@@ -66,15 +56,6 @@ User feedback ──┘                                                  └─�
 Data rules that follow from the Google Maps Platform terms: comfort scoring uses only OSM,
 municipal and field-survey data. Google Places content is never stored; it's fetched live when someone
 taps a business. OSM is credited in the app.
-
-### Segment identity across network refreshes
-
-Segment IDs are the sorted OSM endpoint-node pair (`<node-a>-<node-b>`), not an array position.
-Rebuilds compare old and new geometry and persist only changed aliases. Old segments that are
-covered at least 80% by a rebuilt segment map to it, including longer merged segments; splits map
-to each substantial child segment, while ambiguous or unmatched IDs remain stored explicitly.
-If an old ID returns to the network, it resolves directly to itself. Stable IDs are not stored
-as aliases.
 
 ## Deployment
 
