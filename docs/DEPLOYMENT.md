@@ -32,6 +32,18 @@ stops until they're there).
 built into the web app, so changing one needs a new deploy. The web app's build on Render stops with a
 message if the Maps key, a real Map ID or an `https://` API address is missing, or `VITE_USE_MOCK` is `true`.
 
+## Optional accounts (Google sign-in)
+
+Accounts only keep comfort preferences across devices; everything works signed out. Sign-in uses
+Supabase Auth with Google, and the browser can reach only `profiles`, `user_preferences` and `user_zones`,
+each limited to its owner by row-level security.
+
+1. Apply every file in [`supabase/migrations/`](../supabase/migrations/), in order, to the Supabase project.
+2. Google Cloud OAuth client (Web): JavaScript origin `http://localhost:5173`, redirect URI
+   `https://<project-ref>.supabase.co/auth/v1/callback`. Paste its ID and secret into Supabase → Authentication → Providers → Google.
+3. Supabase → Authentication → URL Configuration: Site URL `http://localhost:5173`, redirect URL `http://localhost:5173/**`.
+4. `frontend/.env.local`: set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` (never the secret key).
+
 ## The web app's address
 
 Each service's address is on its Render page: `https://<name>.onrender.com`, unless that name was taken.
@@ -49,15 +61,3 @@ all four places above *before* setting `VITE_CANONICAL_ORIGIN` on safepath-web, 
 `CORS_ORIGINS` takes a comma-separated list, e.g. `https://safepath-web.onrender.com,https://safepathmaps.ca`.
 Once `VITE_CANONICAL_ORIGIN` is set, visits to the onrender.com address (old links, NFC tags) go to the main domain,
 so never delete or rename safepath-web or turn off its onrender.com address.
-
-## Optional accounts (Google sign-in)
-
-Accounts only keep comfort preferences across devices; everything works signed out. Sign-in uses
-Supabase Auth with Google, and the browser can reach only `profiles`, `user_preferences` and `user_zones`,
-each limited to its owner by row-level security.
-
-1. Apply every file in [`supabase/migrations/`](../supabase/migrations/), in order, to the Supabase project.
-2. Google Cloud OAuth client (Web): JavaScript origin `http://localhost:5173`, redirect URI
-   `https://<project-ref>.supabase.co/auth/v1/callback`. Paste its ID and secret into Supabase → Authentication → Providers → Google.
-3. Supabase → Authentication → URL Configuration: Site URL `http://localhost:5173`, redirect URL `http://localhost:5173/**`.
-4. `frontend/.env.local`: set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` (never the secret key).
