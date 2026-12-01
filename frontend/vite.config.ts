@@ -9,6 +9,9 @@ export default defineConfig(({ command, mode }) => {
   if (command === 'build' && process.env.RENDER === 'true') checkDeployEnv(loadEnv(mode, process.cwd()))
   return {
     plugins: [react(), tailwindcss()],
+    define: {
+      'import.meta.env.VITE_CANONICAL_ORIGIN': JSON.stringify(loadEnv(mode, process.cwd()).VITE_CANONICAL_ORIGIN ?? ''),
+    },
     build: {
       // deck.gl + luma.gl are large; keep them in their own long-cached vendor chunk.
       chunkSizeWarningLimit: 1200,

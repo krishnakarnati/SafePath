@@ -119,6 +119,12 @@ People open and install SafePath at the web app's address, so it also goes in:
 3. The Google Maps API key: Application restrictions → Websites → `https://safepath-web.onrender.com/*`.
 4. `CORS_ORIGINS` on `safepath-api`: exactly that origin.
 
+**A main domain** (e.g. `https://safepathmaps.ca`, added under safepath-web → Settings → Custom Domains): add it to
+all four places above *before* setting `VITE_CANONICAL_ORIGIN` on safepath-web, keeping the onrender.com entries.
+`CORS_ORIGINS` takes a comma-separated list, e.g. `https://safepath-web.onrender.com,https://safepathmaps.ca`.
+Once `VITE_CANONICAL_ORIGIN` is set, visits to the onrender.com address (old links, NFC tags) go to the main domain,
+so never delete or rename safepath-web or turn off its onrender.com address.
+
 ### Installing SafePath
 
 SafePath supports iOS 26 or later and current Chrome on Android. Open the web app's address on the phone, then:
@@ -138,4 +144,6 @@ map, a card under the search bar opens the same prompt or steps (on Android Chro
 since without one SafePath may already be installed). Nothing shows before the first route. Closed or used, the
 card comes back once, two weeks later. On iPhone and iPad the installed app keeps its own settings and sign-in, separate from the
 browser. Updates need no reinstall: only the files under `/assets`, whose names change whenever their content
-does, are cached for long, so the installed app picks up a deploy the next time it opens.
+does, are cached for long, so the installed app picks up a deploy the next time it opens. A change of address is
+different: settings, saved places and sign-in stay with the address they were saved on, and an app installed from the
+old onrender.com address opens there and is redirected on every launch, so reinstall from the main domain.
