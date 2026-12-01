@@ -10,6 +10,10 @@ export function checkDeployEnv(env: Record<string, string | undefined>): void {
   if (['', 'DEMO_MAP_ID'].includes(value('VITE_GOOGLE_MAP_ID'))) {
     problems.push('VITE_GOOGLE_MAP_ID must be a real Map ID, not DEMO_MAP_ID (that one is only for development).')
   }
+  const canonical = value('VITE_CANONICAL_ORIGIN')
+  if (canonical && !isOrigin(canonical)) {
+    problems.push('VITE_CANONICAL_ORIGIN must be just the https:// address, like https://safepathmaps.ca (no path).')
+  }
   if (value('VITE_USE_MOCK').toLowerCase() === 'true') {
     problems.push('VITE_USE_MOCK is true, so the app would answer with made-up data instead of asking the API.')
   }
@@ -17,6 +21,16 @@ export function checkDeployEnv(env: Record<string, string | undefined>): void {
     throw new Error(
       `SafePath can't be deployed with these settings. Fix them on the static site's Environment page in Render, then deploy again:\n- ${problems.join('\n- ')}`,
     )
+  }
+}
+
+/** An https address with nothing after the host, e.g. https://safepathmaps.ca. */
+function isOrigin(url: string): boolean {
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === 'https:' && url.replace(/\/$/, '') === parsed.origin
+  } catch {
+    return false
   }
 }
 
