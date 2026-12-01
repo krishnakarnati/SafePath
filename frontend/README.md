@@ -61,7 +61,7 @@ still lets you use the planner panel (route cards, sliders, feedback) with quick
 | `VITE_ANALYTICS_URL`       | —                       | Optional anonymous usage counts (the counter's `/count` address). Blank turns them off; never on localhost. |
 | `VITE_CANONICAL_ORIGIN`    | —                       | Optional main domain (e.g. `https://safepathmaps.ca`). Visits to the old `*.onrender.com` address go there. |
 
-Production builds run on Render (see Deployment in [`../README.md`](../README.md)). There,
+Production builds run on Render (see [`../docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md)). There,
 [`deployEnv.ts`](deployEnv.ts) stops the build if the Maps key, a real Map ID or an `https://` API URL is
 missing, or mock mode is on. Local and CI builds aren't checked.
 
