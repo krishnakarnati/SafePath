@@ -39,7 +39,7 @@ People open and install SafePath at the web app's address, so it also goes in:
 
 1. Supabase → Authentication → URL Configuration: Site URL `https://safepath-web.onrender.com`, and Redirect
    URLs `https://safepath-web.onrender.com/**`. Keep `http://localhost:5173/**` for development.
-2. The Google OAuth client (step 2 under Optional accounts in the [README](../README.md)): Authorized JavaScript origins, next to
+2. The Google OAuth client (step 2 under [Optional accounts](../README.md#optional-accounts-google-sign-in) in the README): Authorized JavaScript origins, next to
    `http://localhost:5173`.
 3. The Google Maps API key: Application restrictions → Websites → `https://safepath-web.onrender.com/*`.
 4. `CORS_ORIGINS` on `safepath-api`: exactly that origin.

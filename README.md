@@ -80,7 +80,7 @@ as aliases.
 
 Both services deploy to Render from [`render.yaml`](render.yaml). See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for the settings to fill in, the web app's address and the custom domain.
 
-### Installing SafePath
+## Installing SafePath
 
 SafePath supports iOS 26 or later and current Chrome on Android. Open the web app's address on the phone, then:
 
