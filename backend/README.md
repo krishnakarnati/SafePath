@@ -61,6 +61,15 @@ Time-dependent factors (open businesses, bar activity, darkness) are judged at t
 walker reaches each street: departure time + walking time. The fastest search's distance field
 gives that time for routing; returned routes are re-scored with the exact time along the route.
 
+## Segment identity across network refreshes
+
+Segment IDs are the sorted OSM endpoint-node pair (`<node-a>-<node-b>`), not an array position.
+Rebuilds compare old and new geometry and persist only changed aliases. Old segments that are
+covered at least 80% by a rebuilt segment map to it, including longer merged segments; splits map
+to each substantial child segment, while ambiguous or unmatched IDs remain stored explicitly.
+If an old ID returns to the network, it resolves directly to itself. Stable IDs are not stored
+as aliases.
+
 ## Data findings
 
 - **Kitchener**: the open `Hydro_Poles` layer (city-owned poles, all `POLE_USE = STREETLIGHTING`)

@@ -39,7 +39,7 @@ People open and install SafePath at the web app's address, so it also goes in:
 
 1. Supabase → Authentication → URL Configuration: Site URL `https://safepath-web.onrender.com`, and Redirect
    URLs `https://safepath-web.onrender.com/**`. Keep `http://localhost:5173/**` for development.
-2. The Google OAuth client (step 2 under [Optional accounts](../README.md#optional-accounts-google-sign-in) in the README): Authorized JavaScript origins, next to
+2. The Google OAuth client (step 2 under [Optional accounts](#optional-accounts-google-sign-in)): Authorized JavaScript origins, next to
    `http://localhost:5173`.
 3. The Google Maps API key: Application restrictions → Websites → `https://safepath-web.onrender.com/*`.
 4. `CORS_ORIGINS` on `safepath-api`: exactly that origin.
@@ -49,3 +49,15 @@ all four places above *before* setting `VITE_CANONICAL_ORIGIN` on safepath-web, 
 `CORS_ORIGINS` takes a comma-separated list, e.g. `https://safepath-web.onrender.com,https://safepathmaps.ca`.
 Once `VITE_CANONICAL_ORIGIN` is set, visits to the onrender.com address (old links, NFC tags) go to the main domain,
 so never delete or rename safepath-web or turn off its onrender.com address.
+
+## Optional accounts (Google sign-in)
+
+Accounts only keep comfort preferences across devices; everything works signed out. Sign-in uses
+Supabase Auth with Google, and the browser can reach only `profiles`, `user_preferences` and `user_zones`,
+each limited to its owner by row-level security.
+
+1. Apply every file in [`supabase/migrations/`](../supabase/migrations/), in order, to the Supabase project.
+2. Google Cloud OAuth client (Web): JavaScript origin `http://localhost:5173`, redirect URI
+   `https://<project-ref>.supabase.co/auth/v1/callback`. Paste its ID and secret into Supabase → Authentication → Providers → Google.
+3. Supabase → Authentication → URL Configuration: Site URL `http://localhost:5173`, redirect URL `http://localhost:5173/**`.
+4. `frontend/.env.local`: set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` (never the secret key).
