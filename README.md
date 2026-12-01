@@ -1,13 +1,37 @@
-# SafePath <img src="frontend/public/favicon.svg" alt="SafePath logo" width="36" height="36">
+# <img src="frontend/public/favicon.svg" alt="SafePath logo" width="36" height="36" align="top"> SafePath
 
 SafePath recommends the most *comfortable* walking route, not just the fastest one: well-lit
 streets, open businesses and active sidewalks, weighted by what each person cares about.
 It also suggests cycling routes that favour bike lanes and quieter streets. Routes cover all of Waterloo Region:
-Kitchener, Waterloo and Cambridge. It's a Google × University of Waterloo Futures Lab project.
+Kitchener, Waterloo and Cambridge. 
+
+#### 🏆 SafePath won the People's Choice Award at the Google × University of Waterloo Futures Lab.
+
 
 **Try it: [safepathmaps.ca](https://safepathmaps.ca)**
 
 > SafePath estimates comfort. It does not guarantee safety.
+
+## What it does
+
+- **Three routes to choose from:** the fastest, a balanced one and the most comfortable one.
+- **Walking or cycling:** cycling routes lean toward bike lanes and quieter streets.
+- **Your priorities:** choose how much lighting, open businesses and avoiding late-night bar areas matter to you.
+- **Places to avoid:** save spots you'd rather stay away from, and your routes keep their distance.
+- **Voice control with Gemini:** tap the microphone and say where you're going, or change a setting just by asking.
+- **Buddy Matching:** find someone heading the same way to walk with.
+- **Report a problem:** flag poor lighting or a blocked sidewalk so routes can steer around it.
+
+## Installing SafePath
+
+SafePath is a web app you can add to your home screen, with no app store needed. Open
+[safepathmaps.ca](https://safepathmaps.ca) on your phone, then:
+
+- **iPhone or iPad:** tap Share, then **Add to Home Screen**.
+- **Android:** tap the browser menu (⋮), then **Install app** or **Add to Home screen**.
+
+If you opened the link inside another app (like Instagram), open it in Safari or Chrome first. Updates install
+automatically. If you installed SafePath from the old `onrender.com` address, reinstall it from safepathmaps.ca.
 
 ## Repository
 
@@ -60,14 +84,3 @@ taps a business. OSM is credited in the app.
 ## Deployment
 
 Both services deploy to Render from [`render.yaml`](render.yaml). See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for the settings to fill in, the web app's address and the custom domain.
-
-## Installing SafePath
-
-SafePath is a web app you can add to your home screen, with no app store needed. Open
-[safepathmaps.ca](https://safepathmaps.ca) on your phone, then:
-
-- **iPhone or iPad:** tap Share, then **Add to Home Screen**.
-- **Android:** tap the browser menu (⋮), then **Install app** or **Add to Home screen**.
-
-If you opened the link inside another app (like Instagram), open it in Safari or Chrome first. Updates install
-automatically. If you installed SafePath from the old `onrender.com` address, reinstall it from safepathmaps.ca.
